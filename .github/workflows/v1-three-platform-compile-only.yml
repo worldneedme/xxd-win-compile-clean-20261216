@@ -16,11 +16,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r6-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '5' &&
+      format('{0}', github.run_number) == '6' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -124,7 +124,7 @@ jobs:
           P=pathlib.Path
           root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
-                'preview':'96f7b7c75c5a34a770f9894cb31361e781f2d7ed'}
+                'preview':'66d552e84b0fe167371ac20e168b0f914c774590'}
           pat=os.environ.pop('SOURCE_PAT','')
           assert re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat), 'fine-grained source access not configured'
           for key in ('GITHUB_TOKEN','GH_TOKEN','GIT_ASKPASS','SSH_AUTH_SOCK',
@@ -173,11 +173,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r6-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '5' &&
+      format('{0}', github.run_number) == '6' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -305,7 +305,7 @@ jobs:
           P=pathlib.Path
           root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
-                'preview':'96f7b7c75c5a34a770f9894cb31361e781f2d7ed',
+                'preview':'66d552e84b0fe167371ac20e168b0f914c774590',
                 'evidence':'a9d6207cb7965597f4a5e602345cefa579233926'}
           pat=os.environ.pop('SOURCE_PAT','')
           assert re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat), 'fine-grained source access not configured'
@@ -364,7 +364,7 @@ jobs:
           platform,arch=os.environ['V1_PLATFORM'],os.environ['V1_ARCH']
           trees={name:root/name for name in ('baseline','preview','evidence')}
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
-                'preview':'96f7b7c75c5a34a770f9894cb31361e781f2d7ed',
+                'preview':'66d552e84b0fe167371ac20e168b0f914c774590',
                 'evidence':'a9d6207cb7965597f4a5e602345cefa579233926'}
           for k in ('SOURCE_PAT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN'):
               os.environ.pop(k,None)
@@ -468,11 +468,68 @@ jobs:
           rule_task=re.compile(r"^Execution failed for task (['\"])(:[A-Za-z0-9_-]+(?::[A-Za-z0-9_-]+){1,5})\1[.]?$")
           rule_dart=re.compile(r'^.+?\s+•\s+(error|warning)\s+•\s+(.+?)\s+•\s+([a-z][a-z0-9_]{0,64})\s*$',re.I)
           rule_prefix=re.compile(r'^(?:(?:[\w .+\-]+:)?(?:\d+:\d+:[ \t]*)?)?(fatal error|error|fatal|warning|go|Caused by)(\[[A-Z]\d{3,5}\]|\s+(?:C|LNK)\d{4})?\s*:\s*(.+)$',re.I)
+          native_source_line=re.compile(r'(?i)^(?:\[[0-9A-Za-z _-]{1,30}\]\s+)?(.{1,650}?\.(?:dart|go|rs|c|cc|cpp|cxx|h|hpp|m|mm|swift|kt|kts|java)):(\d{1,6})(?::(\d{1,4}))?:\s*(?:(fatal error|error|warning|note)\s*:\s*)?(.{1,620})$')
+          rust_coded_line=re.compile(r'(?i)^(error|warning)\[(E\d{4})\]:\s*(.{1,800})$')
+          visual_coded_line=re.compile(r'(?i)\b(error|warning)\s+((?:MSB|LNK|C)\d{4})\s*:\s*(.{1,800})$')
+          compiler_templates=(
+              (r'\b(?:undefined name|undefined identifier)\b','Undefined name (identifier withheld)'),
+              (r'\b(?:undefined|undeclared)\s*:\s*\w','Undefined symbol (identifier withheld)'),
+              (r'\b(?:isn.t defined for the (?:type|class)|getter not found|method not found)\b','Member not defined for type (identifiers withheld)'),
+              (r'\b(?:isn.t a type|could not find type|cannot find type|unknown type name)\b','Type not found (identifier withheld)'),
+              (r'\b(?:no named parameter|unknown named parameter)\b','Named parameter not declared (identifier withheld)'),
+              (r'\b(?:argument type.*can.t be assigned|a value of type.*can.t be assigned|mismatched types|cannot use .* as .* value)\b','Type mismatch (types withheld)'),
+              (r'\b(?:not all trait items implemented|missing trait item)\b','Not all trait items implemented (items withheld)'),
+              (r'\b(?:use of undeclared crate|can.t find crate|cannot find crate)\b','Crate not found (crate withheld)'),
+              (r'\b(?:unresolved import|failed to resolve import)\b','Unresolved import (module withheld)'),
+              (r'\b(?:could not find libclang|unable to find libclang|libclang path .* not found)\b','Required libclang unavailable'),
+              (r'\b(?:cannot open include file|file not found|no such file or directory)\b','File or include not found (path withheld)'),
+              (r'\b(?:unresolved external symbol|undefined reference)\b','Unresolved external symbol (symbol withheld)'),
+              (r'\b(?:duplicate definition|redefinition|already declared)\b','Duplicate definition (identifier withheld)'),
+              (r'\b(?:not enough arguments|too many positional arguments|too many arguments|wrong number of arguments)\b','Wrong number of arguments'),
+              (r'\b(?:syntax error|expected token|unexpected token)\b','Syntax error (source withheld)'),
+              (r'\b(?:package .* is not in std|no required module provides package)\b','Go package not present in reviewed graph (package withheld)'),
+          )
+          def compiler_excerpt(line):
+              rust=rust_coded_line.fullmatch(line)
+              visual=visual_coded_line.search(line)
+              source=native_source_line.fullmatch(line)
+              if not (rust or visual or source):
+                  return None
+              if rust:
+                  code=rust.group(2).upper()
+                  safe_codes={'E0038','E0046','E0061','E0277','E0308','E0382','E0432','E0433','E0463','E0599','E0609'}
+                  header='Rust '+rust.group(1).lower()+(' '+code if code in safe_codes else ' [diagnostic code omitted]')
+                  body=rust.group(3)
+              elif visual:
+                  code=visual.group(2).upper()
+                  safe_codes={'C1083','C1189','C2065','C2143','C2664','LNK1104','LNK2019','LNK2001','LNK1120',
+                              'MSB3073','MSB4018','MSB8020','MSB8036'}
+                  header='MSVC/MSBuild '+visual.group(1).lower()+(' '+code if code in safe_codes else ' [diagnostic code omitted]')
+                  body=visual.group(3)
+              else:
+                  ext=source.group(1).rsplit('.',1)[-1].lower()
+                  kind={'dart':'Dart','go':'Go','rs':'Rust','kt':'Kotlin','kts':'Kotlin','java':'Java',
+                        'swift':'Swift','m':'Objective-C','mm':'Objective-C++'}.get(ext,'C/C++')
+                  label=source.group(4)
+                  if not label and ext!='go':
+                      return None
+                  if label and label.lower()=='note':
+                      return None
+                  header=kind+' '+(label.lower() if label else 'error')+' [source location withheld]'
+                  body=source.group(5)
+              for pattern,fragment in compiler_templates:
+                  if re.search(pattern,body,re.I):
+                      return header+': '+fragment
+              return header+': compiler message not in allowlist'
           def canonical_line(raw):
               # Source/command text is never copied: only matched, bounded compiler fragments survive.
               line=ansi.sub('',raw).strip()
               if not line or len(line)>1024 or credential_line.search(line) or configure_path.search(line):
                   return None
+              # Capture fixed compiler grammar before path removal consumes its :line:column delimiter.
+              excerpt=compiler_excerpt(line)
+              if excerpt is not None:
+                  return excerpt
               line=re.sub(r'\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b','[email]',line)
               line=re.sub(r'(?i)\b(?:https?|ssh|git|s3|file)://[^\s"\'<>]+','[url]',line)
               line=re.sub(r'(?i)\b(?:git|ssh)@[a-z0-9.-]+:[^\s"\'<>]+','[origin]',line)
@@ -556,7 +613,7 @@ jobs:
                       kept.append(clean)
               return kept[-12:]
           record_count=0
-          operations={'flutter_preview_test','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
+          operations={'dart_preview_pure','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
                       'flutter_localization','dart_codegen','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
                       'git','rustup','lipo','hook_log','python_guard','other'}
           reason_tokens={
@@ -583,13 +640,13 @@ jobs:
               name=P(args[0]).name.lower().removesuffix('.exe').removesuffix('.bat')
               cmd=tuple(args[1:3])
               if name=='flutter':
-                  if cmd[:1]==('test',):return 'flutter_preview_test'
                   if cmd==('build','windows'):return 'flutter_windows'
                   if cmd==('build','macos'):return 'flutter_macos'
                   if cmd[:1]==('precache',):return 'flutter_precache'
                   if cmd[:1]==('gen-l10n',):return 'flutter_localization'
                   if cmd==('pub','get'):return 'flutter_pub'
               if name=='dart' and cmd==('run','build_runner'):return 'dart_codegen'
+              if name=='dart' and cmd[:1]==('--disable-dart-dev',) and P(args[-1]).name=='pure_preview_gate.dart':return 'dart_preview_pure'
               if name=='go' and cmd==('mod','tidy'):return 'go_metadata'
               if name=='bash' and args[1:] and P(args[1]).name=='gradlew':
                   if ':app:assembleRelease' in args:return 'gradle_assemble'
@@ -601,33 +658,74 @@ jobs:
           def stream_evidence(file,quiet=False):
               file.seek(0,os.SEEK_END)
               n=file.tell()
-              file.seek(max(0,n-65536))
-              raw=file.read(65536)
-              matched=set()
-              inspection=ansi.sub('',raw.decode('utf8',errors='replace')).lower().encode('utf8')
+              cap=65536
+              file.seek(0)
+              if n<=2*cap:
+                  raw=file.read(n)
+              else:
+                  first=file.read(cap)
+                  file.seek(n-cap-1)
+                  before=file.read(1)
+                  last=file.read(cap)
+                  if not first.endswith(b'\n'):
+                      first=first.rpartition(b'\n')[0]
+                  if before!=b'\n':
+                      last=last.partition(b'\n')[2]
+                  raw=first+b'\n'+last
+              sampled=raw.decode('utf-8',errors='replace').splitlines()
+              matching=set()
               for reason,tokens in reason_tokens.items():
-                  if any(token in inspection for token in tokens):matched.add(reason)
-              if re.search(rb':\d{1,6}:\d{1,4}:\s+error:',inspection):
-                  matched.add('DART_COMPILE')
-              return n, raw.count(b'\n')+(bool(raw) and not raw.endswith(b'\n')), sorted(matched), ([] if quiet else bounded_tail(file))
-          def diagnostic_tail(stage,arm,rc,out=(),err=(),*,op='other',event='exit',stdout_bytes=0,stderr_bytes=0,
-                              tail_lines_sampled=0,reasons=()):
+                  if any(t in raw.lower() for t in tokens): matching.add(reason)
+              stream=[]
+              recognized=0
+              sensitive=0
+              for value in sampled:
+                  plain=ansi.sub('',value)
+                  if credential_line.search(plain) or configure_path.search(plain):
+                      sensitive+=1
+                      continue
+                  if quiet:
+                      continue
+                  fragment=canonical_line(plain)
+                  if fragment is not None:
+                      recognized+=1
+                      if fragment not in stream:
+                          stream.append(fragment)
+                          if len(stream)>16:
+                              del stream[0]
+              summary={'bytes':n,'sampled_lines':len(sampled),'sample_truncated':n>2*cap,
+                       'safe_matches':recognized,'sensitive_lines_dropped':sensitive,'kept':len(stream),
+                       'state':('EMPTY' if not n else 'QUIET_WITHHELD' if quiet else
+                                'SAFE_EXCERPT' if stream else 'NO_ALLOWLISTED_EXCERPT')}
+              return summary,sorted(matching),stream
+
+          def diagnostic_tail(stage,arm,rc,out=(),err=(),*,op='other',event='exit',out_summary=None,err_summary=None,reasons=()):
               global record_count
-              if record_count>=256:return
+              if record_count>=256 or (rc==0 and record_count>=224):return
               record_count+=1
               allowed_long_reason=set(reason_tokens)|{'NO_OUTPUT','NO_RECOGNIZED_MARKER','SUBPROCESS_LAUNCH',
                   'TIMEOUT','MISSING_FILE','PERMISSION_DENIED','ASSERTION','DATA_SHAPE','UNEXPECTED',
                   'GO_REQUIRE_SHAPE','GO_SUM_SHAPE','GO_DIR_PIN','GO_VERSION','GO_WORKSPACE_OR_TOOLCHAIN',
                   'GO_INPUT_PIN','GO_POLICY_DRIFT','GO_DIRECTIVE_DRIFT','GO_REQUIRE_DRIFT','GO_SUM_CONFLICT',
-                  'GO_SUM_UNPINNED','GO_RESTORE_FAILED','MANIFEST_PIN','MANIFEST_RESTORE_FAILED','LOCK_MUTATED_BY_TEST'}
+                  'GO_SUM_UNPINNED','GO_RESTORE_FAILED','GO_ORIGINAL_FULL_SUM_CONFLICT','GO_MODULE_SET_CHANGED',
+                  'GO_REQUIRE_FULL_PIN_MISSING','GO_REQUIRE_FULL_PIN_UNVERIFIED','PURE_PREVIEW_ASSERTION_RECEIPT','PURE_PREVIEW_BLOB_PIN','PURE_PREVIEW_DART_PIN','PURE_PREVIEW_DECLARATION_PIN','PURE_PREVIEW_FORBIDDEN_IMPORT','PURE_PREVIEW_NOT_ISOLATED','PURE_PREVIEW_PATH_PIN','PURE_PREVIEW_POLICY_IMPORT','PURE_PREVIEW_TEST_IMPORT_PIN','PURE_PREVIEW_UNEXPECTED_DART_TOOL'}
+              empty={'bytes':0,'sampled_lines':0,'sample_truncated':False,'safe_matches':0,'sensitive_lines_dropped':0,
+                     'kept':0,'state':'NOT_RUN' if event=='guard' else 'EMPTY'}
+              out_summary=out_summary or empty
+              err_summary=err_summary or empty
               e={'stage':stage if stage in enum_stages else 'unexpected',
                  'arm':arm if arm in enum_arms else 'unexpected',
                  'rc':rc if type(rc) is int and 0<=rc<=255 else 70,
                  'op':op if op in operations else 'other','event':event if event in ('exit','guard') else 'guard',
-                 'stdout_bytes':stdout_bytes, 'stderr_bytes':stderr_bytes,
-                 'tail_lines_sampled':tail_lines_sampled, 'kept_count':len(out)+len(err),
+                 'stdout_bytes':out_summary['bytes'], 'stderr_bytes':err_summary['bytes'],
+                 'tail_lines_sampled':out_summary['sampled_lines']+err_summary['sampled_lines'],
+                 'kept_count':len(out)+len(err), 'stream_summary':{'stdout':out_summary,'stderr':err_summary},
                  'reasons':sorted(set(reasons)&allowed_long_reason),
                  'stdout_tail':list(out),'stderr_tail':list(err)}
+              if rc and not e['kept_count']:
+                  e['fallback']={'type':'SAFE_EXCERPT_UNAVAILABLE','stage':e['stage'],'op':e['op'],
+                                 'stdout_bytes':out_summary['bytes'],'stderr_bytes':err_summary['bytes'],
+                                 'stdout_state':out_summary['state'],'stderr_state':err_summary['state']}
               with (root/'logs'/'stages.jsonl').open('a',encoding='utf-8') as journal:
                   journal.write(json.dumps(e,separators=(',',':'))+'\n')
           def run(args,cwd=None,quiet=False,max_read=32768):
@@ -644,22 +742,22 @@ jobs:
                   except OSError:
                       diagnostic_tail(stage,current_arm,126,op=op,event='guard',reasons=('SUBPROCESS_LAUNCH',))
                       raise NativePhaseError(126,journaled=True) from None
-                  on,ol,orr,out=stream_evidence(stdout,quiet)
-                  en,el,errr,err=stream_evidence(stderr)
+                  osummary,orr,out=stream_evidence(stdout,quiet)
+                  esummary,errr,err=stream_evidence(stderr)
                   reasons=set(orr)|set(errr)
                   if p.returncode and not reasons:
-                      reasons={'NO_RECOGNIZED_MARKER' if on or en else 'NO_OUTPUT'}
+                      reasons={'NO_RECOGNIZED_MARKER' if osummary['bytes'] or esummary['bytes'] else 'NO_OUTPUT'}
                   diagnostic_tail(stage,current_arm,p.returncode,out,err,op=op,
-                                  stdout_bytes=on,stderr_bytes=en,tail_lines_sampled=ol+el,reasons=reasons)
+                                  out_summary=osummary,err_summary=esummary,reasons=reasons)
                   if p.returncode:
                       if cwd is not None and stage in ('native_compile','preview_test','android_assemble','android_unit_test'):
                           hook=P(cwd)/'.dart_tool/setup_build_cache/hook.log'
                           try:
                               if not hook.is_symlink() and hook.is_file() and hook.resolve().is_relative_to(P(cwd).resolve()):
                                   with hook.open('rb') as f:
-                                      hn,hl,hr,_=stream_evidence(f,quiet=True)
-                                  diagnostic_tail(stage,current_arm,p.returncode,op='hook_log',stdout_bytes=hn,
-                                                  tail_lines_sampled=hl,reasons=hr or ('NO_RECOGNIZED_MARKER',))
+                                      hsummary,hr,hw=stream_evidence(f)
+                                  diagnostic_tail(stage,current_arm,p.returncode,op='hook_log',out=hw,
+                                                  out_summary=hsummary,reasons=hr or ('NO_RECOGNIZED_MARKER',))
                           except OSError:
                               pass
                       raise NativePhaseError(p.returncode,journaled=True)
@@ -670,10 +768,6 @@ jobs:
                           raise NativePhaseError(65)
                       return output.decode(errors='strict').strip()
                   return ''
-          from contextlib import contextmanager
-          MANIFEST_BLOB = 'c49dbcba549e7302f8892b42d5dc3a775ac209f9'
-          HOOK_OLD = b'    setup:\n      build_assets: true\n    rust_api:\n      build_assets: true\n'
-          HOOK_TEST = b'    setup:\n      build_assets: false\n    rust_api:\n      build_assets: true\n'
           SCOPED_DIRS = ('core','core/Clash.Meta')
           SUM = re.compile(r'h1:[a-zA-Z0-9+/]{43}=\Z')
           GO_POLICY = ('GOVERSION','GOPROXY','GOSUMDB','GONOSUMDB','GOPRIVATE','GOINSECURE','GOVCS','GOTOOLCHAIN','GOWORK')
@@ -709,6 +803,38 @@ jobs:
                   rows[(p,v)]=h
               return rows
           
+          def full_sums(sums_by_module):
+              out = {}
+              for sums in sums_by_module:
+                  for (name, version), digest in sums.items():
+                      if version.endswith('/go.mod'):
+                          continue
+                      key = name,version
+                      prep_gate(key not in out or out[key] == digest, 'GO_ORIGINAL_FULL_SUM_CONFLICT')
+                      out[key] = digest
+              return out
+
+          def review_requirements(before, after):
+              # Each mapping is read from an exact-pinned repo tree, then a disposable tidy.
+              prep_gate(set(before)==set(after), 'GO_MODULE_SET_CHANGED')
+              pins = full_sums(v['sums'] for v in before.values())
+              updates = {'new': 0, 'version_changes': 0, 'removals': 0}
+              for name, previous in before.items():
+                  current = after[name]
+                  prep_gate(current['directives']==previous['directives'], 'GO_DIRECTIVE_DRIFT')
+                  old=current['sums']
+                  prep_gate(all(old.get(k,h)==h for k,h in previous['sums'].items()), 'GO_SUM_CONFLICT')
+                  updates['removals'] += len(set(previous['req'])-set(current['req']))
+                  for path, version in current['req'].items():
+                      prior=previous['req'].get(path)
+                      if prior==version:
+                          continue
+                      key=path,version
+                      prep_gate(key in pins, 'GO_REQUIRE_FULL_PIN_MISSING')
+                      prep_gate(current['sums'].get(key)==pins[key], 'GO_REQUIRE_FULL_PIN_UNVERIFIED')
+                      updates['new' if prior is None else 'version_changes'] += 1
+              return updates
+
           def checked_tidy(tree, ask):
               """ask(argv,cwd) -> private captured stdout bytes; raises original code on command failure.
               The caller sets the approved Go version, disables credential/debug inheritance, and logs enums.
@@ -737,6 +863,7 @@ jobs:
                   allow.update(req.items())
                   allow.update((p,v.removesuffix('/go.mod')) for p,v in sums)
               added=0
+              finalized={}
               try:
                   for d in dirs:
                       ask(['go','mod','tidy'],d)
@@ -744,39 +871,100 @@ jobs:
                       prep_gate(json.loads(ask(['go','env','-json',*GO_POLICY],d))==cfg[d],'GO_POLICY_DRIFT')
                       b,r,s=before[d]
                       after, req=module_rows(json.loads(ask(['go','mod','edit','-json'],d)))
-                      prep_gate(after==b,'GO_DIRECTIVE_DRIFT')
-                      prep_gate(all(r.get(p)==v for p,v in req.items()),'GO_REQUIRE_DRIFT')
                       sums=sum_rows((d/'go.sum').read_bytes())
+                      finalized[d]={'directives':after,'req':req,'sums':sums}
                       prep_gate(all(sums.get(x,h)==h for x,h in s.items()),'GO_SUM_CONFLICT')
                       delta=set(sums)-set(s)
                       prep_gate(all((p,v.removesuffix('/go.mod')) in allow for p,v in delta),'GO_SUM_UNPINNED')
                       added+=len(delta)
+                  promotions=review_requirements({k:{'directives':v[0],'req':v[1],'sums':v[2]} for k,v in before.items()},finalized)
               except BaseException:
                   for p,raw in copies.items():
                       p.write_bytes(raw)
                   prep_gate(all(p.read_bytes()==raw for p,raw in copies.items()),'GO_RESTORE_FAILED')
                   raise
-              return {'modules':2,'known_version_checksums_added':added}
+              return {'modules':2,'known_version_checksums_added':added,**promotions}
           
-          @contextmanager
-          def preview_test_flags(tree):
-              """Purely temporary focused-preview hook setting; restores original manifest on any exit."""
-              p=P(tree)/'pubspec.yaml'
-              prep_gate(p.is_file() and not p.is_symlink(),'MANIFEST_PIN')
-              raw=p.read_bytes()
-              prep_gate(prep_blob(raw)==MANIFEST_BLOB and raw.count(HOOK_OLD)==1,'MANIFEST_PIN')
-              lock=P(tree)/'pubspec.lock'
-              lock_before=lock.read_bytes()
-              digest=hashlib.sha256(lock_before).digest()
-              try:
-                  p.write_bytes(raw.replace(HOOK_OLD,HOOK_TEST,1))
-                  yield
-              finally:
-                  p.write_bytes(raw)
-                  prep_gate(p.read_bytes()==raw and prep_blob(p.read_bytes())==MANIFEST_BLOB,'MANIFEST_RESTORE_FAILED')
-                  if not lock.is_file() or hashlib.sha256(lock.read_bytes()).digest()!=digest:
-                      lock.write_bytes(lock_before)
-                      raise NativePrepError('LOCK_MUTATED_BY_TEST')
+          # CI-only exact-source verification; no Flutter/pub/native-test entrypoint.
+          PURE_PREVIEW_BLOBS = {
+              'lib/core/pilot/private_windows_concord.dart': '32e0de5471aaacc2f88849827a5a586ea39bde4f',
+              'test/core/private_windows_concord_test.dart': '2eb47e6eece6b37f9e0a4cdee4a04b72e58af74b',
+              'lib/core/pilot/v1_pilot_policy.dart': '5a76998a38cf00afbd2b74ef8da4674a6d6ffe5f',
+              'test/core/v1_pilot_policy_test.dart': '9bb85f4dde73993cf0c4efab030408eb610ae3c2',
+          }
+          PURE_PREVIEW_OK = 'V1_PURE_PREVIEW selector=10/10 groups=3; policy=13/13 groups=4'
+          def exact_preview_unit_gate(tree, isolated_parent, flutter_root, run_pure):
+              tree = P(tree).resolve(strict=True)
+              sources = {}
+              for rel, pin in PURE_PREVIEW_BLOBS.items():
+                  p = tree / rel
+                  prep_gate(p.is_file() and not p.is_symlink() and p.resolve().is_relative_to(tree),
+                            'PURE_PREVIEW_PATH_PIN')
+                  raw = p.read_bytes()
+                  prep_gate(prep_blob(raw) == pin, 'PURE_PREVIEW_BLOB_PIN')
+                  sources[rel] = raw.decode('utf-8')
+              native = sources['lib/core/pilot/private_windows_concord.dart']
+              # Input is an exact Git blob. Copy just its no-import selector declaration and constant.
+              a = re.search(r"(?m)^const _previewArgument = '[^']+';$", native)
+              b = re.search(r'(?ms)^String\? selectPrivateConcordPreview\(\{.*?^\}(?=\n|$)', native)
+              prep_gate(a is not None and b is not None, 'PURE_PREVIEW_DECLARATION_PIN')
+              policy = sources['lib/core/pilot/v1_pilot_policy.dart']
+              prep_gate(not re.search(r'(?m)^\s*(?:import|export|part)\s', policy), 'PURE_PREVIEW_POLICY_IMPORT')
+              dart = P(flutter_root) / 'bin' / 'cache' / 'dart-sdk' / 'bin' / ('dart.exe' if os.name == 'nt' else 'dart')
+              prep_gate(dart.is_absolute() and dart.is_file(), 'PURE_PREVIEW_DART_PIN')
+              with tempfile.TemporaryDirectory(prefix='pure-preview-', dir=isolated_parent) as folder:
+                  q = P(folder).resolve(strict=True)
+                  prep_gate(not q.is_relative_to(tree), 'PURE_PREVIEW_NOT_ISOLATED')
+                  (q/'selector.dart').write_text(a.group(0)+'\n\n'+b.group(0)+'\n', encoding='utf-8')
+                  (q/'policy.dart').write_text(policy, encoding='utf-8')
+                  for name, original, lib, module in (
+                      ('selector', 'test/core/private_windows_concord_test.dart', 'private_windows_concord', 'selector'),
+                      ('policy', 'test/core/v1_pilot_policy_test.dart', 'v1_pilot_policy', 'policy'),
+                  ):
+                      original_header = "import 'package:fl_clash/core/pilot/"+lib+".dart';\nimport 'package:flutter_test/flutter_test.dart';\n"
+                      test = sources[original]
+                      prep_gate(test.startswith(original_header), 'PURE_PREVIEW_TEST_IMPORT_PIN')
+                      body = test[len(original_header):]
+                      prep_gate(not re.search(r'(?m)^\s*(?:import|export|part)\s', body), 'PURE_PREVIEW_FORBIDDEN_IMPORT')
+                      (q/(name+'_test.dart')).write_text(
+                          "import '"+module+".dart';\nimport 'assertions.dart';\n"+body, encoding='utf-8')
+                  (q/'assertions.dart').write_text("""int groups = 0;
+          int checks = 0;
+          const isNull = null;
+          void test(String label, void Function() body) {
+            body();
+            groups++;
+          }
+          void expect(Object? actual, Object? expected) {
+            if (actual != expected) throw StateError('pure V1 assertion failed');
+            checks++;
+          }
+          void requireCounts(int wantedGroups, int wantedChecks) {
+            if (groups != wantedGroups || checks != wantedChecks) {
+              throw StateError('pure V1 assertion count mismatch');
+            }
+            groups = 0;
+            checks = 0;
+          }
+          """, encoding='utf-8')
+                  (q/'pure_preview_gate.dart').write_text("""import 'selector_test.dart' as selector;
+          import 'policy_test.dart' as policy;
+          import 'assertions.dart';
+          void main() {
+            selector.main();
+            requireCounts(3, 10);
+            policy.main();
+            requireCounts(4, 13);
+            print('"""+PURE_PREVIEW_OK+"""');
+          }
+          """, encoding='utf-8')
+                  package_config = q/'package_config.json'
+                  package_config.write_text('{"configVersion":2,"packages":[]}\n', encoding='utf-8')
+                  output = run_pure([str(dart), '--disable-dart-dev', '--packages='+str(package_config),
+                                     str(q/'pure_preview_gate.dart')], cwd=q, quiet=True)
+                  prep_gate(output == PURE_PREVIEW_OK, 'PURE_PREVIEW_ASSERTION_RECEIPT')
+                  prep_gate(not (q/'.dart_tool').exists(), 'PURE_PREVIEW_UNEXPECTED_DART_TOOL')
+              return PURE_PREVIEW_OK
           def sha(path):
               with path.open('rb') as f:
                   return hashlib.file_digest(f,'sha256').hexdigest()
@@ -856,7 +1044,8 @@ jobs:
                       assert run(['git','rev-parse','HEAD:core/Clash.Meta'],cwd=d,quiet=True)=='9c4d014d92a5090d03b78427b1094900467903b3'
                       prism='cae9a43572bddb9b20b9350ef7fde3f434a758c7'
                       assert run(['git','rev-parse','HEAD:plugins/prism_ui'],cwd=d,quiet=True)==prism
-                      assert re.search(r'(?m)^version: 0\.9\.5\+2026112702$',(d/'pubspec.yaml').read_text(encoding='utf8'))
+                      want_version={'baseline':'0.9.5+2026112702','preview':'0.9.6-v1.preview.1+2026121601'}[arm]
+                      assert re.search(r'(?m)^version: '+re.escape(want_version)+r'$',(d/'pubspec.yaml').read_text(encoding='utf8'))
                       stage='signing_gate'
                       reject_signing_inputs(d)
                       stage='config_strip'
@@ -884,8 +1073,7 @@ jobs:
                       run(['dart','run','build_runner','build','--delete-conflicting-outputs'],cwd=d)
                       if arm=='preview':
                           stage='preview_test'
-                          with preview_test_flags(d):
-                              run(['flutter','test','--no-pub','test/core/private_windows_concord_test.dart'],cwd=d)
+                          exact_preview_unit_gate(d,root,os.environ['FLUTTER_ROOT'],run)
                       stage='go_metadata'
                       def private_go(argv,cwd):
                           capture=argv[:3]!=['go','mod','tidy']
@@ -937,8 +1125,6 @@ jobs:
                           proof={'unsigned_apk_sha256':sha(apk),'installable_without_signing':False}
                       else:
                           argv=['flutter','build',platform,'--debug','--no-pub','--dart-define=SAFE_MODE=true']
-                          if arm=='preview' and platform=='windows':
-                              argv+=['--dart-define=V1_CONCORD_PRIVATE_PREVIEW=true']
                           run(argv,cwd=d)
                           stage='bundle_verify'
                           if platform=='windows':
@@ -955,7 +1141,7 @@ jobs:
                           proof={'app_sha256':sha(app),'go_sha256':sha(core)}
                       stage='receipt'
                       (out/'receipt.json').write_text(json.dumps(dict(proof,source=refs[arm],platform=platform,arch=arch,
-                          version='0.9.5+2026112702',branded_native_096=False,blind_reviews=0,screenshots=0),sort_keys=True),encoding='utf8')
+                          version=want_version,branded_native_096=False,blind_reviews=0,screenshots=0),sort_keys=True),encoding='utf8')
                       print(arm+' native output validated and staged for sealing only')
                   except Exception as exc:
                       failed.append(arm)

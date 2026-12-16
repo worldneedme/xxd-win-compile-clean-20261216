@@ -4,15 +4,20 @@ P=pathlib.Path
 SDK='ae9b586f34a8443573f82ef57c3bf914a908cbf7'
 PRISM='cae9a43572bddb9b20b9350ef7fde3f434a758c7'
 PRISM_BLOB='86cdf911709a5806b3c6309e407ae9f44fc8966a'
-REFS={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f','preview':'96f7b7c75c5a34a770f9894cb31361e781f2d7ed'}
-INPUTS={"plugins/window/pubspec.yaml":"0da3c78161f50e4739ac35b6d566e8a903a756bc","plugins/proxy/pubspec.yaml":"14e5d4ca4f235f186676420c86e3cef691659e62","plugins/tray/pubspec.yaml":"ff1961bbb9ab305ed64af1b743a791077061035b","plugins/wifi_ssid/pubspec.yaml":"5314d435080def5adaf02edd1087c27c800dfd4e","plugins/code_forge/pubspec.yaml":"085a1c95bd0535ffd211545f9232a999828bf0a3","plugins/dynamic_color/pubspec.yaml":"63372df79f7e9372388253ac520e22aca789b89f","plugins/rust_api/pubspec.yaml":"e609b6874ad82ae4ab30236413e1fb1d10f95b01","plugins/setup/pubspec.yaml":"aa5546ec5271fc55432c3e937a55b40dbb3c6335","plugins/setup/setup_hooks/pubspec.yaml":"129297cb2a44dd4c9b70a8b3e50c413ba0f44793","pubspec.yaml":"c49dbcba549e7302f8892b42d5dc3a775ac209f9","pubspec.lock":"28a60599758aa368b0e5f15b16c394bd8a8ea8e0"}
+REFS={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f','preview':'66d552e84b0fe167371ac20e168b0f914c774590'}
+INPUTS={"plugins/window/pubspec.yaml":"0da3c78161f50e4739ac35b6d566e8a903a756bc","plugins/proxy/pubspec.yaml":"14e5d4ca4f235f186676420c86e3cef691659e62","plugins/tray/pubspec.yaml":"ff1961bbb9ab305ed64af1b743a791077061035b","plugins/wifi_ssid/pubspec.yaml":"5314d435080def5adaf02edd1087c27c800dfd4e","plugins/code_forge/pubspec.yaml":"085a1c95bd0535ffd211545f9232a999828bf0a3","plugins/dynamic_color/pubspec.yaml":"63372df79f7e9372388253ac520e22aca789b89f","plugins/rust_api/pubspec.yaml":"e609b6874ad82ae4ab30236413e1fb1d10f95b01","plugins/setup/pubspec.yaml":"aa5546ec5271fc55432c3e937a55b40dbb3c6335","plugins/setup/setup_hooks/pubspec.yaml":"129297cb2a44dd4c9b70a8b3e50c413ba0f44793" }
+ARM_INPUTS={
+    'baseline':{'pubspec.yaml':'c49dbcba549e7302f8892b42d5dc3a775ac209f9','pubspec.lock':'28a60599758aa368b0e5f15b16c394bd8a8ea8e0'},
+    'preview':{'pubspec.yaml':'3d13ef4dc040c60f9bed438ada364582cc5e7b5c','pubspec.lock':'9922064e4c6d0131af0679f30db9079683362874'}}
+VERSIONS={'baseline':b'0.9.5+2026112702','preview':b'0.9.6-v1.preview.1+2026121601'}
+CANDIDATE_LOCK_SHA256='1eafb8c7ba3474fb04ca5d501709fbb8f98b2f3f07a304e3c12aa674a007811a'
 HEX=re.compile(r'[0-9a-f]{64}\Z')
 WHEEL='pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl'
 WHEEL_SHA='ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc'
 WHEEL_URL='https://files.pythonhosted.org/packages/8b/9d/b3589d3877982d4f2329302ef98a8026e7f4443c765c46cfecc8858c6b4b/'+WHEEL
 PRISM_URL='https://github.com/chen08209/prism_ui.git'
 STAGES={'lock_setup','lock_sdk','lock_inputs','lock_prism','lock_regen','lock_diff','lock_strict','lock_pin'}
-REASONS={'SDK_REVISION','SDK_DART','SDK_LAUNCHER','SDK_JSON','SDK_VERSION','INPUT_PIN','PROOF_MISSING','DIGEST_MISMATCH','HTTP','SOLVER','LOCK_GRAPH','ARCHIVE_HASH','RELATIVE_PATH','TOOL_TIMEOUT','COMMAND','AUDIT','WHEEL','UNKNOWN'}
+REASONS={'SDK_REVISION','SDK_DART','SDK_LAUNCHER','SDK_JSON','SDK_VERSION','INPUT_PIN','PROOF_MISSING','DIGEST_MISMATCH','CANDIDATE_LOCK_PIN','VERSION_PIN','HTTP','SOLVER','LOCK_GRAPH','ARCHIVE_HASH','RELATIVE_PATH','TOOL_TIMEOUT','COMMAND','AUDIT','WHEEL','UNKNOWN'}
 ARMS={'both','baseline','preview'}
 SAMPLES=((b'version solving failed','SOLVER'),(b'being a valid resolution','LOCK_GRAPH'),
          (b'lockfile is not an exact match','LOCK_GRAPH'),(b'content hash','ARCHIVE_HASH'),
@@ -114,27 +119,37 @@ def execute(mode):
             gate(command(['git','rev-parse','FETCH_HEAD'],cwd=pubdir,env=env,capture=True).decode().strip()==PRISM,'INPUT_PIN')
             prism=command(['git','show','FETCH_HEAD:pubspec.yaml'],cwd=pubdir,env=env,capture=True)
             gate(blob(prism)==PRISM_BLOB,'INPUT_PIN')
-            old={}; new={}
+            source_lock={}; build_lock={}
             for arm,pin in REFS.items():
                 stage='lock_inputs'
                 source=root/arm
                 gate(command(['git','rev-parse','HEAD'],cwd=source,env=env,capture=True).decode().strip()==pin,'INPUT_PIN')
                 gate(command(['git','rev-parse','HEAD:plugins/prism_ui'],cwd=source,env=env,capture=True).decode().strip()==PRISM,'INPUT_PIN')
                 dest=work/arm
-                for rel,wanted in INPUTS.items():
-                    raw=(source/rel).read_bytes()
+                for rel,wanted in {**INPUTS,**ARM_INPUTS[arm]}.items():
+                    f=source/rel
+                    gate(not f.is_symlink() and f.is_file() and f.resolve().is_relative_to(source.resolve()),'INPUT_PIN')
+                    raw=f.read_bytes()
                     gate(blob(raw)==wanted,'INPUT_PIN')
+                    if rel=='pubspec.yaml':
+                        gate(re.findall(rb'(?m)^version:[ \t]*([^\r\n]+)$',raw)==[VERSIONS[arm]],'VERSION_PIN')
                     target=dest/rel; target.parent.mkdir(parents=True,exist_ok=True); target.write_bytes(raw)
                 prism_dest=dest/'plugins/prism_ui/pubspec.yaml'
                 prism_dest.parent.mkdir(parents=True); prism_dest.write_bytes(prism)
-                old[arm]=(dest/'pubspec.lock').read_bytes()
-                stage='lock_regen'
-                command(['flutter','pub','get'],cwd=dest,env=pub_env(env,work/('regen-cache-'+arm)),timeout=900)
-                new[arm]=(dest/'pubspec.lock').read_bytes()
+                source_lock[arm]=(dest/'pubspec.lock').read_bytes()
+                if arm=='baseline':
+                    stage='lock_regen'
+                    command(['flutter','pub','get'],cwd=dest,env=pub_env(env,work/'regen-cache-baseline'),timeout=900)
+                    build_lock[arm]=(dest/'pubspec.lock').read_bytes()
+                else:
+                    # The reviewed candidate already tracks its lock. Never regenerate or write to the candidate source.
+                    gate(hmac.compare_digest(sha(source_lock[arm]),CANDIDATE_LOCK_SHA256),'CANDIDATE_LOCK_PIN')
+                    build_lock[arm]=source_lock[arm]
             arm='both'; stage='lock_diff'
-            gate(old['baseline']==old['preview'] and new['baseline']==new['preview'],'DIGEST_MISMATCH')
-            digest=sha(new['baseline'])
-            if mode=='proof': audit_with_pinned_wheel(work,old['baseline'],new['baseline'],new['preview'])
+            gate(build_lock['baseline']==build_lock['preview'],'DIGEST_MISMATCH')
+            digest=sha(build_lock['baseline'])
+            gate(hmac.compare_digest(digest,CANDIDATE_LOCK_SHA256),'CANDIDATE_LOCK_PIN')
+            if mode=='proof': audit_with_pinned_wheel(work,source_lock['baseline'],build_lock['baseline'],source_lock['preview'])
             else: gate(hmac.compare_digest(digest,want),'DIGEST_MISMATCH')
             for arm in REFS:
                 stage='lock_strict'
@@ -146,17 +161,29 @@ def execute(mode):
                     else: q.unlink(missing_ok=True)
                 command(['flutter','pub','get','--enforce-lockfile'],cwd=dest,
                         env=pub_env(env,work/('strict-cache-'+arm)),timeout=900)
-                gate((dest/'pubspec.lock').read_bytes()==new[arm],'DIGEST_MISMATCH')
+                gate((dest/'pubspec.lock').read_bytes()==build_lock[arm],'DIGEST_MISMATCH')
             arm='both'; stage='lock_pin'
+            candidate=root/'preview'/'pubspec.lock'
+            gate(not candidate.is_symlink() and candidate.is_file()
+                 and candidate.read_bytes()==source_lock['preview'],'CANDIDATE_LOCK_PIN')
             if mode=='proof':
                 with open(os.environ['GITHUB_OUTPUT'],'a',encoding='utf8') as f: f.write('lock_sha256='+digest+'\n')
                 print('V1_LOCK_PROVED arms=2 strict_exit0=2 preserved=196 hosted=12 paths=4')
             else:
-                for arm in REFS:
-                    src=root/arm/'pubspec.lock'
-                    gate(blob(src.read_bytes())==INPUTS['pubspec.lock'],'INPUT_PIN')
-                    src.write_bytes(new[arm])
-                    gate(hmac.compare_digest(sha(src.read_bytes()),want),'DIGEST_MISMATCH')
+                src=root/'baseline'/'pubspec.lock'
+                gate(not src.is_symlink() and src.is_file() and src.read_bytes()==source_lock['baseline'],'INPUT_PIN')
+                # Build consumers in the matrix still use the existing shared output name.
+                # Only baseline needs staging; candidate's originally tracked lock is unchanged.
+                fd,tmp_name=tempfile.mkstemp(prefix='.v1-audited-lock-',dir=src.parent)
+                try:
+                    with os.fdopen(fd,'wb') as f:
+                        f.write(build_lock['baseline'])
+                    gate(hmac.compare_digest(sha(P(tmp_name).read_bytes()),want),'DIGEST_MISMATCH')
+                    os.replace(tmp_name,src)
+                finally:
+                    P(tmp_name).unlink(missing_ok=True)
+                gate(hmac.compare_digest(sha(src.read_bytes()),want) and
+                     candidate.read_bytes()==source_lock['preview'],'DIGEST_MISMATCH')
                 print('V1_LOCK_MATCHED arms=2 strict_exit0=2')
         return 0
     except Exception as e:
