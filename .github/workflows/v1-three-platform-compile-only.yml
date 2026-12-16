@@ -16,11 +16,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r7-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r8-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '7' &&
+      format('{0}', github.run_number) == '8' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -126,7 +126,10 @@ jobs:
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
                 'preview':'66d552e84b0fe167371ac20e168b0f914c774590'}
           pat=os.environ.pop('SOURCE_PAT','')
-          assert re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat), 'fine-grained source access not configured'
+          if not pat:
+              raise SystemExit('V1_SOURCE_ACCESS_EMPTY')
+          if not re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat):
+              raise SystemExit('V1_SOURCE_ACCESS_FORMAT_REJECTED')
           for key in ('GITHUB_TOKEN','GH_TOKEN','GIT_ASKPASS','SSH_AUTH_SOCK',
                       'ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN'):
               os.environ.pop(key,None)
@@ -173,11 +176,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r7-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r8-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '7' &&
+      format('{0}', github.run_number) == '8' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -308,7 +311,10 @@ jobs:
                 'preview':'66d552e84b0fe167371ac20e168b0f914c774590',
                 'evidence':'a9d6207cb7965597f4a5e602345cefa579233926'}
           pat=os.environ.pop('SOURCE_PAT','')
-          assert re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat), 'fine-grained source access not configured'
+          if not pat:
+              raise SystemExit('V1_SOURCE_ACCESS_EMPTY')
+          if not re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat):
+              raise SystemExit('V1_SOURCE_ACCESS_FORMAT_REJECTED')
           for key in ('GITHUB_TOKEN','GH_TOKEN','GIT_ASKPASS','SSH_AUTH_SOCK',
                       'ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN'):
               os.environ.pop(key,None)
