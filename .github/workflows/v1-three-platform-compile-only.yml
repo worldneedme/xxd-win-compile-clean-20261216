@@ -1,0 +1,277 @@
+# PRIVATE ONLY; initial import runs nothing. Opening the repo never enables it.
+name: V1 original Windows macOS Android compile only
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        type: choice
+        options: [disabled, exact-private-baseline-and-preview]
+        default: disabled
+      approval_id:
+        type: string
+        required: false
+permissions: {}
+concurrency:
+  group: v1-original-private-compile-only
+  cancel-in-progress: false
+jobs:
+  compile:
+    if: >-
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event.repository.private == true &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      inputs.scope == 'exact-private-baseline-and-preview' &&
+      inputs.approval_id != '' && inputs.approval_id == vars.V1_PRIVATE_COMPILE_APPROVAL_ID &&
+      vars.V1_PARENT_READ_BROKER_VERIFIED == 'yes' &&
+      vars.V1_PRIVATE_SCREENSHOT_COLLECTION_VERIFIED == 'yes'
+    name: Compile only ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 65
+    environment: v1-private-branded-compile
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            os: ubuntu-latest
+            arch: arm64-v8a
+            android_arch: arm64
+            target_arch: arm64
+          - platform: windows
+            os: windows-2022
+            arch: amd64
+            target_arch: amd64
+          - platform: windows
+            os: windows-11-arm
+            arch: arm64
+            target_arch: arm64
+          - platform: macos
+            os: macos-15-intel
+            arch: x86_64
+            target_arch: amd64
+          - platform: macos
+            os: macos-15
+            arch: arm64
+            target_arch: arm64
+    steps:
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.1'
+          cache: false
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          channel: master
+          flutter-version: '3.50.1'
+          cache: false
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        if: matrix.platform == 'android'
+        id: ndk
+        with:
+          ndk-version: r28c
+          add-to-path: true
+          link-to-sdk: true
+      - name: Verify private source and compile without release or upload
+        shell: bash
+        env:
+          APPROVAL: ${{ inputs.approval_id }}
+          BROKER_URL: ${{ vars.V1_PARENT_READ_BROKER_URL }}
+          BROKER_HOST: ${{ vars.V1_PARENT_READ_BROKER_HOST }}
+          PLATFORM: ${{ matrix.platform }}
+          ARCH: ${{ matrix.arch }}
+          NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+        run: |
+          python - <<'PY'
+          import hashlib, io, json, os, pathlib, re, shutil, subprocess, tarfile
+          import urllib.parse as u, urllib.request as http, zipfile
+          P = pathlib.Path
+          refs = dict(baseline='ffec41127ea4e73566417a64aaa202d45935b17f',
+                      preview='96f7b7c75c5a34a770f9894cb31361e781f2d7ed',
+                      evidence='a9d6207cb7965597f4a5e602345cefa579233926')
+          event = json.loads(P(os.environ['GITHUB_EVENT_PATH']).read_text(encoding='utf-8'))
+          assert event['repository']['private'] is True and os.environ['GITHUB_RUN_ATTEMPT'] == '1'
+          platform, arch = os.environ['PLATFORM'], os.environ['ARCH']
+          root = P(os.environ['RUNNER_TEMP'])/'v1-private-compile'
+          root.mkdir(exist_ok=False)
+          approval = os.environ['APPROVAL']
+          assert re.fullmatch(r'[A-Za-z0-9_-]{8,80}', approval)
+          broker = os.environ['BROKER_URL']
+          parsed = u.urlsplit(broker)
+          assert parsed.scheme == 'https' and parsed.hostname == os.environ['BROKER_HOST']
+          assert parsed.port in (443,None) and not (parsed.username or parsed.password or parsed.query or parsed.fragment)
+          assert re.fullmatch(r'/[A-Za-z0-9/_-]+\.git', parsed.path)
+          issuer = os.environ.pop('ACTIONS_ID_TOKEN_REQUEST_URL')
+          service_token = os.environ.pop('ACTIONS_ID_TOKEN_REQUEST_TOKEN')
+          url = u.urlsplit(issuer)
+          assert url.scheme == 'https' and url.hostname and url.hostname.endswith('.actions.githubusercontent.com')
+          class NoRedirect(http.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  return None
+          try:
+              req = http.Request(issuer+('&' if url.query else '?')+u.urlencode(
+                      {'audience':'urn:worldneedme:v1-private-parent-read:v1'}),
+                      headers={'Authorization':'Bearer '+service_token})
+              with http.build_opener(NoRedirect()).open(req, timeout=18) as resp:
+                  oidc = json.loads(resp.read(16384))['value']
+          except Exception:
+              raise SystemExit('Private broker identity unavailable') from None
+          assert isinstance(oidc, str) and re.fullmatch(r'[A-Za-z0-9_.-]{64,8192}', oidc)
+          del service_token, issuer, req
+          for secret in ('GITHUB_TOKEN','GH_TOKEN'):
+              os.environ.pop(secret, None)
+
+          def run(args, cwd=None, env=None, quiet=False, label='compile step'):
+              if os.name == 'nt' and args[0] in ('flutter','dart'):
+                  tool = shutil.which(args[0]+'.bat')
+                  assert tool
+                  args = ['cmd.exe','/d','/c',tool,*args[1:]]
+              p = subprocess.run(args, cwd=cwd, env=env, check=False, text=True,
+                                 stdout=subprocess.PIPE if quiet else None,
+                                 stderr=subprocess.PIPE if quiet else None)
+              if p.returncode:
+                  raise SystemExit(f'{label} failed, exit {p.returncode}')
+              return p.stdout.strip() if quiet else ''
+
+          # Broker must validate issuer, audience, owner/repository IDs, PRIVATE
+          # state, pinned workflow/ref/environment and approval -> one run ID,
+          # then serve only the three approved SHA objects with shallow fetch.
+          trees = {}
+          for name, want in refs.items():
+              d = root/name
+              run(['git','init','-q',str(d)], quiet=True, label='private source init')
+              e = dict(os.environ, GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
+                       GIT_TERMINAL_PROMPT='0', GIT_CONFIG_COUNT='6',
+                       GIT_CONFIG_KEY_0=f'http.{broker}.extraHeader',
+                       GIT_CONFIG_VALUE_0='Authorization: Bearer '+oidc,
+                       GIT_CONFIG_KEY_1=f'http.{broker}.extraHeader',
+                       GIT_CONFIG_VALUE_1='X-V1-Approval: '+approval,
+                       GIT_CONFIG_KEY_2='http.followRedirects',GIT_CONFIG_VALUE_2='false',
+                       GIT_CONFIG_KEY_3='protocol.allow',GIT_CONFIG_VALUE_3='never',
+                       GIT_CONFIG_KEY_4='protocol.https.allow',GIT_CONFIG_VALUE_4='always',
+                       GIT_CONFIG_KEY_5='credential.helper',GIT_CONFIG_VALUE_5='')
+              run(['git','fetch','--no-tags','--depth','1',broker,want],cwd=d,env=e,
+                  quiet=True,label='broker-only exact shallow fetch '+name)
+              run(['git','checkout','--detach','FETCH_HEAD'],cwd=d,quiet=True,label='detached checkout')
+              assert run(['git','rev-parse','HEAD'],cwd=d,quiet=True)==want
+              assert run(['git','rev-parse','--is-shallow-repository'],cwd=d,quiet=True)=='true'
+              trees[name]=d
+              del e
+          del oidc
+          assert (trees['evidence']/'tool/v1-win-private/evidence.py').is_file()
+          prism='cae9a43572bddb9b20b9350ef7fde3f434a758c7'
+          os.environ.update(GIT_TERMINAL_PROMPT='0',GOTOOLCHAIN='local',GOTELEMETRY='off',
+                            GOPROXY='https://proxy.golang.org',GOSUMDB='sum.golang.org',GOVCS='*:off')
+          cpu='aarch64' if arch=='arm64' else 'x86_64'
+          abi={'windows':'pc-windows-msvc','macos':'apple-darwin','android':'unknown-linux-gnu'}[platform]
+          os.environ['RUSTUP_TOOLCHAIN']=f'1.100.1-{cpu}-{abi}'
+          run(['rustup','toolchain','install',os.environ['RUSTUP_TOOLCHAIN'],'--profile','minimal'])
+
+          def hashfile(path):
+              with path.open('rb') as f:
+                  return hashlib.file_digest(f,'sha256').hexdigest()
+
+          def public_helper(d):
+              if platform=='windows':
+                  return  # version-pinned helper is already tracked in this branded tree
+              version='v154.0.8037.49-5'
+              if platform=='android':
+                  file=f'naiveproxy-plugin-{version}-arm64-v8a.apk'
+                  h='3a532e6894d87c1fca5c527d3598892627829c76cb5b75ed831555f384841bd0'
+                  out=d/'android/app/src/main/jniLibs/arm64-v8a/libnaive.so'
+              else:
+                  suffix='mac-arm64-arm64' if arch=='arm64' else 'mac-x64-x64'
+                  file=f'naiveproxy-{version}-{suffix}.tar.xz'
+                  h={'arm64':'8b330140e0fed15fae71732cefee16f052325c30352ae3e5638a1e9f9d54d542',
+                     'x86_64':'a3904193bd8d099eb034366c19a019f22573171aeece34e8d0206a92f0b8141d'}[arch]
+                  out=d/'macos/protocol-helpers/naive'
+              with http.urlopen(f'https://github.com/klzgrad/naiveproxy/releases/download/{version}/{file}',timeout=80) as response:
+                  raw=response.read(64*1024*1024+1)
+              assert len(raw)<=64*1024*1024 and hashlib.sha256(raw).hexdigest()==h
+              if platform=='android':
+                  with zipfile.ZipFile(io.BytesIO(raw)) as z: data=z.read('lib/arm64-v8a/libnaive.so')
+              else:
+                  with tarfile.open(fileobj=io.BytesIO(raw),mode='r:xz') as z:
+                      match=[x for x in z.getmembers() if x.isfile() and P(x.name).name=='naive']
+                      assert len(match)==1
+                      data=z.extractfile(match[0]).read()
+              assert data
+              out.parent.mkdir(parents=True,exist_ok=True)
+              out.write_bytes(data)
+              if platform=='macos': out.chmod(0o755)
+
+          for arm in ('baseline','preview'):
+              d=trees[arm]
+              assert run(['git','rev-parse','HEAD:core/Clash.Meta'],cwd=d,quiet=True)=='9c4d014d92a5090d03b78427b1094900467903b3'
+              assert run(['git','rev-parse','HEAD:plugins/prism_ui'],cwd=d,quiet=True)==prism
+              assert re.search(r'(?m)^version: 0\.9\.5\+2026112702$',(d/'pubspec.yaml').read_text(encoding='utf8'))
+              p=d/'plugins/prism_ui'
+              p.mkdir(parents=True,exist_ok=True)
+              run(['git','init','-q'],cwd=p)
+              run(['git','-c','credential.helper=','fetch','--no-tags','--depth','1',
+                   'https://github.com/chen08209/prism_ui.git',prism],cwd=p,label='verified public Prism')
+              run(['git','checkout','--detach','FETCH_HEAD'],cwd=p)
+              assert run(['git','rev-parse','HEAD'],cwd=p,quiet=True)==prism
+              public_helper(d)
+              assert not (d/'android/app/keystore.jks').exists() and not (d/'android/app/google-services.json').exists()
+              run(['flutter','pub','get','--enforce-lockfile'],cwd=d,label='Flutter dependency lock')
+              run(['flutter','gen-l10n'],cwd=d,label='original localization')
+              run(['dart','run','build_runner','build','--delete-conflicting-outputs'],cwd=d,label='original code generation')
+              if arm=='preview':
+                  run(['flutter','test','--no-pub','test/core/private_windows_concord_test.dart'],cwd=d,label='preview gates')
+              if platform=='android':
+                  assert os.environ['NDK_PATH']
+                  os.environ['ANDROID_NDK_HOME']=os.environ['NDK_PATH']
+                  android=d/'android'
+                  sdk=P(os.environ['ANDROID_HOME'])
+                  assert (sdk/'platforms/android-37/android.jar').is_file(), 'Runner lacks official SDK 37'
+                  flutter_home=P(os.environ['FLUTTER_ROOT'])
+                  wrapper=flutter_home/'bin/cache/artifacts/gradle_wrapper'
+                  if not wrapper.is_dir():
+                      run(['flutter','precache','--android'],cwd=d,label='official Android wrapper cache')
+                  properties=android/'gradle/wrapper/gradle-wrapper.properties'
+                  recorded=properties.read_bytes()
+                  assert b'gradle-9.8.0-all.zip' in recorded
+                  shutil.copytree(wrapper,android,dirs_exist_ok=True)
+                  properties.write_bytes(recorded)
+                  (android/'local.properties').write_text('flutter.sdk='+str(flutter_home)+'\n'+'sdk.dir='+str(sdk)+'\n',encoding='utf8')
+                  gradle=android/'gradlew'
+                  assert gradle.is_file(), 'Verified Gradle wrapper missing'
+                  run(['bash',str(gradle),':app:compileFlutterBuildDebug',':app:compileDebugKotlin',
+                       ':app:mergeDebugNativeLibs',':common:testDebugUnitTest',':service:testDebugUnitTest',
+                       ':app:testDebugUnitTest','-Ptarget-platform=android-arm64','--no-daemon'],
+                       cwd=d/'android',label='original Android tests and native compile; no APK')
+                  matches=list((d/'build').glob('**/merged_native_libs/**/arm64-v8a/libclash.so'))
+                  assert len(matches)==1 and matches[0].read_bytes()[:4]==b'\x7fELF'
+                  hashes={'go':hashfile(matches[0])}
+              else:
+                  args=['flutter','build',platform,'--debug','--no-pub','--dart-define=SAFE_MODE=true']
+                  if arm=='preview' and platform=='windows': args+=['--dart-define=V1_CONCORD_PRIVATE_PREVIEW=true']
+                  run(args,cwd=d,label='branded native compile')
+                  if platform=='windows':
+                      b=d/'build/windows'/('arm64' if arch=='arm64' else 'x64')/'runner/Debug'
+                      app,core=b/'WONDERX-V1.exe',b/'FlClashCore.exe'
+                      expected=b'\x64\xaa' if arch=='arm64' else b'\x64\x86'
+                      for exe in (app,core):
+                          with exe.open('rb') as f:
+                              h=f.read(64)
+                              assert h[:2]==b'MZ'
+                              f.seek(int.from_bytes(h[60:64],'little'))
+                              assert f.read(6)==b'PE\0\0'+expected
+                      assert json.loads((b/'manifest.json').read_text())['coreSha256']==hashfile(core)
+                  else:
+                      b=d/'build/macos/Build/Products/Debug/WONDERX-V1.app/Contents/MacOS'
+                      app,core=b/'WONDERX-V1',b/'FlClashCore'
+                      for f in (app,core):
+                          assert arch in run(['lipo','-archs',str(f)],quiet=True).split()
+                  hashes={'app':hashfile(app),'go':hashfile(core)}
+              with open(os.environ['GITHUB_STEP_SUMMARY'],'a',encoding='utf-8') as summary:
+                  summary.write(f'- {platform}/{arch} {arm} exact {refs[arm]} native compile: {json.dumps(hashes)}\n')
+          print('Private compile only; no retained artifact, screenshot, signing key, release or updater change.')
+          PY
