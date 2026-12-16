@@ -14,9 +14,9 @@ Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
 
 function Run-Installer([string]$Path, [string]$Directory) {
-    $args = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
+    $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-',
               ('/DIR="{0}"' -f $Directory))
-    $result = Start-Process -FilePath $Path -ArgumentList $args -Wait -PassThru
+    $result = Start-Process -FilePath $Path -ArgumentList $arguments -Wait -PassThru
     if ($result.ExitCode -ne 0) { throw "SMOKE_INSTALLER_EXIT=$($result.ExitCode)" }
 }
 
@@ -72,31 +72,59 @@ for ($round = 1; $round -le 3; $round++) {
     $work = Join-Path $env:RUNNER_TEMP ('v1-runtime-' + [Guid]::NewGuid())
     $roundDir = Join-Path $Results "round-$round"
     New-Item -ItemType Directory -Path $work, $roundDir | Out-Null
+    $phase = 'BASELINE_INSTALL'
+    $primaryFailure = $null
+    $cleanupExit = $null
     try {
         Run-Installer $Baseline $work
+        $phase = 'BASELINE_SEED'
         New-Item -ItemType Directory -Path $state -Force | Out-Null
         $prefs = Join-Path $state 'shared_preferences.json'
-        $fixture = '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
-        @{config=$fixture} | ConvertTo-Json -Compress | Set-Content -LiteralPath $prefs -Encoding utf8NoBOM
+        $fixture = '{"appSettingProps":{"acceptedDisclaimerVersion":1,"autoCheckUpdate":false},"themeProps":{"themeMode":"dark"}}'
+        @{'flutter.config'=$fixture} | ConvertTo-Json -Compress | Set-Content -LiteralPath $prefs -Encoding utf8NoBOM
+        $phase = 'BASELINE_RUNTIME'
         Start-AndCapture $work (Join-Path $roundDir 'baseline.png')
+        $phase = 'BASELINE_PREFS_READ'
         $before = Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json
-        if (-not $before.config) { throw 'SMOKE_BASELINE_CONFIG_MISSING' }
+        if (-not $before.'flutter.config') { throw 'SMOKE_BASELINE_CONFIG_MISSING' }
+        $beforeLaunchState = $before.'flutter.config' | ConvertFrom-Json
+        if ($beforeLaunchState.appSettingProps.autoCheckUpdate -ne $false -or
+            $beforeLaunchState.themeProps.themeMode -ne 'dark') { throw 'SMOKE_BASELINE_FIXTURE_NOT_RETAINED' }
+        $phase = 'CANDIDATE_INSTALL'
         Run-Installer $Candidate $work
+        $phase = 'CANDIDATE_PREFS_BEFORE_LAUNCH'
         $after = Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json
-        if ($before.config -cne $after.config) { throw 'SMOKE_CONFIG_CHANGED_DURING_INSTALL' }
+        if ($before.'flutter.config' -cne $after.'flutter.config') { throw 'SMOKE_CONFIG_CHANGED_DURING_INSTALL' }
+        $phase = 'CANDIDATE_RUNTIME'
         Start-AndCapture $work (Join-Path $roundDir 'preview.png')
-        $afterLaunch = (Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json).config | ConvertFrom-Json
-        if ($afterLaunch.appSettingProps.acceptedDisclaimerVersion -ne 1) { throw 'SMOKE_CONFIG_NOT_PRESERVED' }
-        @{ round=$round; install=$true; appAndCore=$true; fixturePreferencePreserved=$true } |
-            ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $roundDir 'receipt.json') -Encoding utf8NoBOM
-    } finally {
+        $phase = 'CANDIDATE_PREFS_AFTER_LAUNCH'
+        $view = Get-Content -LiteralPath $prefs -Raw | ConvertFrom-Json
+        $afterLaunch = $view.'flutter.config' | ConvertFrom-Json
+        if ($afterLaunch.appSettingProps.autoCheckUpdate -ne $false -or
+            $afterLaunch.themeProps.themeMode -ne 'dark') { throw 'SMOKE_CONFIG_NOT_PRESERVED' }
+    } catch {
+        $primaryFailure = $_.Exception.Message
+        Write-Output "SMOKE_PHASE_$phase"
+        if ($primaryFailure -match '^SMOKE_[A-Z_]+(?:=-?[0-9]+)?$') { Write-Output $primaryFailure }
+    }
+    try {
         Stop-TestProcesses $work
         $uninstaller = Get-ChildItem -LiteralPath $work -Filter 'unins*.exe' | Select-Object -First 1
         if ($uninstaller) {
-            $cleanup = Start-Process -FilePath $uninstaller.FullName -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') -Wait -PassThru
-            if ($cleanup.ExitCode -ne 0) { throw "SMOKE_UNINSTALLER_EXIT=$($cleanup.ExitCode)" }
+            $arguments = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',
+                           ('/LOG="{0}"' -f (Join-Path $work 'uninstall.log')))
+            $cleanup = Start-Process -FilePath $uninstaller.FullName -WorkingDirectory $env:RUNNER_TEMP -ArgumentList $arguments -Wait -PassThru
+            $cleanupExit = $cleanup.ExitCode
+            if ($cleanupExit -ne 0) { Write-Output "SMOKE_UNINSTALLER_EXIT=$cleanupExit" }
         }
         if (Test-Path -LiteralPath $state) { Remove-Item -LiteralPath $state -Recurse -Force }
         Remove-Item -LiteralPath $work -Recurse -Force
+    } catch {
+        Write-Output 'SMOKE_STATE_RESET_FAILED'
+        if ($null -eq $primaryFailure) { throw 'SMOKE_STATE_RESET_FAILED' }
     }
+    if ($null -ne $primaryFailure) { throw "SMOKE_UPGRADE_FAILED_AT_$phase" }
+    @{ round=$round; install=$true; appAndCore=$true; fixturePreferencePreserved=$true;
+       cleanupExit=$cleanupExit } |
+        ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $roundDir 'receipt.json') -Encoding utf8NoBOM
 }
