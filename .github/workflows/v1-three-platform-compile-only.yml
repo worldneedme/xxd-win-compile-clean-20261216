@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '11'
+      format('{0}', github.run_number) == '12'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-package-20261216' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-native-20261216-r12' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '11' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '12' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-package-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-native-20261216-r12' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '11' &&
+      format('{0}', github.run_number) == '12' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -196,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-package-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-native-20261216-r12' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '11' &&
+      format('{0}', github.run_number) == '12' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -233,7 +233,7 @@ jobs:
             arch: x86_64
             target_arch: amd64
           - platform: macos
-            os: macos-15
+            os: macos-26
             arch: arm64
             target_arch: arm64
     env:
@@ -283,6 +283,11 @@ jobs:
           ndk-version: r28c
           add-to-path: true
           link-to-sdk: true
+
+      - name: Enable long paths on the ephemeral Windows host
+        if: matrix.platform == 'windows'
+        shell: bash
+        run: git config --global core.longpaths true
 
       - name: Fetch only the exact private parent snapshots
         shell: bash
@@ -746,7 +751,7 @@ jobs:
               return kept[-12:]
           record_count=0
           operations={'dart_preview_pure','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
-                      'flutter_localization','dart_codegen','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
+                      'flutter_localization','dart_codegen','desktop_setup','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
                       'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe','dart_mac_go_preflight','mac_go_buildinfo','dart_windows_preflight'}
           reason_tokens={
               'DART_COMPILE': (b'error when reading', b'kernel_snapshot_program', b'compilation failed',
@@ -778,6 +783,7 @@ jobs:
                   if cmd[:1]==('gen-l10n',):return 'flutter_localization'
                   if cmd==('pub','get'):return 'flutter_pub'
               if name=='dart' and cmd==('run','build_runner'):return 'dart_codegen'
+              if name=='dart' and cmd[:1]==('setup.dart',):return 'desktop_setup'
               if name=='dart' and cmd[:1]==('--disable-dart-dev',) and P(args[-1]).name=='pure_preview_gate.dart':return 'dart_preview_pure'
               if name=='go' and cmd==('mod','tidy'):return 'go_metadata'
               if name=='go' and cmd==('version','-m'):return 'mac_go_buildinfo'
@@ -793,6 +799,41 @@ jobs:
               if name=='sdkmanager':return 'android_sdk'
               if name in ('git','rustup','lipo'):return name
               return 'other'
+          tool_error = re.compile(
+              r'(?i)^(?:SEVERE:\s*)?(?:(?:\[\s*\+?\d+\s*(?:ms|s)\]\s*)?'
+              r'(?:fatal error|error(?:\[E\d{4}\])?|caused by|exception|go|gomobile|'
+              r'rustc|cargo|ld|link|clang(?:\+\+)?|cmake error|xcodebuild|'
+              r'process exception|unhandled exception|file system exception|'
+              r'buildexception|builderror|infraerror|oserror|failure)\s*:|'
+              r'(?:>\s*)?(?:execution failed for task|could not (?:compile|find|resolve|'
+              r'execute|create|start|load)|failed to (?:run|execute|build|load|resolve|compile|'
+              r'download)|no (?:such file|matching package|space left)|cannot (?:find|open|'
+              r'execute|create|locate)|unsupported |package .+ is not in std|'
+              r'package .+ imports |module .+ found|linker .+ not found|'
+              r'process .+ finished with non-zero exit value|'
+              r'.{0,260}\.(?:go|rs|c|h|cpp|dart|kt|kts|java):\d{1,6}(?::\d{1,5})?:))'
+          )
+          diagnostic_sensitive = re.compile(
+              r'(?i)private key|client[_ -]?secret|password|passphrase|'
+              r'authorization|bearer\s|token\b|api[_ -]?key|credential|'
+              r'https?://|ssh://|(?:^|\s)env\s*[:=]|\b(?:exec|command line)\s*:|'
+              r'gh[pousr]_[a-z0-9]|github_pat_|BEGIN [A-Z ]+|(?:[^\s]+@[^\s]+\.[^\s]+)'
+          )
+          diagnostic_path = re.compile(
+              r'(?i)(?<![\w])(?:[A-Z]:[\\/]|~?/|\\\\)[^\s:<>|,;*?]+'
+              r'|(?<![\w])(?:\.{1,2}[\\/])?[^\s:<>|,;*?]+[\\/][^\s:<>|,;*?]+'
+          )
+
+          def detailed_error(line):
+              line = line.strip()
+              if len(line) > 1600 or not tool_error.match(line) or diagnostic_sensitive.search(line):
+                  return None
+              line = re.sub(r'[\x00-\x1f\x7f]', ' ', line)
+              line = re.sub(r'''(?:"[^"]*"|'[^']*'|`[^`]*`)''', '<quoted>', line)
+              line = diagnostic_path.sub('<path>', line)
+              line = re.sub(r'[A-Za-z0-9_+=-]{28,}', '<value>', line)
+              return line[:320]
+
           def stream_evidence(file,quiet=False,on_failure=False):
               file.seek(0,os.SEEK_END)
               n=file.tell()
@@ -821,7 +862,7 @@ jobs:
               sensitive=0
               for index,value in enumerate(sampled):
                   plain=ansi.sub('',value)
-                  if credential_line.search(plain) or configure_path.search(plain):
+                  if credential_line.search(plain) or diagnostic_sensitive.search(plain):
                       sensitive+=1
                       continue
                   if quiet:
@@ -829,7 +870,12 @@ jobs:
                   wrapper=wrappers.get(index)
                   if wrapper:
                       matching.add(wrapper[1])
-                  fragment=wrapper[0] if wrapper else canonical_line(plain)
+                  fragment=wrapper[0] if wrapper else (None if configure_path.search(plain) else canonical_line(plain))
+                  detail=detailed_error(plain) if on_failure else None
+                  if detail is not None:
+                      if len(first_known)<5 and detail not in first_known and detail!=fragment:
+                          first_known.append(detail)
+                      fragment=detail if not wrapper else fragment
                   if fragment is not None:
                       recognized+=1
                       if on_failure and len(first_known)<3 and fragment not in first_known and preserve_first_failure(fragment):
@@ -985,21 +1031,31 @@ jobs:
                   diagnostic_tail(stage,current_arm,p.returncode,out,err,op=op,
                                   out_summary=osummary,err_summary=esummary,reasons=reasons)
                   if p.returncode:
-                      if platform=='windows' and op=='flutter_windows' and stage=='native_compile' and cwd is not None:
+                      if platform=='windows' and op in ('flutter_windows','desktop_setup') and cwd is not None:
                           try:
                               windows_failure_evidence(P(cwd),p.returncode)
                           except (OSError,ValueError):
                               pass
                       if cwd is not None and stage in ('mac_go_preflight','native_compile','preview_test','desktop_package','package_smoke','android_assemble','android_unit_test'):
-                          hook=P(cwd)/'.dart_tool/setup_build_cache/hook.log'
-                          try:
-                              if not hook.is_symlink() and hook.is_file() and hook.resolve().is_relative_to(P(cwd).resolve()):
-                                  with hook.open('rb') as f:
-                                      hsummary,hr,hw=stream_evidence(f,on_failure=True)
-                                  diagnostic_tail(stage,current_arm,p.returncode,op='hook_log',out=hw,
-                                                  out_summary=hsummary,reasons=hr or ('NO_RECOGNIZED_MARKER',))
-                          except OSError:
-                              pass
+                          tree=trees.get(current_arm)
+                          if tree is not None:
+                              tool_dir=tree/'.dart_tool'
+                              if tool_dir.is_dir() and not tool_dir.is_symlink():
+                                  logs=[tool_dir/'setup_build_cache/hook.log']
+                                  hooks=tool_dir/'hooks_runner'
+                                  if hooks.is_dir() and not hooks.is_symlink():
+                                      logs.extend(f for f in hooks.rglob('*') if f.name in
+                                                  ('stderr.txt','stdout.txt','hook.log'))
+                                  for hook in sorted(logs)[:12]:
+                                      try:
+                                          if hook.is_symlink() or not hook.is_file() or not hook.resolve().is_relative_to(tree.resolve()):
+                                              continue
+                                          with hook.open('rb') as f:
+                                              hsummary,hr,hw=stream_evidence(f,on_failure=True)
+                                          diagnostic_tail(stage,current_arm,p.returncode,op='hook_log',out=hw,
+                                                          out_summary=hsummary,reasons=hr or ('NO_RECOGNIZED_MARKER',))
+                                      except OSError:
+                                          continue
                       raise NativePhaseError(p.returncode,journaled=True)
                   if quiet:
                       stdout.seek(0)
@@ -1492,12 +1548,19 @@ jobs:
                   with zipfile.ZipFile(package) as archive:
                       assert archive.testzip() is None
                       names = [name.replace(chr(92), '/') for name in archive.namelist()]
-                      for binary in ('WONDERX-V1.exe', 'FlClashCore.exe'):
-                          matches = [name for name, normalized in zip(archive.namelist(), names)
-                                     if normalized.rsplit('/', 1)[-1] == binary]
-                          assert len(matches) == 1
-                          with archive.open(matches[0]) as entry:
+                      members = dict(zip(names, archive.namelist()))
+                      required = ('WONDERX-V1.exe', 'FlClashCore.exe', 'WONDERX-V1-Helper.exe',
+                                  'manifest.json', 'flutter_windows.dll', 'protocol-helpers/naive.exe')
+                      assert len(members) == len(names)
+                      for filename in required:
+                          assert filename in members
+                      for binary in required[:3]:
+                          with archive.open(members[binary]) as entry:
                               verify_pe(entry, arch)
+                      manifest = archive.getinfo(members['manifest.json'])
+                      assert 0 < manifest.file_size <= 65536
+                      with archive.open(members['FlClashCore.exe']) as entry:
+                          assert json.loads(archive.read(manifest))['coreSha256'] == hashlib.file_digest(entry,'sha256').hexdigest()
               elif platform == 'windows':
                   with package.open('rb') as installer:
                       assert installer.read(2) == b'MZ'
@@ -1740,7 +1803,7 @@ jobs:
                           gradle=['bash',str(android/'gradlew'),'--no-daemon','-I',str(init),
                                   '-Ptarget-platform=android-arm64','-Pdart-defines=U0FGRV9NT0RFPXRydWU=']
                           stage='android_assemble'
-                          run([*gradle,':app:assembleRelease'],cwd=android)
+                          run([*gradle,'--stacktrace','--console=plain',':app:assembleRelease'],cwd=android)
                           stage='android_unit_test'
                           run([*gradle,':common:testDebugUnitTest',':service:testDebugUnitTest',
                                ':app:testDebugUnitTest'],cwd=android)
@@ -1761,25 +1824,13 @@ jobs:
                               stage='windows_native_preflight'
                               windows_native_preflight(d,root,os.environ['FLUTTER_ROOT'],arch,run)
                               stage='native_compile'
-                          argv=['flutter','build',platform,'--debug','--no-pub','--dart-define=SAFE_MODE=true']
-                          run(argv,cwd=d)
-                          stage='bundle_verify'
-                          if platform=='windows':
-                              bundle=d/'build/windows'/('arm64' if arch=='arm64' else 'x64')/'runner/Debug'
-                              app,core=bundle/'WONDERX-V1.exe',bundle/'FlClashCore.exe'
-                              for binary in (app,core):pe(binary,arch)
-                              assert json.loads((bundle/'manifest.json').read_text(encoding='utf8'))['coreSha256']==sha(core)
-                          else:
-                              bundle=d/'build/macos/Build/Products/Debug/WONDERX-V1.app'
-                              app,core=bundle/'Contents/MacOS/WONDERX-V1',bundle/'Contents/MacOS/FlClashCore'
-                              for f in (app,core):assert arch in run(['lipo','-archs',str(f)],quiet=True).split()
-                          proof={'debug_app_sha256':sha(app),'debug_go_sha256':sha(core)}
+                          proof={}
                           stage='desktop_package'
                           targets={'windows':('exe','zip'),'macos':('dmg',)}[platform]
                           dist=d/'dist'
                           assert not dist.exists()
                           run(['dart','setup.dart',platform,'--env','stable','--arch',
-                               'arm64' if arch=='arm64' else 'amd64','--targets',','.join(targets)],cwd=d)
+                               'arm64' if arch=='arm64' else 'amd64','--targets',','.join(targets),'-v'],cwd=d)
                           packages={}
                           for target in targets:
                               matches=sorted(dist.rglob('*.'+target))
