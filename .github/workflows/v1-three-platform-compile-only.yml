@@ -1,4 +1,4 @@
-# Public compile lane; source PAT is step-local, plaintext never uploaded.
+# Public package verification lane; source PAT is step-local, plaintext never uploaded.
 name: V1 verified lock then encrypted native matrix
 on:
   workflow_dispatch:
@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '10'
+      format('{0}', github.run_number) == '11'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-r10-096-native-20261216' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-package-20261216' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '10' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '11' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r10-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-package-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '10' &&
+      format('{0}', github.run_number) == '11' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -107,41 +107,7 @@ jobs:
         env:
           PUBLIC_CERT_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
           CERT_DER_SHA256: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
-        run: |
-          python - <<'PY'
-          import base64,hashlib,os,pathlib,re,shutil,subprocess
-          P=pathlib.Path
-          root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
-          root.mkdir(mode=0o700,exist_ok=False)
-          for folder in ('logs','output','cipher'):
-              (root/folder).mkdir(mode=0o700)
-          raw=base64.b64decode(os.environ.get('PUBLIC_CERT_B64',''),validate=True)
-          expected=os.environ.get('CERT_DER_SHA256','')
-          assert re.fullmatch(r'[0-9a-f]{64}',expected) and len(raw)<=8192
-          assert re.fullmatch(rb'-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*',raw)
-          cert=root/'recipient.pem'
-          cert.write_bytes(raw)
-          candidates=[shutil.which('openssl'),'/opt/homebrew/opt/openssl@3/bin/openssl','/usr/local/opt/openssl@3/bin/openssl']
-          chosen=None
-          for tool in candidates:
-              if not tool or not P(tool).is_file():
-                  continue
-              d=subprocess.run([tool,'x509','-in',str(cert),'-outform','DER'],
-                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
-              if d.returncode or hashlib.sha256(d.stdout).hexdigest()!=expected:
-                  continue
-              proof=root/'proof.cms'
-              p=subprocess.run([tool,'cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out',str(proof),str(cert)],
-                               input=b'unclassified test only',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
-              if not p.returncode and proof.is_file() and proof.stat().st_size>128:
-                  chosen=tool
-                  proof.unlink()
-                  break
-              proof.unlink(missing_ok=True)
-          assert chosen,'cert mismatch or CMS AES-256-GCM unavailable; no source fetched'
-          (root/'sealer.txt').write_text(chosen,encoding='utf-8')
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('ready=yes\n')
-          PY
+        run: python .github/scripts/v1_cms_preflight.py
 
       - name: Install checksum-pinned official Linux Flutter SDK
         shell: bash
@@ -230,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r10-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-package-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '10' &&
+      format('{0}', github.run_number) == '11' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -294,41 +260,7 @@ jobs:
         env:
           PUBLIC_CERT_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
           CERT_DER_SHA256: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
-        run: |
-          python - <<'PY'
-          import base64,hashlib,os,pathlib,re,shutil,subprocess
-          P=pathlib.Path
-          root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
-          root.mkdir(mode=0o700,exist_ok=False)
-          for folder in ('logs','output','cipher'):
-              (root/folder).mkdir(mode=0o700)
-          raw=base64.b64decode(os.environ.get('PUBLIC_CERT_B64',''),validate=True)
-          expected=os.environ.get('CERT_DER_SHA256','')
-          assert re.fullmatch(r'[0-9a-f]{64}',expected) and len(raw)<=8192
-          assert re.fullmatch(rb'-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*',raw)
-          cert=root/'recipient.pem'
-          cert.write_bytes(raw)
-          candidates=[shutil.which('openssl'),'/opt/homebrew/opt/openssl@3/bin/openssl','/usr/local/opt/openssl@3/bin/openssl']
-          chosen=None
-          for tool in candidates:
-              if not tool or not P(tool).is_file():
-                  continue
-              d=subprocess.run([tool,'x509','-in',str(cert),'-outform','DER'],
-                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
-              if d.returncode or hashlib.sha256(d.stdout).hexdigest()!=expected:
-                  continue
-              proof=root/'proof.cms'
-              p=subprocess.run([tool,'cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out',str(proof),str(cert)],
-                               input=b'unclassified test only',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
-              if not p.returncode and proof.is_file() and proof.stat().st_size>128:
-                  chosen=tool
-                  proof.unlink()
-                  break
-              proof.unlink(missing_ok=True)
-          assert chosen,'cert mismatch or CMS AES-256-GCM unavailable; no source fetched'
-          (root/'sealer.txt').write_text(chosen,encoding='utf-8')
-          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('ready=yes\n')
-          PY
+        run: python .github/scripts/v1_cms_preflight.py
 
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
         if: matrix.platform == 'android'
@@ -438,7 +370,7 @@ jobs:
           approved_google_blob='ec7efbe187cfb35b38977f8d9eb252d006fd4064'
           enum_stages={'source_pin','rust_setup','source_tree','signing_gate','config_strip',
                        'prism','public_helper','pub_get','l10n','codegen','preview_test',
-                       'go_metadata','mac_host_toolchain','mac_go_preflight','native_compile','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
+                       'go_metadata','mac_host_toolchain','mac_go_preflight','windows_native_preflight','native_compile','desktop_package','package_smoke','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
           enum_arms={'setup','baseline','preview','unexpected'}
           class NativePhaseError(ValueError):
               def __init__(self,rc,journaled=False):
@@ -1058,7 +990,7 @@ jobs:
                               windows_failure_evidence(P(cwd),p.returncode)
                           except (OSError,ValueError):
                               pass
-                      if cwd is not None and stage in ('mac_go_preflight','native_compile','preview_test','android_assemble','android_unit_test'):
+                      if cwd is not None and stage in ('mac_go_preflight','native_compile','preview_test','desktop_package','package_smoke','android_assemble','android_unit_test'):
                           hook=P(cwd)/'.dart_tool/setup_build_cache/hook.log'
                           try:
                               if not hook.is_symlink() and hook.is_file() and hook.resolve().is_relative_to(P(cwd).resolve()):
@@ -1347,15 +1279,6 @@ jobs:
           def sha(path):
               with path.open('rb') as f:
                   return hashlib.file_digest(f,'sha256').hexdigest()
-          def pack_dir(source,out):
-              source=source.resolve(strict=True)
-              assert source.is_dir()
-              for path in source.rglob('*'):
-                  assert path.resolve(strict=True).is_relative_to(source),'external link in native bundle'
-                  assert path.is_dir() or path.is_file(),'unexpected payload filesystem object'
-                  assert path.name.casefold() not in ('.git','.env','id_rsa','id_ed25519') and not rejected_package_name(path.name)
-                  assert path.suffix.lower() not in ('.pem','.key','.p12','.pfx','.jks','.keystore','.dart'),'source or credential-like loose file'
-              shutil.copytree(source,out,symlinks=True)
           class AndroidPreflightError(ValueError):
               pass
 
@@ -1564,15 +1487,50 @@ jobs:
                       assert payload.start_dir>=16
                       in_file.seek(payload.start_dir-16)
                       assert in_file.read(16)!=b'APK Sig Block 42'
+          def verify_desktop_package(package, platform, arch, invoke, cwd):
+              if package.suffix == '.zip':
+                  with zipfile.ZipFile(package) as archive:
+                      assert archive.testzip() is None
+                      names = [name.replace(chr(92), '/') for name in archive.namelist()]
+                      for binary in ('WONDERX-V1.exe', 'FlClashCore.exe'):
+                          matches = [name for name, normalized in zip(archive.namelist(), names)
+                                     if normalized.rsplit('/', 1)[-1] == binary]
+                          assert len(matches) == 1
+                          with archive.open(matches[0]) as entry:
+                              verify_pe(entry, arch)
+              elif platform == 'windows':
+                  with package.open('rb') as installer:
+                      assert installer.read(2) == b'MZ'
+              else:
+                  invoke(['hdiutil', 'verify', str(package)], cwd=cwd)
+                  with tempfile.TemporaryDirectory(dir=root) as mounted:
+                      invoke(['hdiutil', 'attach', str(package), '-readonly', '-nobrowse',
+                              '-mountpoint', mounted], cwd=cwd)
+                      try:
+                          apps = list(P(mounted).glob('*.app'))
+                          assert len(apps) == 1
+                          binaries = apps[0] / 'Contents' / 'MacOS'
+                          executables = [binaries / name for name in ('WONDERX-V1', 'FlClash') if (binaries / name).is_file()]
+                          assert len(executables) == 1
+                          for f in (*executables, binaries / 'FlClashCore', binaries / 'naive'):
+                              assert f.is_file() and f.resolve().is_relative_to(P(mounted).resolve())
+                              assert arch in invoke(['lipo', '-archs', str(f)], cwd=cwd, quiet=True).split()
+                      finally:
+                          invoke(['hdiutil', 'detach', mounted], cwd=cwd)
+
+          def verify_pe(stream, arch):
+              dos = stream.read(64)
+              assert dos[:2] == b'MZ'
+              offset = int.from_bytes(dos[60:64], 'little')
+              assert 64 <= offset <= 1024 * 1024
+              stream.seek(offset)
+              machine = 0xaa64 if arch == 'arm64' else 0x8664
+              assert stream.read(6) == b'PE\0\0' + machine.to_bytes(2, 'little')
+
           def pe(path,arch):
-              with path.open('rb') as f:
-                  dos=f.read(64)
-                  assert dos[:2]==b'MZ'
-                  off=int.from_bytes(dos[60:64],'little')
-                  assert 64<=off<=1024*1024
-                  f.seek(off)
-                  assert f.read(6)==b'PE\0\0'+(b'\x64\xaa' if arch=='arm64' else b'\x64\x86')
-          enum_stages.add('windows_native_preflight')
+              with path.open('rb') as stream:
+                  verify_pe(stream, arch)
+
           class WindowsPreflightError(ValueError):
               pass
 
@@ -1790,10 +1748,14 @@ jobs:
                           packages=sorted({p.resolve() for p in (d/'build/app/outputs/apk/release').glob('*.apk')})
                           assert len(packages)==1,'expected exactly one assembled ARM64 APK'
                           apk=packages[0]
-                          apk_unsigned(apk)
                           out.mkdir()
-                          shutil.copyfile(apk,out/'WONDERX-compiled-unsigned-arm64.apk')
-                          proof={'unsigned_apk_sha256':sha(apk),'installable_without_signing':False}
+                          packaged_apk=out/'WONDERX-compiled-unsigned-arm64.apk'
+                          shutil.copyfile(apk,packaged_apk)
+                          stage='package_smoke'
+                          for _ in range(3):
+                              apk_unsigned(packaged_apk)
+                          proof={'unsigned_apk_sha256':sha(packaged_apk),'installable_without_signing':False,
+                                 'package_structure_checks':3,'install_smoke_rounds':0}
                       else:
                           if platform=='windows':
                               stage='windows_native_preflight'
@@ -1811,13 +1773,32 @@ jobs:
                               bundle=d/'build/macos/Build/Products/Debug/WONDERX-V1.app'
                               app,core=bundle/'Contents/MacOS/WONDERX-V1',bundle/'Contents/MacOS/FlClashCore'
                               for f in (app,core):assert arch in run(['lipo','-archs',str(f)],quiet=True).split()
+                          proof={'debug_app_sha256':sha(app),'debug_go_sha256':sha(core)}
+                          stage='desktop_package'
+                          targets={'windows':('exe','zip'),'macos':('dmg',)}[platform]
+                          dist=d/'dist'
+                          assert not dist.exists()
+                          run(['dart','setup.dart',platform,'--env','stable','--arch',
+                               'arm64' if arch=='arm64' else 'amd64','--targets',','.join(targets)],cwd=d)
+                          packages={}
+                          for target in targets:
+                              matches=sorted(dist.rglob('*.'+target))
+                              assert len(matches)==1 and matches[0].is_file() and not matches[0].is_symlink()
+                              assert matches[0].stat().st_size>0 and matches[0].resolve().is_relative_to(dist.resolve())
+                              packages[target]=matches[0]
+                          stage='package_smoke'
+                          for _ in range(3):
+                              for package in packages.values():
+                                  verify_desktop_package(package,platform,arch,run,d)
                           out.mkdir()
-                          pack_dir(bundle,out/(bundle.name if platform=='macos' else 'native-windows'))
-                          proof={'app_sha256':sha(app),'go_sha256':sha(core)}
+                          for package in packages.values():
+                              shutil.copyfile(package,out/package.name)
+                          proof.update(package_structure_checks=3,install_smoke_rounds=0,
+                                       package_sha256={item.name:sha(out/item.name) for item in packages.values()})
                       stage='receipt'
                       (out/'receipt.json').write_text(json.dumps(dict(proof,source=refs[arm],platform=platform,arch=arch,
                           version=want_version,branded_native_096=False,blind_reviews=0,screenshots=0),sort_keys=True),encoding='utf8')
-                      print(arm+' native output validated and staged for sealing only')
+                      print(arm+' package checks passed and outputs staged for sealing only')
                   except Exception as exc:
                       failed.append(arm)
                       public_failure(stage,arm,exc)
@@ -1826,7 +1807,7 @@ jobs:
               public_failure(stage,'setup',exc)
           finally:
               (root/'logs'/'compile-status.txt').write_text(
-                  ('failed: '+', '.join(failed) if failed else 'both native outputs validated')+'\n',encoding='utf8')
+                  ('failed: '+', '.join(failed) if failed else 'both package structures verified')+'\n',encoding='utf8')
           if failed:
               raise SystemExit('One or more compile phases failed; consult sealed diagnostics')
           PY
