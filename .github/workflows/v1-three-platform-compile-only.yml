@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '4' &&
+      format('{0}', github.run_number) == '5' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -177,7 +177,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '4' &&
+      format('{0}', github.run_number) == '5' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -378,7 +378,7 @@ jobs:
           approved_google_blob='ec7efbe187cfb35b38977f8d9eb252d006fd4064'
           enum_stages={'source_pin','rust_setup','source_tree','signing_gate','config_strip',
                        'prism','public_helper','pub_get','l10n','codegen','preview_test',
-                       'native_compile','bundle_verify','receipt','unexpected'}
+                       'go_metadata','native_compile','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
           enum_arms={'setup','baseline','preview','unexpected'}
           class NativePhaseError(ValueError):
               def __init__(self,rc,journaled=False):
@@ -403,6 +403,8 @@ jobs:
                           'SUBPROCESS_LAUNCH' if isinstance(error,OSError) else
                           'ASSERTION' if isinstance(error,AssertionError) else
                           'DATA_SHAPE' if isinstance(error,(TypeError,KeyError,ValueError)) else 'UNEXPECTED')
+                  if isinstance(error,NativePrepError):
+                      reason=error.args[0]
                   diagnostic_tail(stage,arm,rc,op='python_guard',event='guard',reasons=(reason,))
               print(f'V1_PHASE_FAILED stage={stage} arm={arm} rc={rc}',flush=True)
           def rejected_config_name(name):
@@ -555,7 +557,7 @@ jobs:
               return kept[-12:]
           record_count=0
           operations={'flutter_preview_test','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
-                      'flutter_localization','dart_codegen','gradle_native','android_sdk','go_metadata',
+                      'flutter_localization','dart_codegen','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
                       'git','rustup','lipo','hook_log','python_guard','other'}
           reason_tokens={
               'DART_COMPILE': (b'error when reading', b'kernel_snapshot_program', b'compilation failed',
@@ -589,7 +591,10 @@ jobs:
                   if cmd==('pub','get'):return 'flutter_pub'
               if name=='dart' and cmd==('run','build_runner'):return 'dart_codegen'
               if name=='go' and cmd==('mod','tidy'):return 'go_metadata'
-              if name=='bash' and args[1:] and P(args[1]).name=='gradlew':return 'gradle_native'
+              if name=='bash' and args[1:] and P(args[1]).name=='gradlew':
+                  if ':app:assembleRelease' in args:return 'gradle_assemble'
+                  if ':app:testDebugUnitTest' in args:return 'gradle_unit_test'
+                  return 'gradle_native'
               if name=='sdkmanager':return 'android_sdk'
               if name in ('git','rustup','lipo'):return name
               return 'other'
@@ -611,7 +616,10 @@ jobs:
               if record_count>=256:return
               record_count+=1
               allowed_long_reason=set(reason_tokens)|{'NO_OUTPUT','NO_RECOGNIZED_MARKER','SUBPROCESS_LAUNCH',
-                  'TIMEOUT','MISSING_FILE','PERMISSION_DENIED','ASSERTION','DATA_SHAPE','UNEXPECTED'}
+                  'TIMEOUT','MISSING_FILE','PERMISSION_DENIED','ASSERTION','DATA_SHAPE','UNEXPECTED',
+                  'GO_REQUIRE_SHAPE','GO_SUM_SHAPE','GO_DIR_PIN','GO_VERSION','GO_WORKSPACE_OR_TOOLCHAIN',
+                  'GO_INPUT_PIN','GO_POLICY_DRIFT','GO_DIRECTIVE_DRIFT','GO_REQUIRE_DRIFT','GO_SUM_CONFLICT',
+                  'GO_SUM_UNPINNED','GO_RESTORE_FAILED','MANIFEST_PIN','MANIFEST_RESTORE_FAILED','LOCK_MUTATED_BY_TEST'}
               e={'stage':stage if stage in enum_stages else 'unexpected',
                  'arm':arm if arm in enum_arms else 'unexpected',
                  'rc':rc if type(rc) is int and 0<=rc<=255 else 70,
@@ -622,7 +630,7 @@ jobs:
                  'stdout_tail':list(out),'stderr_tail':list(err)}
               with (root/'logs'/'stages.jsonl').open('a',encoding='utf-8') as journal:
                   journal.write(json.dumps(e,separators=(',',':'))+'\n')
-          def run(args,cwd=None,quiet=False):
+          def run(args,cwd=None,quiet=False,max_read=32768):
               op=operation(args)
               if os.name=='nt' and args[0] in ('flutter','dart'):
                   tool=shutil.which(args[0]+'.bat')
@@ -644,7 +652,7 @@ jobs:
                   diagnostic_tail(stage,current_arm,p.returncode,out,err,op=op,
                                   stdout_bytes=on,stderr_bytes=en,tail_lines_sampled=ol+el,reasons=reasons)
                   if p.returncode:
-                      if cwd is not None and stage in ('native_compile','preview_test'):
+                      if cwd is not None and stage in ('native_compile','preview_test','android_assemble','android_unit_test'):
                           hook=P(cwd)/'.dart_tool/setup_build_cache/hook.log'
                           try:
                               if not hook.is_symlink() and hook.is_file() and hook.resolve().is_relative_to(P(cwd).resolve()):
@@ -657,11 +665,118 @@ jobs:
                       raise NativePhaseError(p.returncode,journaled=True)
                   if quiet:
                       stdout.seek(0)
-                      output=stdout.read(32769)
-                      if len(output)>32768:
+                      output=stdout.read(max_read+1)
+                      if len(output)>max_read:
                           raise NativePhaseError(65)
                       return output.decode(errors='strict').strip()
                   return ''
+          from contextlib import contextmanager
+          MANIFEST_BLOB = 'c49dbcba549e7302f8892b42d5dc3a775ac209f9'
+          HOOK_OLD = b'    setup:\n      build_assets: true\n    rust_api:\n      build_assets: true\n'
+          HOOK_TEST = b'    setup:\n      build_assets: false\n    rust_api:\n      build_assets: true\n'
+          SCOPED_DIRS = ('core','core/Clash.Meta')
+          SUM = re.compile(r'h1:[a-zA-Z0-9+/]{43}=\Z')
+          GO_POLICY = ('GOVERSION','GOPROXY','GOSUMDB','GONOSUMDB','GOPRIVATE','GOINSECURE','GOVCS','GOTOOLCHAIN','GOWORK')
+          
+          class NativePrepError(RuntimeError):
+              pass
+          
+          def prep_gate(ok,reason):
+              if not ok:
+                  raise NativePrepError(reason)
+          
+          def prep_blob(raw):
+              return hashlib.sha1(f'blob {len(raw)}\0'.encode()+raw).hexdigest()
+          
+          def module_rows(data):
+              before = dict(data)
+              entries = before.pop('Require', None) or []
+              rows = {}
+              for row in entries:
+                  prep_gate(set(row).issubset({'Path','Version','Indirect'}), 'GO_REQUIRE_SHAPE')
+                  p,v=row.get('Path'),row.get('Version')
+                  prep_gate(isinstance(p,str) and isinstance(v,str) and p not in rows, 'GO_REQUIRE_SHAPE')
+                  rows[p]=v
+              return before, rows
+          
+          def sum_rows(raw):
+              rows = {}
+              for line in raw.decode('ascii').splitlines():
+                  fields=line.split()
+                  prep_gate(len(fields)==3 and SUM.fullmatch(fields[2]),'GO_SUM_SHAPE')
+                  p,v,h=fields
+                  prep_gate((p,v) not in rows,'GO_SUM_SHAPE')
+                  rows[(p,v)]=h
+              return rows
+          
+          def checked_tidy(tree, ask):
+              """ask(argv,cwd) -> private captured stdout bytes; raises original code on command failure.
+              The caller sets the approved Go version, disables credential/debug inheritance, and logs enums.
+              This helper deliberately never changes proxy, sumdb, GoVCS, private domains or toolchain flags.
+              """
+              tree=P(tree).resolve()
+              dirs=[tree/name for name in SCOPED_DIRS]
+              prep_gate(all(d.is_dir() and not d.is_symlink() and d.resolve().is_relative_to(tree) for d in dirs),'GO_DIR_PIN')
+              cfg={d:json.loads(ask(['go','env','-json',*GO_POLICY],d)) for d in dirs}
+              prep_gate(all(x.get('GOVERSION')=='go1.27.1' for x in cfg.values()),'GO_VERSION')
+              prep_gate(all(x.get('GOTOOLCHAIN')=='local' and x.get('GOWORK','') in ('','off') for x in cfg.values()),'GO_WORKSPACE_OR_TOOLCHAIN')
+              copies={}
+              before={}
+              allow=set()
+              for d in dirs:
+                  for n in ('go.mod','go.sum'):
+                      p=d/n
+                      prep_gate(not p.is_symlink() and p.is_file(),'GO_INPUT_PIN')
+                      raw=p.read_bytes()
+                      old_pin=ask(['git','rev-parse','HEAD:'+str(p.relative_to(tree)).replace('\\','/')],tree).decode().strip()
+                      prep_gate(prep_blob(raw)==old_pin,'GO_INPUT_PIN')
+                      copies[p]=raw
+                  base, req=module_rows(json.loads(ask(['go','mod','edit','-json'],d)))
+                  sums=sum_rows(copies[d/'go.sum'])
+                  before[d]=base,req,sums
+                  allow.update(req.items())
+                  allow.update((p,v.removesuffix('/go.mod')) for p,v in sums)
+              added=0
+              try:
+                  for d in dirs:
+                      ask(['go','mod','tidy'],d)
+                  for d in dirs:
+                      prep_gate(json.loads(ask(['go','env','-json',*GO_POLICY],d))==cfg[d],'GO_POLICY_DRIFT')
+                      b,r,s=before[d]
+                      after, req=module_rows(json.loads(ask(['go','mod','edit','-json'],d)))
+                      prep_gate(after==b,'GO_DIRECTIVE_DRIFT')
+                      prep_gate(all(r.get(p)==v for p,v in req.items()),'GO_REQUIRE_DRIFT')
+                      sums=sum_rows((d/'go.sum').read_bytes())
+                      prep_gate(all(sums.get(x,h)==h for x,h in s.items()),'GO_SUM_CONFLICT')
+                      delta=set(sums)-set(s)
+                      prep_gate(all((p,v.removesuffix('/go.mod')) in allow for p,v in delta),'GO_SUM_UNPINNED')
+                      added+=len(delta)
+              except BaseException:
+                  for p,raw in copies.items():
+                      p.write_bytes(raw)
+                  prep_gate(all(p.read_bytes()==raw for p,raw in copies.items()),'GO_RESTORE_FAILED')
+                  raise
+              return {'modules':2,'known_version_checksums_added':added}
+          
+          @contextmanager
+          def preview_test_flags(tree):
+              """Purely temporary focused-preview hook setting; restores original manifest on any exit."""
+              p=P(tree)/'pubspec.yaml'
+              prep_gate(p.is_file() and not p.is_symlink(),'MANIFEST_PIN')
+              raw=p.read_bytes()
+              prep_gate(prep_blob(raw)==MANIFEST_BLOB and raw.count(HOOK_OLD)==1,'MANIFEST_PIN')
+              lock=P(tree)/'pubspec.lock'
+              lock_before=lock.read_bytes()
+              digest=hashlib.sha256(lock_before).digest()
+              try:
+                  p.write_bytes(raw.replace(HOOK_OLD,HOOK_TEST,1))
+                  yield
+              finally:
+                  p.write_bytes(raw)
+                  prep_gate(p.read_bytes()==raw and prep_blob(p.read_bytes())==MANIFEST_BLOB,'MANIFEST_RESTORE_FAILED')
+                  if not lock.is_file() or hashlib.sha256(lock.read_bytes()).digest()!=digest:
+                      lock.write_bytes(lock_before)
+                      raise NativePrepError('LOCK_MUTATED_BY_TEST')
           def sha(path):
               with path.open('rb') as f:
                   return hashlib.file_digest(f,'sha256').hexdigest()
@@ -769,7 +884,13 @@ jobs:
                       run(['dart','run','build_runner','build','--delete-conflicting-outputs'],cwd=d)
                       if arm=='preview':
                           stage='preview_test'
-                          run(['flutter','test','--no-pub','test/core/private_windows_concord_test.dart'],cwd=d)
+                          with preview_test_flags(d):
+                              run(['flutter','test','--no-pub','test/core/private_windows_concord_test.dart'],cwd=d)
+                      stage='go_metadata'
+                      def private_go(argv,cwd):
+                          capture=argv[:3]!=['go','mod','tidy']
+                          return run(argv,cwd=cwd,quiet=capture,max_read=131072).encode()
+                      checked_tidy(d,private_go)
                       stage='native_compile'
                       out=root/'output'/arm
                       if platform=='android':
@@ -799,9 +920,13 @@ jobs:
                             }
                           }
                           """,encoding='utf8')
-                          run(['bash',str(android/'gradlew'),'--no-daemon','-I',str(init),'-Ptarget-platform=android-arm64',
-                               ':common:testDebugUnitTest',':service:testDebugUnitTest',':app:testDebugUnitTest',
-                               ':app:assembleRelease'],cwd=android)
+                          gradle=['bash',str(android/'gradlew'),'--no-daemon','-I',str(init),
+                                  '-Ptarget-platform=android-arm64','-Pdart-defines=U0FGRV9NT0RFPXRydWU=']
+                          stage='android_assemble'
+                          run([*gradle,':app:assembleRelease'],cwd=android)
+                          stage='android_unit_test'
+                          run([*gradle,':common:testDebugUnitTest',':service:testDebugUnitTest',
+                               ':app:testDebugUnitTest'],cwd=android)
                           stage='bundle_verify'
                           packages=sorted({p.resolve() for p in (d/'build/app/outputs/apk/release').glob('*.apk')})
                           assert len(packages)==1,'expected exactly one assembled ARM64 APK'
