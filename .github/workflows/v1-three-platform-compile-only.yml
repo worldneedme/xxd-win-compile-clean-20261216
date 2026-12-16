@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '15'
+      format('{0}', github.run_number) == '16'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-desktop-upgrade-smoke-20261216-r15' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '15' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '16' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-desktop-upgrade-smoke-20261216-r15' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '15' &&
+      format('{0}', github.run_number) == '16' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -144,7 +144,7 @@ jobs:
           P=pathlib.Path
           root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
-                'preview':'66d552e84b0fe167371ac20e168b0f914c774590'}
+                'preview':'af1a8c327e5e8ac56409f2b5e441da0866a10c4c'}
           pat=os.environ.pop('SOURCE_PAT','')
           if not pat:
               raise SystemExit('V1_SOURCE_ACCESS_EMPTY')
@@ -196,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-desktop-upgrade-smoke-20261216-r15' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '15' &&
+      format('{0}', github.run_number) == '16' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -215,6 +215,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: android
+            os: ubuntu-latest
+            arch: arm64-v8a
+            android_arch: arm64
+            target_arch: arm64
           - platform: windows
             os: windows-2022
             arch: amd64
@@ -294,7 +299,7 @@ jobs:
           P=pathlib.Path
           root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
-                'preview':'66d552e84b0fe167371ac20e168b0f914c774590',
+                'preview':'af1a8c327e5e8ac56409f2b5e441da0866a10c4c',
                 'evidence':'a9d6207cb7965597f4a5e602345cefa579233926'}
           pat=os.environ.pop('SOURCE_PAT','')
           if not pat:
@@ -358,7 +363,7 @@ jobs:
           platform,arch=os.environ['V1_PLATFORM'],os.environ['V1_ARCH']
           trees={name:root/name for name in ('baseline','preview','evidence')}
           refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
-                'preview':'66d552e84b0fe167371ac20e168b0f914c774590',
+                'preview':'af1a8c327e5e8ac56409f2b5e441da0866a10c4c',
                 'evidence':'a9d6207cb7965597f4a5e602345cefa579233926'}
           for k in ('SOURCE_PAT','GITHUB_TOKEN','GH_TOKEN','ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN'):
               os.environ.pop(k,None)
@@ -1283,7 +1288,7 @@ jobs:
           ANDROID_PROPERTIES_LIMIT=16*1024
           ANDROID_PROPERTIES_ARMS={
               'baseline': ('c49dbcba549e7302f8892b42d5dc3a775ac209f9','0.9.5','2026112702'),
-              'preview': ('3d13ef4dc040c60f9bed438ada364582cc5e7b5c','0.9.6-v1.preview.1','2026121601'),
+              'preview': ('f234ac42bcb4114217179542479a09d1ade21ac6','0.9.6-v1.preview.1','2026121701'),
           }
           ANDROID_PROPERTIES_KEYS={'sdk.dir','flutter.sdk','flutter.buildMode','flutter.versionName','flutter.versionCode'}
 
@@ -1613,7 +1618,7 @@ jobs:
                       assert run(['git','rev-parse','HEAD:core/Clash.Meta'],cwd=d,quiet=True)=='9c4d014d92a5090d03b78427b1094900467903b3'
                       prism='cae9a43572bddb9b20b9350ef7fde3f434a758c7'
                       assert run(['git','rev-parse','HEAD:plugins/prism_ui'],cwd=d,quiet=True)==prism
-                      want_version={'baseline':'0.9.5+2026112702','preview':'0.9.6-v1.preview.1+2026121601'}[arm]
+                      want_version={'baseline':'0.9.5+2026112702','preview':'0.9.6-v1.preview.1+2026121701'}[arm]
                       assert re.search(r'(?m)^version: '+re.escape(want_version)+r'$',(d/'pubspec.yaml').read_text(encoding='utf8'))
                       stage='signing_gate'
                       reject_signing_inputs(d)
@@ -1721,8 +1726,12 @@ jobs:
                           proof.update(package_structure_checks=3,install_smoke_rounds=0,
                                        package_sha256={item.name:sha(out/item.name) for item in packages.values()})
                       stage='receipt'
+                      spec_version,build_number=want_version.split('+',1)
+                      ua_version='0.9.5' if arm=='preview' else spec_version
+                      expected_ua=f'WONDERX-V1/{ua_version} ({build_number[:8]}; {platform}) flclash-x nowhere/1'
                       (out/'receipt.json').write_text(json.dumps(dict(proof,source=refs[arm],platform=platform,arch=arch,
-                          version=want_version,branded_native_096=False,blind_reviews=0,screenshots=0),sort_keys=True),encoding='utf8')
+                          version=want_version,expected_user_agent=expected_ua,branded_native_096=False,
+                          blind_reviews=0,screenshots=0),sort_keys=True),encoding='utf8')
                       print(arm+' package checks passed and outputs staged for sealing only')
                   except Exception as exc:
                       failed.append(arm)
@@ -1738,6 +1747,7 @@ jobs:
           PY
 
       - name: Run three independent desktop upgrade and launch smoke rounds
+        if: matrix.platform != 'android'
         shell: bash
         run: |
           python - <<'PY'

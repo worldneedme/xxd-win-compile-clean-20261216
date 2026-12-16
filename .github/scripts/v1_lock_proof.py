@@ -4,12 +4,12 @@ P=pathlib.Path
 SDK='ae9b586f34a8443573f82ef57c3bf914a908cbf7'
 PRISM='cae9a43572bddb9b20b9350ef7fde3f434a758c7'
 PRISM_BLOB='86cdf911709a5806b3c6309e407ae9f44fc8966a'
-REFS={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f','preview':'66d552e84b0fe167371ac20e168b0f914c774590'}
+REFS={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f','preview':'af1a8c327e5e8ac56409f2b5e441da0866a10c4c'}
 INPUTS={"plugins/window/pubspec.yaml":"0da3c78161f50e4739ac35b6d566e8a903a756bc","plugins/proxy/pubspec.yaml":"14e5d4ca4f235f186676420c86e3cef691659e62","plugins/tray/pubspec.yaml":"ff1961bbb9ab305ed64af1b743a791077061035b","plugins/wifi_ssid/pubspec.yaml":"5314d435080def5adaf02edd1087c27c800dfd4e","plugins/code_forge/pubspec.yaml":"085a1c95bd0535ffd211545f9232a999828bf0a3","plugins/dynamic_color/pubspec.yaml":"63372df79f7e9372388253ac520e22aca789b89f","plugins/rust_api/pubspec.yaml":"e609b6874ad82ae4ab30236413e1fb1d10f95b01","plugins/setup/pubspec.yaml":"aa5546ec5271fc55432c3e937a55b40dbb3c6335","plugins/setup/setup_hooks/pubspec.yaml":"129297cb2a44dd4c9b70a8b3e50c413ba0f44793" }
 ARM_INPUTS={
     'baseline':{'pubspec.yaml':'c49dbcba549e7302f8892b42d5dc3a775ac209f9','pubspec.lock':'28a60599758aa368b0e5f15b16c394bd8a8ea8e0'},
-    'preview':{'pubspec.yaml':'3d13ef4dc040c60f9bed438ada364582cc5e7b5c','pubspec.lock':'9922064e4c6d0131af0679f30db9079683362874'}}
-VERSIONS={'baseline':b'0.9.5+2026112702','preview':b'0.9.6-v1.preview.1+2026121601'}
+    'preview':{'pubspec.yaml':'f234ac42bcb4114217179542479a09d1ade21ac6','pubspec.lock':'9922064e4c6d0131af0679f30db9079683362874'}}
+VERSIONS={'baseline':b'0.9.5+2026112702','preview':b'0.9.6-v1.preview.1+2026121701'}
 CANDIDATE_LOCK_SHA256='1eafb8c7ba3474fb04ca5d501709fbb8f98b2f3f07a304e3c12aa674a007811a'
 HEX=re.compile(r'[0-9a-f]{64}\Z')
 WHEEL='pyyaml-6.0.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl'
