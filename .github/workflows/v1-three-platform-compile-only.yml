@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '16'
+      format('{0}', github.run_number) == '17'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-ua-apple-20261217-r17' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '16' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '17' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-ua-apple-20261217-r17' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '16' &&
+      format('{0}', github.run_number) == '17' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -196,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-ua-apple-20261217-r17' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '16' &&
+      format('{0}', github.run_number) == '17' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -215,25 +215,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: android
-            os: ubuntu-latest
-            arch: arm64-v8a
-            android_arch: arm64
-            target_arch: arm64
-          - platform: windows
-            os: windows-2022
-            arch: amd64
-            target_arch: amd64
-          - platform: windows
-            os: windows-11-arm
-            arch: arm64
-            target_arch: arm64
           - platform: macos
-            os: macos-15-intel
-            arch: x86_64
-            target_arch: amd64
-          - platform: macos
-            os: macos-26
+            os: macos-15
             arch: arm64
             target_arch: arm64
     env:

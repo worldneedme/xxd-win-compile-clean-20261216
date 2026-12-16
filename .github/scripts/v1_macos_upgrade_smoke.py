@@ -10,9 +10,24 @@ import time
 
 
 def run(*args, quiet=False):
-    return subprocess.run(
-        args, check=True, capture_output=quiet, text=True, timeout=180,
-    ).stdout
+    labels = {
+        ("hdiutil", "attach"): "SMOKE_DMG_ATTACH",
+        ("hdiutil", "detach"): "SMOKE_DMG_DETACH",
+        ("defaults", "write"): "SMOKE_PREFS_SEED",
+    }
+    label = labels.get(args[:2], {
+        "ditto": "SMOKE_APP_COPY",
+        "screencapture": "SMOKE_CAPTURE",
+        "ps": "SMOKE_PROCESS_LIST",
+    }.get(args[0], "SMOKE_SUBPROCESS"))
+    try:
+        return subprocess.run(
+            args, check=True, capture_output=quiet, text=True, timeout=180,
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"{label}={exc.returncode}") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{label}_TIMEOUT") from None
 
 
 def install(dmg, destination, scratch):
