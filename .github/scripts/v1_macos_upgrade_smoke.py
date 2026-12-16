@@ -1,0 +1,129 @@
+"""Run baseline and candidate installers against one synthetic preferences fixture."""
+import json
+import os
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+import tempfile
+import time
+
+
+def run(*args, quiet=False):
+    return subprocess.run(
+        args, check=True, capture_output=quiet, text=True, timeout=180,
+    ).stdout
+
+
+def install(dmg, destination, scratch):
+    with tempfile.TemporaryDirectory(dir=scratch) as mount:
+        run("hdiutil", "attach", str(dmg), "-nobrowse", "-readonly", "-mountpoint", mount)
+        try:
+            apps = list(Path(mount).glob("*.app"))
+            if len(apps) != 1:
+                raise RuntimeError("SMOKE_BAD_DMG_CONTENT")
+            with (apps[0] / "Contents/Info.plist").open("rb") as file:
+                identity = plistlib.load(file)["CFBundleIdentifier"]
+            if destination.exists():
+                preserved = scratch / "previous.app"
+                destination.rename(preserved)
+            run("ditto", str(apps[0]), str(destination))
+        finally:
+            run("hdiutil", "detach", mount)
+    return identity
+
+
+def capture(app, png):
+    binary_root = app / "Contents/MacOS"
+    apps = [binary_root / name for name in ("WONDERX-V1", "FlClash") if (binary_root / name).is_file()]
+    if len(apps) != 1:
+        raise RuntimeError("SMOKE_BAD_APP_ENTRY")
+    core = binary_root / "FlClashCore"
+    proc = subprocess.Popen(
+        [str(apps[0])], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        cwd=binary_root,
+    )
+    try:
+        for _ in range(45):
+            if proc.poll() is not None:
+                raise RuntimeError("SMOKE_APP_EXIT")
+            if core_processes(core):
+                break
+            time.sleep(1)
+        else:
+            raise RuntimeError("SMOKE_CORE_NOT_READY")
+        time.sleep(5)
+        if proc.poll() is not None or not core_processes(core):
+            raise RuntimeError("SMOKE_PROCESS_EXIT_AFTER_START")
+        run("screencapture", "-x", str(png))
+        if not png.is_file() or png.stat().st_size <= 8:
+            raise RuntimeError("SMOKE_PNG_MISSING")
+    finally:
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=5)
+        for pid in core_processes(core):
+            try:
+                os.kill(pid, 15)
+            except ProcessLookupError:
+                pass
+
+
+def core_processes(core):
+    output = run("ps", "-axww", "-o", "pid=,command=", quiet=True)
+    result = []
+    for row in output.splitlines():
+        if not row.strip():
+            continue
+        fields = row.strip().split(maxsplit=1)
+        if len(fields) == 2 and (fields[1] == str(core) or fields[1].startswith(str(core) + " ")):
+            result.append(int(fields[0]))
+    return result
+
+
+def preference(domain):
+    result = subprocess.run(
+        ["defaults", "read", domain, "flutter.config"], check=True, capture_output=True,
+        text=True, timeout=15,
+    )
+    return json.loads(result.stdout)
+
+
+def main():
+    baseline, candidate, results = map(Path, sys.argv[1:])
+    results.mkdir()
+    fixture = {"appSettingProps": {"acceptedDisclaimerVersion": 1}, "themeProps": {}}
+    domain = "com.follow.clash"
+    if subprocess.run(["defaults", "read", domain], capture_output=True, timeout=15).returncode == 0:
+        raise RuntimeError("SMOKE_STATE_ALREADY_EXISTS")
+    for number in range(1, 4):
+        result = results / f"round-{number}"
+        result.mkdir()
+        with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as root:
+            work = Path(root)
+            app = work / "WONDERX-V1.app"
+            try:
+                if install(baseline, app, work) != domain:
+                    raise RuntimeError("SMOKE_BASELINE_BUNDLE_ID")
+                run("defaults", "write", domain, "flutter.config", "-string", json.dumps(fixture))
+                capture(app, result / "baseline.png")
+                before = preference(domain)
+                if install(candidate, app, work) != domain or preference(domain) != before:
+                    raise RuntimeError("SMOKE_UPGRADE_IDENTITY_OR_PREFS_CHANGED")
+                capture(app, result / "preview.png")
+                if preference(domain)["appSettingProps"]["acceptedDisclaimerVersion"] != 1:
+                    raise RuntimeError("SMOKE_PREFS_NOT_PRESERVED")
+                (result / "receipt.json").write_text(
+                    json.dumps({"round": number, "appAndCore": True, "fixturePreferencePreserved": True}),
+                    encoding="utf-8",
+                )
+            finally:
+                subprocess.run(["defaults", "delete", domain], capture_output=True, timeout=15)
+
+
+if __name__ == "__main__":
+    main()
