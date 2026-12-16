@@ -1,5 +1,5 @@
 # Public compile lane; source PAT is step-local, plaintext never uploaded.
-name: V1 native encrypted original matrix
+name: V1 verified lock then encrypted native matrix
 on:
   workflow_dispatch:
     inputs:
@@ -12,7 +12,7 @@ concurrency:
   group: v1-encrypted-native-approved-run
   cancel-in-progress: false
 jobs:
-  compile:
+  lock-proof:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
@@ -20,11 +20,151 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
+      format('{0}', github.run_number) == '3' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
+    name: Exact SDK and frozen-lock proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 42
+    environment: v1-public-encrypted-build
+    permissions:
+      contents: read
+    env:
+      ACTIONS_STEP_DEBUG: 'false'
+      ACTIONS_RUNNER_DEBUG: 'false'
+    outputs:
+      lock_sha256: ${{ steps.prove.outputs.lock_sha256 }}
+    steps:
+      - name: Refuse runner debug
+        if: runner.debug == '1'
+        shell: bash
+        run: exit 72
+
+      - name: Checkout reviewed public lock tooling only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
+      - name: Verify Muse public certificate on this OS before any private fetch
+        id: crypto
+        shell: bash
+        env:
+          PUBLIC_CERT_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
+          CERT_DER_SHA256: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
+        run: |
+          python - <<'PY'
+          import base64,hashlib,os,pathlib,re,shutil,subprocess
+          P=pathlib.Path
+          root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
+          root.mkdir(mode=0o700,exist_ok=False)
+          for folder in ('logs','output','cipher'):
+              (root/folder).mkdir(mode=0o700)
+          raw=base64.b64decode(os.environ.get('PUBLIC_CERT_B64',''),validate=True)
+          expected=os.environ.get('CERT_DER_SHA256','')
+          assert re.fullmatch(r'[0-9a-f]{64}',expected) and len(raw)<=8192
+          assert re.fullmatch(rb'-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*',raw)
+          cert=root/'recipient.pem'
+          cert.write_bytes(raw)
+          candidates=[shutil.which('openssl'),'/opt/homebrew/opt/openssl@3/bin/openssl','/usr/local/opt/openssl@3/bin/openssl']
+          chosen=None
+          for tool in candidates:
+              if not tool or not P(tool).is_file():
+                  continue
+              d=subprocess.run([tool,'x509','-in',str(cert),'-outform','DER'],
+                               stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=15)
+              if d.returncode or hashlib.sha256(d.stdout).hexdigest()!=expected:
+                  continue
+              proof=root/'proof.cms'
+              p=subprocess.run([tool,'cms','-encrypt','-binary','-aes-256-gcm','-outform','DER','-out',str(proof),str(cert)],
+                               input=b'unclassified test only',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+              if not p.returncode and proof.is_file() and proof.stat().st_size>128:
+                  chosen=tool
+                  proof.unlink()
+                  break
+              proof.unlink(missing_ok=True)
+          assert chosen,'cert mismatch or CMS AES-256-GCM unavailable; no source fetched'
+          (root/'sealer.txt').write_text(chosen,encoding='utf-8')
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('ready=yes\n')
+          PY
+
+      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          channel: master
+          flutter-version: '3.50.1'
+          cache: false
+      - name: Fetch only the exact private parent snapshots
+        shell: bash
+        env:
+          SOURCE_PAT: ${{ secrets.V1_PARENT_READ_TOKEN }}
+        run: |
+          python - <<'PY'
+          import base64,os,pathlib,re,subprocess
+          P=pathlib.Path
+          root=P(os.environ['RUNNER_TEMP'])/'v1-sealed'
+          refs={'baseline':'ffec41127ea4e73566417a64aaa202d45935b17f',
+                'preview':'96f7b7c75c5a34a770f9894cb31361e781f2d7ed'}
+          pat=os.environ.pop('SOURCE_PAT','')
+          assert re.fullmatch(r'github_pat_[A-Za-z0-9_]{20,255}',pat), 'fine-grained source access not configured'
+          for key in ('GITHUB_TOKEN','GH_TOKEN','GIT_ASKPASS','SSH_AUTH_SOCK',
+                      'ACTIONS_ID_TOKEN_REQUEST_URL','ACTIONS_ID_TOKEN_REQUEST_TOKEN'):
+              os.environ.pop(key,None)
+          env={k:v for k,v in os.environ.items() if not k.startswith('GIT_')}
+          env.update(GIT_CONFIG_GLOBAL=os.devnull,GIT_CONFIG_NOSYSTEM='1',GIT_TERMINAL_PROMPT='0',
+                     RUNNER_DEBUG='0',ACTIONS_STEP_DEBUG='false',ACTIONS_RUNNER_DEBUG='false')
+          url='https://github.com/worldneedme/xxdmanfl0609.git'
+          header='Authorization: Basic '+base64.b64encode(('x-access-token:'+pat).encode()).decode()
+          del pat
+          f=dict(env,GIT_CONFIG_COUNT='5',GIT_CONFIG_KEY_0=f'http.{url}.extraHeader',GIT_CONFIG_VALUE_0=header,
+                 GIT_CONFIG_KEY_1='http.followRedirects',GIT_CONFIG_VALUE_1='false',
+                 GIT_CONFIG_KEY_2='protocol.allow',GIT_CONFIG_VALUE_2='never',
+                 GIT_CONFIG_KEY_3='protocol.https.allow',GIT_CONFIG_VALUE_3='always',
+                 GIT_CONFIG_KEY_4='credential.helper',GIT_CONFIG_VALUE_4='')
+          del header
+          def git(args, cwd=None, process_env=env):
+              p=subprocess.run(['git',*args],cwd=cwd,env=process_env,check=False,
+                 stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=300)
+              if p.returncode: raise ValueError('private source read failed')
+              return p.stdout.decode().strip()
+          try:
+              for arm,want in refs.items():
+                  d=root/arm
+                  git(['init','-q',str(d)])
+                  git(['fetch','--no-tags','--no-write-fetch-head','--depth','1',url,want],d,f)
+                  git(['checkout','--detach',want],d)
+                  assert git(['rev-parse','HEAD'],d)==want
+                  assert git(['rev-parse','--is-shallow-repository'],d)=='true'
+                  assert not git(['remote','-v'],d)
+          except Exception:
+              (root/'logs'/'source-status.txt').write_text('Private exact source fetch or checkout failed; credential output intentionally not collected.\n',encoding='utf-8')
+              raise SystemExit('Private exact source verification failed; no source details emitted') from None
+          finally:
+              f.clear()
+          (root/'logs'/'source-status.txt').write_text('Both private source pins verified.\n',encoding='utf-8')
+          PY
+
+      - name: Regenerate and verify both exact locks without deliverables
+        id: prove
+        shell: bash
+        run: python -I .github/scripts/v1_lock_proof.py proof
+  compile:
+    needs: lock-proof
+    if: >-
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event.repository.private == false &&
+      github.ref == 'refs/heads/main' && github.run_attempt == 1 &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      inputs.scope == 'exact-public-encrypted-private-source' &&
+      format('{0}', github.run_number) == '3' &&
+      format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
+      github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
+      needs.lock-proof.result == 'success' &&
+      needs.lock-proof.outputs.lock_sha256 != ''
     name: Encrypted native compile ${{ matrix.platform }} ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 65
+    timeout-minutes: 90
     environment: v1-public-encrypted-build
     permissions:
       contents: read
@@ -64,6 +204,13 @@ jobs:
         shell: bash
         run: exit 72
 
+      - name: Checkout reviewed public lock tooling only
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 1
+          sparse-checkout: .github/scripts
       - name: Verify Muse public certificate on this OS before any private fetch
         id: crypto
         shell: bash
@@ -179,10 +326,16 @@ jobs:
           (root/'logs'/'source-status.txt').write_text('All three private source pins verified.\n',encoding='utf-8')
           PY
 
+      - name: Resolve both exact locks and require the Ubuntu proof digest
+        shell: bash
+        env:
+          V1_LOCK_SHA256: ${{ needs.lock-proof.outputs.lock_sha256 }}
+        run: python -I .github/scripts/v1_lock_proof.py matrix
       - name: Compile exact platform arms with sealed diagnostics only
         shell: bash
         env:
           NDK_PATH: ${{ steps.ndk.outputs.ndk-path }}
+          V1_LOCK_SHA256: ${{ needs.lock-proof.outputs.lock_sha256 }}
         run: |
           python - <<'PY'
           import hashlib, io, json, os, pathlib, re, shutil, subprocess, tarfile, tempfile, urllib.request as http, zipfile
@@ -461,7 +614,12 @@ jobs:
                       stage='public_helper'
                       public_helper(d)
                       stage='pub_get'
+                      expected_lock=os.environ.get('V1_LOCK_SHA256','')
+                      if not re.fullmatch(r'[0-9a-f]{64}',expected_lock) or hashlib.sha256((d/'pubspec.lock').read_bytes()).hexdigest()!=expected_lock:
+                          raise NativePhaseError(65)
                       run(['flutter','pub','get','--enforce-lockfile'],cwd=d)
+                      if hashlib.sha256((d/'pubspec.lock').read_bytes()).hexdigest()!=expected_lock:
+                          raise NativePhaseError(65)
                       stage='l10n'
                       run(['flutter','gen-l10n'],cwd=d)
                       stage='codegen'
