@@ -12,15 +12,69 @@ concurrency:
   group: v1-encrypted-native-approved-run
   cancel-in-progress: false
 jobs:
-  lock-proof:
+  admission:
+    name: No-secret dispatch admission checks
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event_name == 'workflow_dispatch' &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == 1 &&
+      format('{0}', github.run_number) == '9'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      admitted: ${{ steps.evaluate.outputs.admitted }}
+    steps:
+      - name: Report only admission booleans
+        id: evaluate
+        shell: bash
+        env:
+          CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
+          CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
+          CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-r9-096-native-20261216' }}
+          CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
+          CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
+          CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
+          CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '9' }}
+          CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
+          CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
+          CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
+          CHECK_SHA_VAR_MATCH: ${{ github.sha == vars.V1_APPROVED_WORKFLOW_SHA }}
+        run: |
+          python3 - <<'PY'
+          import os
+          names = ('REPO', 'EVENT', 'PUBLIC_EVENT', 'REF', 'ACTOR', 'TRIGGER_ACTOR', 'SCOPE',
+                   'ATTEMPT', 'RUN', 'RUN_VAR_SET', 'RUN_VAR_MATCH', 'SHA_VAR_SET', 'SHA_VAR_MATCH')
+          states = {}
+          for name in names:
+              value = os.getenv('CHECK_' + name, '')
+              states[name] = 'yes' if value == 'true' else 'no' if value == 'false' else 'unknown'
+              print(f'V1_ADMISSION {name.lower()}={states[name]}')
+          admitted = all(state == 'yes' for state in states.values())
+          try:
+              with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf8') as output:
+                  output.write('admitted=' + ('yes' if admitted else 'no') + '\n')
+          except (OSError, KeyError):
+              raise SystemExit('V1_ADMISSION_OUTPUT_UNAVAILABLE') from None
+          print('V1_ADMISSION_ACCEPTED' if admitted else 'V1_ADMISSION_BLOCKED')
+          raise SystemExit(0 if admitted else 1)
+          PY
+  lock-proof:
+    needs: admission
+    if: >-
+      needs.admission.result == 'success' &&
+      needs.admission.outputs.admitted == 'yes' &&
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r8-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r9-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '8' &&
+      format('{0}', github.run_number) == '9' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -176,11 +230,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r8-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r9-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '8' &&
+      format('{0}', github.run_number) == '9' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
