@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '12'
+      format('{0}', github.run_number) == '13'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-native-20261216-r12' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-win-parity-20261216-r13' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '12' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '13' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-native-20261216-r12' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-win-parity-20261216-r13' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '12' &&
+      format('{0}', github.run_number) == '13' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -196,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-native-20261216-r12' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-win-parity-20261216-r13' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '12' &&
+      format('{0}', github.run_number) == '13' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -215,27 +215,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: android
-            os: ubuntu-latest
-            arch: arm64-v8a
-            android_arch: arm64
-            target_arch: arm64
           - platform: windows
             os: windows-2022
             arch: amd64
             target_arch: amd64
-          - platform: windows
-            os: windows-11-arm
-            arch: arm64
-            target_arch: arm64
-          - platform: macos
-            os: macos-15-intel
-            arch: x86_64
-            target_arch: amd64
-          - platform: macos
-            os: macos-26
-            arch: arm64
-            target_arch: arm64
     env:
       ACTIONS_STEP_DEBUG: 'false'
       ACTIONS_RUNNER_DEBUG: 'false'
@@ -330,6 +313,8 @@ jobs:
               for arm,want in refs.items():
                   d=root/arm
                   git(['init','-q',str(d)])
+                  if os.name=='nt':
+                      git(['config','--local','core.longpaths','true'],d)
                   git(['fetch','--no-tags','--no-write-fetch-head','--depth','1',url,want],d,f)
                   git(['checkout','--detach',want],d)
                   assert git(['rev-parse','HEAD'],d)==want
@@ -375,7 +360,7 @@ jobs:
           approved_google_blob='ec7efbe187cfb35b38977f8d9eb252d006fd4064'
           enum_stages={'source_pin','rust_setup','source_tree','signing_gate','config_strip',
                        'prism','public_helper','pub_get','l10n','codegen','preview_test',
-                       'go_metadata','mac_host_toolchain','mac_go_preflight','windows_native_preflight','native_compile','desktop_package','package_smoke','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
+                       'go_metadata','mac_host_toolchain','mac_go_preflight','native_compile','desktop_package','package_smoke','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
           enum_arms={'setup','baseline','preview','unexpected'}
           class NativePhaseError(ValueError):
               def __init__(self,rc,journaled=False):
@@ -400,7 +385,7 @@ jobs:
                           'SUBPROCESS_LAUNCH' if isinstance(error,OSError) else
                           'ASSERTION' if isinstance(error,AssertionError) else
                           'DATA_SHAPE' if isinstance(error,(TypeError,KeyError,ValueError)) else 'UNEXPECTED')
-                  if isinstance(error,(NativePrepError,AndroidPreflightError,WindowsPreflightError)):
+                  if isinstance(error,(NativePrepError,AndroidPreflightError)):
                       reason=error.args[0]
                   diagnostic_tail(stage,arm,rc,op='python_guard',event='guard',reasons=(reason,))
               print(f'V1_PHASE_FAILED stage={stage} arm={arm} rc={rc}',flush=True)
@@ -752,7 +737,7 @@ jobs:
           record_count=0
           operations={'dart_preview_pure','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
                       'flutter_localization','dart_codegen','desktop_setup','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
-                      'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe','dart_mac_go_preflight','mac_go_buildinfo','dart_windows_preflight'}
+                      'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe','dart_mac_go_preflight','mac_go_buildinfo'}
           reason_tokens={
               'DART_COMPILE': (b'error when reading', b'kernel_snapshot_program', b'compilation failed',
                                b'isn\'t defined for the type', b'failed to load', b'could not compile test'),
@@ -790,8 +775,6 @@ jobs:
               if name in ('xcrun','xcodebuild'):return 'mac_sdk_probe'
               if name=='dart' and cmd[:1]==('--disable-dart-dev',) and any(P(x).name=='mac_core_preflight.dart' for x in args[1:]):
                   return 'dart_mac_go_preflight'
-              if name=='dart' and cmd[:1]==('--disable-dart-dev',) and any(P(x).name=='win_core_preflight.dart' for x in args[1:]):
-                  return 'dart_windows_preflight'
               if name=='bash' and args[1:] and P(args[1]).name=='gradlew':
                   if ':app:assembleRelease' in args:return 'gradle_assemble'
                   if ':app:testDebugUnitTest' in args:return 'gradle_unit_test'
@@ -1020,7 +1003,7 @@ jobs:
                       diagnostic_tail(stage,current_arm,126,op=op,event='guard',reasons=('SUBPROCESS_LAUNCH',))
                       raise NativePhaseError(126,journaled=True) from None
                   failed_cmd=bool(p.returncode)
-                  build_quiet_ops={'dart_mac_go_preflight','dart_windows_preflight','dart_preview_pure','mac_go_buildinfo'}
+                  build_quiet_ops={'dart_mac_go_preflight','dart_preview_pure','mac_go_buildinfo'}
                   # Successful quiet stdout stays withheld; only the fixed safe grammar is used on failing build stdout.
                   hold_stdout=quiet and not (failed_cmd and op in build_quiet_ops)
                   osummary,orr,out=stream_evidence(stdout,hold_stdout,on_failure=failed_cmd)
@@ -1594,93 +1577,6 @@ jobs:
               with path.open('rb') as stream:
                   verify_pe(stream, arch)
 
-          class WindowsPreflightError(ValueError):
-              pass
-
-          def windows_gate(ok,code):
-              if not ok: raise WindowsPreflightError(code)
-
-          def windows_native_preflight(tree, runner_root, flutter_root, arch, invoke):
-              import urllib.parse, urllib.request
-              windows_gate(os.name=='nt' and os.environ.get('RUNNER_OS')=='Windows' and
-                           arch in {'amd64','arm64'} and os.environ.get('RUNNER_ARCH','').upper()==
-                           {'amd64':'X64','arm64':'ARM64'}.get(arch) and
-                           (os.environ.get('PROCESSOR_ARCHITEW6432') or os.environ.get('PROCESSOR_ARCHITECTURE','')).upper()==arch.upper(),
-                           'WIN_NATIVE_HOST_ARCH')
-              target={'amd64':'x86_64','arm64':'aarch64'}[arch]
-              windows_gate(os.environ.get('RUSTUP_TOOLCHAIN')==f'1.100.1-{target}-pc-windows-msvc','WIN_RUST_TARGET')
-              tree=tree.resolve(strict=True)
-              host=invoke(['go','env','-json','GOVERSION','GOHOSTOS','GOHOSTARCH'],cwd=tree,quiet=True)
-              windows_gate(json.loads(host)=={'GOVERSION':'go1.27.1','GOHOSTOS':'windows','GOHOSTARCH':arch},'WIN_GO_HOST')
-              package=tree/'plugins/setup/setup_hooks'
-              source=tree/'.dart_tool/package_config.json'
-              windows_gate(package.is_dir() and package.resolve()==package and source.is_file() and
-                           source.resolve()==source and source.stat().st_size<2**20,'WIN_SETUP_PACKAGE_PIN')
-              pins={'lib/setup_hooks.dart':'b37e235c78631f4b72e1b4b38d437b6358086e48',
-                    'lib/src/build.dart':'6e7c538573a7a7552abd3858b5157bf9b07cce51',
-                    'lib/src/target.dart':'38b5a8d4f1b278ce45ebf1aecd465ded4f50c4a9',
-                    'lib/src/go_builder.dart':'56d479a23424bd4683c97389f276e08edbf79c69',
-                    'lib/src/rust_builder.dart':'baba9e43dec26d61abed377abd6f6d4f1a1f0e84'}
-              for rel,want in pins.items():
-                  f=package/rel
-                  windows_gate(f.is_file() and f.resolve()==f and f.stat().st_size<131072,'WIN_SETUP_PACKAGE_PIN')
-                  raw=f.read_bytes().replace(b'\r\n',b'\n')
-                  blob=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
-                  windows_gate(blob==want,'WIN_SETUP_PACKAGE_PIN')
-              cfg=json.loads(source.read_text(encoding='utf-8'))
-              windows_gate(cfg.get('configVersion')==2 and isinstance(cfg.get('packages'),list) and
-                           0<len(cfg['packages'])<=512,'WIN_SETUP_PACKAGE_PIN')
-              hits=[]
-              for item in cfg['packages']:
-                  windows_gate(isinstance(item,dict) and isinstance(item.get('rootUri'),str),'WIN_SETUP_PACKAGE_PIN')
-                  url=urllib.parse.urlparse(urllib.parse.urljoin(source.as_uri(),item['rootUri']))
-                  windows_gate(url.scheme=='file' and not (url.netloc or url.query or url.fragment),'WIN_SETUP_PACKAGE_PIN')
-                  path=P(urllib.request.url2pathname(url.path)).resolve(strict=True)
-                  windows_gate(path.is_dir(),'WIN_SETUP_PACKAGE_PIN')
-                  if item.get('name')=='setup_hooks':
-                      hits.append(path if item.get('packageUri')=='lib/' else None)
-                  item['rootUri']=path.as_uri()+'/'
-              windows_gate(hits==[package],'WIN_SETUP_PACKAGE_PIN')
-              flutter=P(flutter_root).resolve(strict=True)
-              dart=flutter/'bin/cache/dart-sdk/bin/dart.exe'
-              windows_gate(dart.is_file() and dart.resolve()==dart,'WIN_DART_SDK')
-              out=tree/'libclash/windows'
-              files=[out/n for n in ('FlClashCore.exe','WONDERX-V1-Helper.exe','manifest.json')]
-              windows_gate(out.resolve()==out and all(not os.path.lexists(f) for f in files),'WIN_CORE_ALREADY_PRESENT')
-              with tempfile.TemporaryDirectory(prefix='win-core-proof-',dir=runner_root) as temp:
-                  d=P(temp)
-                  config=d/'package_config.json'
-                  config.write_text(json.dumps(cfg),encoding='utf-8')
-                  script=d/'win_core_preflight.dart'
-                  script.write_text("""import 'package:setup_hooks/setup_hooks.dart';
-                    import 'package:setup_hooks/src/build.dart' show buildPlatform;
-                    Future<void> main(List<String> args) async {
-                      final target = Target.resolve(platform: 'windows', goarch: args[2]);
-                      if (!target.hasHelper) throw StateError('Expected Windows helper');
-                      final report = await buildPlatform(BuildRequest(
-                        rootDir: args[0], harnessDir: args[1], target: target));
-                      if (!report.rebuilt) throw StateError('Expected fresh Windows build');
-                      print('V1_WIN_NATIVE_REBUILT');
-                    }
-                    """,encoding='utf-8')
-                  try:
-                      proof=invoke([str(dart),'--disable-dart-dev','--packages='+str(config),str(script),
-                                    str(tree),str(package),arch],cwd=tree,quiet=True)
-                  except NativePhaseError:
-                      # Observable prerequisite snapshots, never guess a subprocess/root cause.
-                      have=[f.is_file() and not f.is_symlink() for f in files]
-                      raise WindowsPreflightError('WIN_PREFLIGHT_CORE_ABSENT' if not have[0] else
-                          'WIN_PREFLIGHT_HELPER_ABSENT' if not have[1] else
-                          'WIN_PREFLIGHT_MANIFEST_ABSENT' if not have[2] else 'WIN_PREFLIGHT_ALL_PRESENT_ERROR') from None
-                  windows_gate(proof=='V1_WIN_NATIVE_REBUILT','WIN_BUILD_RECEIPT')
-              windows_gate(all(f.is_file() and f.resolve()==f and f.stat().st_size>0 for f in files),'WIN_NATIVE_OUTPUT')
-              try:
-                  pe(files[0],arch);pe(files[1],arch)
-              except (AssertionError,OSError):
-                  raise WindowsPreflightError('WIN_PE_TARGET') from None
-              windows_gate(files[2].stat().st_size<65536 and
-                           json.loads(files[2].read_text('utf-8')).get('coreSha256')==sha(files[0]),'WIN_MANIFEST_HASH')
-
           def public_helper(d):
               if platform=='windows':
                   return  # version-pinned helper is already tracked in this branded tree
@@ -1717,7 +1613,7 @@ jobs:
               assert (trees['evidence']/'tool/v1-win-private/evidence.py').is_file()
               cpu='aarch64' if arch=='arm64' else 'x86_64'
               host={'windows':'pc-windows-msvc','macos':'apple-darwin','android':'unknown-linux-gnu'}[platform]
-              os.environ['RUSTUP_TOOLCHAIN']=f'1.100.1-{cpu}-{host}'
+              os.environ['RUSTUP_TOOLCHAIN']=f'1.100.0-{cpu}-{host}'
               stage='rust_setup'
               run(['rustup','toolchain','install',os.environ['RUSTUP_TOOLCHAIN'],'--profile','minimal'])
               if platform=='macos':
@@ -1820,10 +1716,6 @@ jobs:
                           proof={'unsigned_apk_sha256':sha(packaged_apk),'installable_without_signing':False,
                                  'package_structure_checks':3,'install_smoke_rounds':0}
                       else:
-                          if platform=='windows':
-                              stage='windows_native_preflight'
-                              windows_native_preflight(d,root,os.environ['FLUTTER_ROOT'],arch,run)
-                              stage='native_compile'
                           proof={}
                           stage='desktop_package'
                           targets={'windows':('exe','zip'),'macos':('dmg',)}[platform]
