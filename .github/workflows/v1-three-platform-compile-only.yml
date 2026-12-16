@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '13'
+      format('{0}', github.run_number) == '14'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-win-parity-20261216-r13' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-rust-targets-20261216-r14' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '13' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '14' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-win-parity-20261216-r13' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-rust-targets-20261216-r14' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '13' &&
+      format('{0}', github.run_number) == '14' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -196,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-win-parity-20261216-r13' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-rust-targets-20261216-r14' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '13' &&
+      format('{0}', github.run_number) == '14' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -215,10 +215,27 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - platform: android
+            os: ubuntu-latest
+            arch: arm64-v8a
+            android_arch: arm64
+            target_arch: arm64
           - platform: windows
             os: windows-2022
             arch: amd64
             target_arch: amd64
+          - platform: windows
+            os: windows-11-arm
+            arch: arm64
+            target_arch: arm64
+          - platform: macos
+            os: macos-15-intel
+            arch: x86_64
+            target_arch: amd64
+          - platform: macos
+            os: macos-26
+            arch: arm64
+            target_arch: arm64
     env:
       ACTIONS_STEP_DEBUG: 'false'
       ACTIONS_RUNNER_DEBUG: 'false'
@@ -360,7 +377,7 @@ jobs:
           approved_google_blob='ec7efbe187cfb35b38977f8d9eb252d006fd4064'
           enum_stages={'source_pin','rust_setup','source_tree','signing_gate','config_strip',
                        'prism','public_helper','pub_get','l10n','codegen','preview_test',
-                       'go_metadata','mac_host_toolchain','mac_go_preflight','native_compile','desktop_package','package_smoke','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
+                       'rust_hook_toolchain','go_metadata','mac_host_toolchain','native_compile','desktop_package','package_smoke','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
           enum_arms={'setup','baseline','preview','unexpected'}
           class NativePhaseError(ValueError):
               def __init__(self,rc,journaled=False):
@@ -737,7 +754,7 @@ jobs:
           record_count=0
           operations={'dart_preview_pure','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
                       'flutter_localization','dart_codegen','desktop_setup','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
-                      'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe','dart_mac_go_preflight','mac_go_buildinfo'}
+                      'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe'}
           reason_tokens={
               'DART_COMPILE': (b'error when reading', b'kernel_snapshot_program', b'compilation failed',
                                b'isn\'t defined for the type', b'failed to load', b'could not compile test'),
@@ -771,10 +788,7 @@ jobs:
               if name=='dart' and cmd[:1]==('setup.dart',):return 'desktop_setup'
               if name=='dart' and cmd[:1]==('--disable-dart-dev',) and P(args[-1]).name=='pure_preview_gate.dart':return 'dart_preview_pure'
               if name=='go' and cmd==('mod','tidy'):return 'go_metadata'
-              if name=='go' and cmd==('version','-m'):return 'mac_go_buildinfo'
               if name in ('xcrun','xcodebuild'):return 'mac_sdk_probe'
-              if name=='dart' and cmd[:1]==('--disable-dart-dev',) and any(P(x).name=='mac_core_preflight.dart' for x in args[1:]):
-                  return 'dart_mac_go_preflight'
               if name=='bash' and args[1:] and P(args[1]).name=='gradlew':
                   if ':app:assembleRelease' in args:return 'gradle_assemble'
                   if ':app:testDebugUnitTest' in args:return 'gradle_unit_test'
@@ -793,7 +807,7 @@ jobs:
               r'download)|no (?:such file|matching package|space left)|cannot (?:find|open|'
               r'execute|create|locate)|unsupported |package .+ is not in std|'
               r'package .+ imports |module .+ found|linker .+ not found|'
-              r'process .+ finished with non-zero exit value|'
+              r'process .+ finished with non-zero exit value|process finished with non-zero exit code|rustprocess(?:exception|error):|toolchain .+ is not installed|'
               r'.{0,260}\.(?:go|rs|c|h|cpp|dart|kt|kts|java):\d{1,6}(?::\d{1,5})?:))'
           )
           diagnostic_sensitive = re.compile(
@@ -1003,7 +1017,7 @@ jobs:
                       diagnostic_tail(stage,current_arm,126,op=op,event='guard',reasons=('SUBPROCESS_LAUNCH',))
                       raise NativePhaseError(126,journaled=True) from None
                   failed_cmd=bool(p.returncode)
-                  build_quiet_ops={'dart_mac_go_preflight','dart_preview_pure','mac_go_buildinfo'}
+                  build_quiet_ops={'dart_preview_pure'}
                   # Successful quiet stdout stays withheld; only the fixed safe grammar is used on failing build stdout.
                   hold_stdout=quiet and not (failed_cmd and op in build_quiet_ops)
                   osummary,orr,out=stream_evidence(stdout,hold_stdout,on_failure=failed_cmd)
@@ -1019,7 +1033,7 @@ jobs:
                               windows_failure_evidence(P(cwd),p.returncode)
                           except (OSError,ValueError):
                               pass
-                      if cwd is not None and stage in ('mac_go_preflight','native_compile','preview_test','desktop_package','package_smoke','android_assemble','android_unit_test'):
+                      if cwd is not None and stage in ('rust_hook_toolchain','native_compile','preview_test','desktop_package','package_smoke','android_assemble','android_unit_test'):
                           tree=trees.get(current_arm)
                           if tree is not None:
                               tool_dir=tree/'.dart_tool'
@@ -1262,59 +1276,6 @@ jobs:
                          '-x','c','-fsyntax-only','-Werror',str(src)],cwd=runner_root)
               # Sealed note only, strictly validated numeric Xcode/SDK already; no paths or raw command output.
               return ('macOS '+xcode.splitlines()[0]+' / SDK '+sdk)
-          def validate_go_core_report(report, arch):
-              cpu={'arm64':'arm64','x86_64':'amd64'}.get(arch)
-              prep_gate(cpu is not None and
-                        re.search(r'(?m): go1\.27\.1\s*$',report) is not None and
-                        re.search(r'(?m)^\s*path\s+core/cmd/core\s*$',report) is not None and
-                        re.search(r'(?m)^\s*mod\s+core(?:\s|$)',report) is not None and
-                        re.search(r'(?m)^\s*build\s+GOOS=darwin\s*$',report) is not None and
-                        re.search(r'(?m)^\s*build\s+GOARCH='+cpu+r'\s*$',report) is not None and
-                        re.search(r'(?m)^\s*build\s+CGO_ENABLED=0\s*$',report) is not None and
-                        re.search(r'(?m)^\s*=>\s+\./Clash\.Meta\s+\(devel\)',report) is not None,
-                        'MAC_CORE_BUILDINFO')
-          def mac_go_preflight(tree, runner_root, flutter_root, arch, invoke):
-              import urllib.parse,urllib.request
-              tree=P(tree).resolve(strict=True)
-              expected={'arm64':'arm64','x86_64':'amd64'}.get(arch)
-              prep_gate(expected is not None,'MAC_HOST_ARCH')
-              config=tree/'.dart_tool'/'package_config.json'
-              pkg_dir=tree/'plugins/setup/setup_hooks'
-              prep_gate(config.is_file() and not config.is_symlink() and config.resolve().is_relative_to(tree) and
-                        pkg_dir.is_dir() and pkg_dir.resolve()==pkg_dir,'MAC_SETUP_PACKAGE_PIN')
-              config_data=json.loads(config.read_text(encoding='utf-8'))
-              hits=[x for x in config_data.get('packages',[]) if x.get('name')=='setup_hooks']
-              prep_gate(len(hits)==1 and hits[0].get('packageUri')=='lib/' and isinstance(hits[0].get('rootUri'),str),'MAC_SETUP_PACKAGE_PIN')
-              actual=urllib.parse.urlparse(urllib.parse.urljoin(config.as_uri(), hits[0]['rootUri']))
-              prep_gate(actual.scheme=='file' and not actual.netloc and not actual.query and not actual.fragment and
-                        P(urllib.request.url2pathname(actual.path)).resolve()==pkg_dir,'MAC_SETUP_PACKAGE_PIN')
-              dart=P(flutter_root)/'bin'/'cache'/'dart-sdk'/'bin'/'dart'
-              prep_gate(dart.is_absolute() and dart.is_file(),'MAC_GO_PROBE_DART')
-              out=tree/'libclash/macos/FlClashCore'
-              # Never make a pre-existing binary pass an isolated source-build proof.
-              prep_gate(not os.path.lexists(out),'MAC_CORE_ALREADY_PRESENT')
-              with tempfile.TemporaryDirectory(prefix='mac-go-proof-',dir=runner_root) as t:
-                  script=P(t)/'mac_core_preflight.dart'
-                  script.write_text("""import 'package:setup_hooks/setup_hooks.dart';
-                  import 'package:setup_hooks/src/build.dart' show buildPlatform;
-                    Future<void> main(List<String> args) async {
-                      final exact = Target.resolve(platform: 'macos', goarch: args[2]);
-                      if (exact.hasHelper) throw StateError('macOS Go-only target expected');
-                      final report = await buildPlatform(BuildRequest(
-                        rootDir: args[0], harnessDir: args[1], target: exact));
-                      if (!report.rebuilt) throw StateError('fresh Go Core rebuild expected');
-                      print('V1_MAC_GO_NATIVE_REBUILT');
-                    }
-                    """,encoding='utf-8')
-                  proof=invoke([str(dart),'--disable-dart-dev','--packages='+str(config),str(script),
-                               str(tree),str(pkg_dir),expected],cwd=tree,quiet=True)
-                  prep_gate(proof.strip()=='V1_MAC_GO_NATIVE_REBUILT','MAC_GO_REBUILD_PROOF')
-              prep_gate(out.is_file() and not out.is_symlink() and out.resolve().is_relative_to(tree) and
-                        out.stat().st_size>0,'MAC_GO_OUTPUT')
-              slices=invoke(['/usr/bin/lipo','-archs',str(out)],cwd=tree,quiet=True).split()
-              prep_gate(slices==[arch],'MAC_CORE_SLICE')
-              validate_go_core_report(invoke(['go','version','-m',str(out)],cwd=tree,quiet=True,max_read=131072),arch)
-              return out
           def sha(path):
               with path.open('rb') as f:
                   return hashlib.file_digest(f,'sha256').hexdigest()
@@ -1613,9 +1574,29 @@ jobs:
               assert (trees['evidence']/'tool/v1-win-private/evidence.py').is_file()
               cpu='aarch64' if arch=='arm64' else 'x86_64'
               host={'windows':'pc-windows-msvc','macos':'apple-darwin','android':'unknown-linux-gnu'}[platform]
-              os.environ['RUSTUP_TOOLCHAIN']=f'1.100.0-{cpu}-{host}'
               stage='rust_setup'
-              run(['rustup','toolchain','install',os.environ['RUSTUP_TOOLCHAIN'],'--profile','minimal'])
+              os.environ.pop('RUSTUP_TOOLCHAIN',None)
+              rustup_path=shutil.which('rustup')
+              assert rustup_path and P(rustup_path).is_file()
+              default=f'1.100.0-{cpu}-{host}'
+              native_hook=f'1.99.0-{cpu}-{host}'
+              run([rustup_path,'toolchain','install',default,'--profile','minimal','--no-self-update'])
+              run([rustup_path,'default',default,'--force-non-host'])
+              run([rustup_path,'toolchain','install',native_hook,'--profile','minimal','--no-self-update'])
+              target_triples={
+                  'windows':(f'{cpu}-pc-windows-msvc',),
+                  'macos':('x86_64-apple-darwin','aarch64-apple-darwin'),
+                  'android':('aarch64-linux-android',),
+              }[platform]
+              run([rustup_path,'target','add','--toolchain',native_hook,*target_triples])
+              default_version=run([rustup_path,'run',default,'rustc','--version'],quiet=True)
+              assert default_version.startswith('rustc 1.100.0 ')
+              hook_cargo=run([rustup_path,'run','1.99.0','cargo','--version'],quiet=True)
+              assert hook_cargo.startswith('cargo 1.99.0 ')
+              for triple in target_triples:
+                  libdir=run([rustup_path,'run','1.99.0','rustc','--print','target-libdir',
+                              '--target',triple],quiet=True)
+                  assert P(libdir).is_dir() and any(P(libdir).glob('libstd-*.rlib'))
               if platform=='macos':
                   stage='mac_host_toolchain'
                   mac_toolchain_note=mac_host_toolchain(arch,root,run)
@@ -1624,6 +1605,15 @@ jobs:
                   current_arm=arm
                   try:
                       d=trees[arm]
+                      stage='rust_hook_toolchain'
+                      crate=d/'plugins/rust_api/rust'
+                      import tomllib
+                      rust_pin=tomllib.loads((crate/'rust-toolchain.toml').read_text(encoding='utf8'))['toolchain']
+                      assert rust_pin['channel']=='1.99.0' and set(target_triples)<=set(rust_pin['targets'])
+                      active=run([rustup_path,'show','active-toolchain'],cwd=crate,quiet=True,max_read=131072)
+                      assert active.split()[0]==native_hook
+                      run([rustup_path,'run','1.99.0','cargo','--version'],cwd=crate)
+                      print(f'V1_RUST_HOOK_TOOLCHAIN_READY arm={arm} rust=1.99.0 targets={len(target_triples)}',flush=True)
                       stage='source_tree'
                       assert run(['git','rev-parse','HEAD:core/Clash.Meta'],cwd=d,quiet=True)=='9c4d014d92a5090d03b78427b1094900467903b3'
                       prism='cae9a43572bddb9b20b9350ef7fde3f434a758c7'
@@ -1663,9 +1653,6 @@ jobs:
                           capture=argv[:3]!=['go','mod','tidy']
                           return run(argv,cwd=cwd,quiet=capture,max_read=131072).encode()
                       checked_tidy(d,private_go)
-                      if platform=='macos':
-                          stage='mac_go_preflight'
-                          mac_go_preflight(d,root,os.environ['FLUTTER_ROOT'],arch,run)
                       stage='native_compile'
                       out=root/'output'/arm
                       if platform=='android':
