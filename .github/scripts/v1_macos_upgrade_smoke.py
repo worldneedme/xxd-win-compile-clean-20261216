@@ -3,6 +3,8 @@ import json
 import os
 from pathlib import Path
 import plistlib
+import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -59,9 +61,10 @@ def capture(app, png):
         cwd=binary_root,
     )
     try:
-        for _ in range(45):
+        deadline = time.monotonic() + 90
+        while time.monotonic() < deadline:
             if proc.poll() is not None:
-                raise RuntimeError("SMOKE_APP_EXIT")
+                raise RuntimeError(f"SMOKE_APP_EXIT={proc.returncode}")
             if core_processes(core):
                 break
             time.sleep(1)
@@ -73,7 +76,18 @@ def capture(app, png):
         run("screencapture", "-x", str(png))
         if not png.is_file() or png.stat().st_size <= 8:
             raise RuntimeError("SMOKE_PNG_MISSING")
-    finally:
+    except Exception:
+        try:
+            stop_app_and_core(proc, core)
+        except Exception:
+            print("SMOKE_RUNTIME_CLEANUP_FAILED", flush=True)
+        raise
+    else:
+        stop_app_and_core(proc, core)
+
+
+def stop_app_and_core(proc, core):
+    try:
         if proc.poll() is None:
             proc.terminate()
             try:
@@ -81,21 +95,30 @@ def capture(app, png):
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+    finally:
         for pid in core_processes(core):
             try:
-                os.kill(pid, 15)
+                os.kill(pid, signal.SIGTERM)
             except ProcessLookupError:
                 pass
+        deadline = time.monotonic() + 10
+        while core_processes(core):
+            if time.monotonic() >= deadline:
+                raise RuntimeError("SMOKE_CORE_CLEANUP_TIMEOUT")
+            time.sleep(0.25)
 
 
 def core_processes(core):
+    locations = {str(core), str(core.resolve())}
     output = run("ps", "-axww", "-o", "pid=,command=", quiet=True)
     result = []
     for row in output.splitlines():
         if not row.strip():
             continue
         fields = row.strip().split(maxsplit=1)
-        if len(fields) == 2 and (fields[1] == str(core) or fields[1].startswith(str(core) + " ")):
+        if len(fields) == 2 and any(
+            fields[1] == path or fields[1].startswith(path + " ") for path in locations
+        ):
             result.append(int(fields[0]))
     return result
 
@@ -128,7 +151,10 @@ def main():
         "themeProps": {"themeMode": "dark"},
     }
     domain = "com.follow.clash"
-    if subprocess.run(["defaults", "read", domain], capture_output=True, timeout=15).returncode == 0:
+    app_data = Path.home() / "Library" / "Application Support" / domain
+    if app_data.exists() or app_data.is_symlink() or subprocess.run(
+        ["defaults", "read", domain], capture_output=True, timeout=15
+    ).returncode == 0:
         raise RuntimeError("SMOKE_STATE_ALREADY_EXISTS")
     for number in range(1, 4):
         result = results / f"round-{number}"
@@ -137,6 +163,7 @@ def main():
             work = Path(root)
             app = work / "WONDERX-V1.app"
             phase = "BASELINE_INSTALL"
+            failed = False
             try:
                 if install(baseline, app, work) != domain:
                     raise RuntimeError("SMOKE_BASELINE_BUNDLE_ID")
@@ -164,10 +191,23 @@ def main():
                     encoding="utf-8",
                 )
             except Exception:
+                failed = True
+                print(f"SMOKE_ROUND={number}", flush=True)
                 print(f"SMOKE_PHASE_{phase}", flush=True)
                 raise
             finally:
-                subprocess.run(["defaults", "delete", domain], capture_output=True, timeout=15)
+                try:
+                    subprocess.run(["defaults", "delete", domain], capture_output=True, timeout=15)
+                    if subprocess.run(
+                        ["defaults", "read", domain], capture_output=True, timeout=15
+                    ).returncode == 0:
+                        raise RuntimeError("SMOKE_PREFS_CLEANUP_FAILED")
+                    if app_data.exists():
+                        shutil.rmtree(app_data)
+                except (OSError, RuntimeError, subprocess.TimeoutExpired):
+                    print("SMOKE_STATE_RESET_FAILED", flush=True)
+                    if not failed:
+                        raise
 
 
 if __name__ == "__main__":
