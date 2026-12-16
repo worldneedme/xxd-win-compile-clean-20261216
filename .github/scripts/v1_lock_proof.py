@@ -12,7 +12,7 @@ WHEEL_SHA='ba1cc08a7ccde2d2ec775841541641e4548226580ab850948cbfda66a1befcdc'
 WHEEL_URL='https://files.pythonhosted.org/packages/8b/9d/b3589d3877982d4f2329302ef98a8026e7f4443c765c46cfecc8858c6b4b/'+WHEEL
 PRISM_URL='https://github.com/chen08209/prism_ui.git'
 STAGES={'lock_setup','lock_sdk','lock_inputs','lock_prism','lock_regen','lock_diff','lock_strict','lock_pin'}
-REASONS={'SDK_REVISION','SDK_DART','INPUT_PIN','PROOF_MISSING','DIGEST_MISMATCH','HTTP','SOLVER','LOCK_GRAPH','ARCHIVE_HASH','RELATIVE_PATH','TOOL_TIMEOUT','COMMAND','AUDIT','WHEEL','UNKNOWN'}
+REASONS={'SDK_REVISION','SDK_DART','SDK_LAUNCHER','SDK_JSON','SDK_VERSION','INPUT_PIN','PROOF_MISSING','DIGEST_MISMATCH','HTTP','SOLVER','LOCK_GRAPH','ARCHIVE_HASH','RELATIVE_PATH','TOOL_TIMEOUT','COMMAND','AUDIT','WHEEL','UNKNOWN'}
 ARMS={'both','baseline','preview'}
 SAMPLES=((b'version solving failed','SOLVER'),(b'being a valid resolution','LOCK_GRAPH'),
          (b'lockfile is not an exact match','LOCK_GRAPH'),(b'content hash','ARCHIVE_HASH'),
@@ -33,22 +33,23 @@ def command(argv,cwd=None,env=None, capture=False,timeout=300):
     if os.name=='nt' and argv[0]=='flutter':
         # Use the pinned SDK's launcher, not PATH search or repository commands.
         tool=P(os.environ['FLUTTER_ROOT'])/'bin'/'flutter.bat'
-        gate(tool.is_file(),'SDK_REVISION')
+        gate(tool.is_file(),'SDK_LAUNCHER')
         gate(not any(x in str(tool) for x in '%!&|<>^"'),'SDK_REVISION')
         argv=[os.environ['COMSPEC'],'/d','/v:off','/c','call',str(tool),*argv[1:]]
     elif argv[0]=='flutter':
         tool=P(os.environ['FLUTTER_ROOT'])/'bin'/'flutter'
-        gate(tool.is_file(),'SDK_REVISION')
+        gate(tool.is_file(),'SDK_LAUNCHER')
         argv=[str(tool),*argv[1:]]
-    with tempfile.TemporaryFile() as out:
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         try:
-            p=subprocess.run(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=out,stderr=subprocess.STDOUT,timeout=timeout)
+            p=subprocess.run(argv,cwd=cwd,env=env,stdin=subprocess.DEVNULL,stdout=out,stderr=err,timeout=timeout)
         except subprocess.TimeoutExpired as e: raise Stop('TOOL_TIMEOUT',124) from e
         except OSError as e: raise Stop('COMMAND',126) from e
         n=out.tell()
         if p.returncode:
-            out.seek(max(0,n-65536))
-            raise Stop(diagnose(out.read(65536)),p.returncode)
+            out.seek(max(0,n-32768))
+            err.seek(max(0,err.tell()-32768))
+            raise Stop(diagnose(out.read(32768)+b'\n'+err.read(32768)),p.returncode)
         if capture:
             gate(n<=65536,'COMMAND')
             out.seek(0)
@@ -74,9 +75,14 @@ def audit_with_pinned_wheel(work,raw,a,b):
     try: return audit.audit(raw,a,b,official)
     except (ValueError,audit.AuditError,yaml.YAMLError) as e: raise Stop('AUDIT') from e
 def verify_sdk(env):
+    # Bootstrap stdout may contain human text on a fresh install. Warm the
+    # already-selected SDK, then parse only stdout of the machine invocation.
+    command(['flutter','--version'],env=env,timeout=180)
     try: f=json.loads(command(['flutter','--version','--machine'],env=env,capture=True,timeout=180))
-    except (ValueError,UnicodeError) as e: raise Stop('SDK_REVISION') from e
-    gate(f.get('frameworkRevision')==SDK and f.get('frameworkVersion')=='3.50.1','SDK_REVISION')
+    except (ValueError,UnicodeError) as e: raise Stop('SDK_JSON') from e
+    gate(isinstance(f,dict),'SDK_JSON')
+    gate(f.get('frameworkRevision')==SDK,'SDK_REVISION')
+    gate(f.get('frameworkVersion')=='3.50.1','SDK_VERSION')
     gate(f.get('dartSdkVersion')=='3.14.0','SDK_DART')
 def pub_env(env,cache):
     new=dict(env)

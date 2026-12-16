@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '3' &&
+      format('{0}', github.run_number) == '4' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -89,11 +89,31 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write('ready=yes\n')
           PY
 
-      - uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          channel: master
-          flutter-version: '3.50.1'
-          cache: false
+      - name: Install checksum-pinned official Linux Flutter SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          sdk_dir="$(mktemp -d "${RUNNER_TEMP%/}/v1-flutter-stable.XXXXXXXX")"
+          archive="$sdk_dir/flutter.tar.xz"
+          expected=4ad17fc8462fbcef2ba19ff4a78c0a16b7147fde1add8578e267ea62cdb92678
+          url=https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_3.50.1-stable.tar.xz
+          if ! curl --fail --silent --proto '=https' --connect-timeout 20 --max-time 540 --output "$archive" "$url" 2>/dev/null; then
+            printf '%s\n' 'V1_SDK_ARCHIVE_FAILED stage=download rc=1'
+            exit 1
+          fi
+          if ! printf '%s  %s\n' "$expected" "$archive" | sha256sum --status -c - 2>/dev/null; then
+            printf '%s\n' 'V1_SDK_ARCHIVE_FAILED stage=hash rc=1'
+            exit 1
+          fi
+          if ! tar -xJf "$archive" -C "$sdk_dir" >/dev/null 2>&1 || ! test -x "$sdk_dir/flutter/bin/flutter"; then
+            printf '%s\n' 'V1_SDK_ARCHIVE_FAILED stage=extract rc=1'
+            exit 1
+          fi
+          rm -f "$archive"
+          printf 'FLUTTER_ROOT=%s\n' "$sdk_dir/flutter" >> "$GITHUB_ENV"
+          printf '%s\n' "$sdk_dir/flutter/bin" >> "$GITHUB_PATH"
+          printf '%s\n' 'V1_SDK_ARCHIVE_VERIFIED sha256_match=1'
       - name: Fetch only the exact private parent snapshots
         shell: bash
         env:
@@ -157,7 +177,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '3' &&
+      format('{0}', github.run_number) == '4' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
