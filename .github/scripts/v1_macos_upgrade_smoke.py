@@ -10,9 +10,24 @@ import time
 
 
 def run(*args, quiet=False):
-    return subprocess.run(
-        args, check=True, capture_output=quiet, text=True, timeout=180,
-    ).stdout
+    labels = {
+        ("hdiutil", "attach"): "SMOKE_DMG_ATTACH",
+        ("hdiutil", "detach"): "SMOKE_DMG_DETACH",
+        ("defaults", "write"): "SMOKE_PREFS_SEED",
+    }
+    label = labels.get(args[:2], {
+        "ditto": "SMOKE_APP_COPY",
+        "screencapture": "SMOKE_CAPTURE",
+        "ps": "SMOKE_PROCESS_LIST",
+    }.get(args[0], "SMOKE_SUBPROCESS"))
+    try:
+        return subprocess.run(
+            args, check=True, capture_output=quiet, text=True, timeout=180,
+        ).stdout
+    except subprocess.CalledProcessError as exc:
+        raise RuntimeError(f"{label}={exc.returncode}") from None
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{label}_TIMEOUT") from None
 
 
 def install(dmg, destination, scratch):
@@ -86,11 +101,14 @@ def core_processes(core):
 
 
 def preference(domain):
-    result = subprocess.run(
-        ["defaults", "read", domain, "flutter.config"], check=True, capture_output=True,
-        text=True, timeout=15,
-    )
-    return json.loads(result.stdout)
+    try:
+        raw = run("defaults", "read", domain, "flutter.config", quiet=True)
+        value = json.loads(raw)
+    except (RuntimeError, json.JSONDecodeError) as exc:
+        raise RuntimeError("SMOKE_PREFS_READ_OR_PARSE") from exc
+    if not isinstance(value, dict):
+        raise RuntimeError("SMOKE_PREFS_FORMAT")
+    return value
 
 
 def main():
@@ -106,21 +124,35 @@ def main():
         with tempfile.TemporaryDirectory(dir=os.environ["RUNNER_TEMP"]) as root:
             work = Path(root)
             app = work / "WONDERX-V1.app"
+            phase = "BASELINE_INSTALL"
             try:
                 if install(baseline, app, work) != domain:
                     raise RuntimeError("SMOKE_BASELINE_BUNDLE_ID")
+                phase = "BASELINE_SEED"
                 run("defaults", "write", domain, "flutter.config", "-string", json.dumps(fixture))
+                phase = "BASELINE_RUNTIME"
                 capture(app, result / "baseline.png")
+                phase = "BASELINE_PREFS_READ"
                 before = preference(domain)
-                if install(candidate, app, work) != domain or preference(domain) != before:
-                    raise RuntimeError("SMOKE_UPGRADE_IDENTITY_OR_PREFS_CHANGED")
+                phase = "CANDIDATE_INSTALL"
+                if install(candidate, app, work) != domain:
+                    raise RuntimeError("SMOKE_CANDIDATE_BUNDLE_ID")
+                phase = "CANDIDATE_PREFS_BEFORE_LAUNCH"
+                if preference(domain) != before:
+                    raise RuntimeError("SMOKE_PREFS_CHANGED_DURING_INSTALL")
+                phase = "CANDIDATE_RUNTIME"
                 capture(app, result / "preview.png")
-                if preference(domain)["appSettingProps"]["acceptedDisclaimerVersion"] != 1:
+                phase = "CANDIDATE_PREFS_AFTER_LAUNCH"
+                after = preference(domain).get("appSettingProps", {})
+                if not isinstance(after, dict) or after.get("acceptedDisclaimerVersion") != 1:
                     raise RuntimeError("SMOKE_PREFS_NOT_PRESERVED")
                 (result / "receipt.json").write_text(
                     json.dumps({"round": number, "appAndCore": True, "fixturePreferencePreserved": True}),
                     encoding="utf-8",
                 )
+            except Exception:
+                print(f"SMOKE_PHASE_{phase}", flush=True)
+                raise
             finally:
                 subprocess.run(["defaults", "delete", domain], capture_output=True, timeout=15)
 

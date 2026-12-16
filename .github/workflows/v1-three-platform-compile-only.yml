@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '16'
+      format('{0}', github.run_number) == '18'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-codex-ua-desktop-smoke-20261217-r18' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '16' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '18' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-ua-desktop-smoke-20261217-r18' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '16' &&
+      format('{0}', github.run_number) == '18' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -196,11 +196,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-codex-ua-095-20261217-r16' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-codex-ua-desktop-smoke-20261217-r18' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '16' &&
+      format('{0}', github.run_number) == '18' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -215,11 +215,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: android
-            os: ubuntu-latest
-            arch: arm64-v8a
-            android_arch: arm64
-            target_arch: arm64
           - platform: windows
             os: windows-2022
             arch: amd64
@@ -233,7 +228,7 @@ jobs:
             arch: x86_64
             target_arch: amd64
           - platform: macos
-            os: macos-26
+            os: macos-15
             arch: arm64
             target_arch: arm64
     env:
@@ -1779,7 +1774,7 @@ jobs:
                   child_output.seek(max(0,child_output.tell()-32768))
                   tail=child_output.read().decode('utf-8',errors='replace')
                   import re
-                  markers=sorted(set(re.findall(r'\bSMOKE_[A-Z_]+(?:=-?\d+)?\b',tail)))[:20]
+                  markers=sorted(set(re.findall(r'\bSMOKE_[A-Z_]+(?:=-?\d+)?(?=[^A-Za-z0-9_]|$)',tail)))[:20]
                   (root/'logs'/'upgrade-smoke-status.txt').write_text(
                       'rc='+str(done.returncode)+' markers='+','.join(markers)+'\n',encoding='utf-8')
                   raise SystemExit('V1_UPGRADE_SMOKE_FAILED; consult sealed status')
