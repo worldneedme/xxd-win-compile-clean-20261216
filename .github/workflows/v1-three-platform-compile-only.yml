@@ -20,7 +20,7 @@ jobs:
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      format('{0}', github.run_number) == '9'
+      format('{0}', github.run_number) == '10'
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -34,12 +34,12 @@ jobs:
           CHECK_REPO: ${{ github.repository == 'worldneedme/xxd-win-compile-clean-20261216' }}
           CHECK_EVENT: ${{ github.event_name == 'workflow_dispatch' }}
           CHECK_PUBLIC_EVENT: ${{ toJSON(github.event.repository.private) == 'false' }}
-          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-r9-096-native-20261216' }}
+          CHECK_REF: ${{ github.ref == 'refs/heads/review/v1-r10-096-native-20261216' }}
           CHECK_ACTOR: ${{ github.actor == github.repository_owner }}
           CHECK_TRIGGER_ACTOR: ${{ github.triggering_actor == github.repository_owner }}
           CHECK_SCOPE: ${{ inputs.scope == 'exact-public-encrypted-private-source' }}
           CHECK_ATTEMPT: ${{ github.run_attempt == 1 }}
-          CHECK_RUN: ${{ format('{0}', github.run_number) == '9' }}
+          CHECK_RUN: ${{ format('{0}', github.run_number) == '10' }}
           CHECK_RUN_VAR_SET: ${{ vars.V1_APPROVED_RUN_NUMBER != '' }}
           CHECK_RUN_VAR_MATCH: ${{ format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER }}
           CHECK_SHA_VAR_SET: ${{ vars.V1_APPROVED_WORKFLOW_SHA != '' }}
@@ -70,11 +70,11 @@ jobs:
       needs.admission.outputs.admitted == 'yes' &&
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r9-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r10-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '9' &&
+      format('{0}', github.run_number) == '10' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA
     name: Exact SDK and frozen-lock proof
@@ -230,11 +230,11 @@ jobs:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
-      github.ref == 'refs/heads/review/v1-r9-096-native-20261216' && github.run_attempt == 1 &&
+      github.ref == 'refs/heads/review/v1-r10-096-native-20261216' && github.run_attempt == 1 &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       inputs.scope == 'exact-public-encrypted-private-source' &&
-      format('{0}', github.run_number) == '9' &&
+      format('{0}', github.run_number) == '10' &&
       format('{0}', github.run_number) == vars.V1_APPROVED_RUN_NUMBER &&
       github.sha == vars.V1_APPROVED_WORKFLOW_SHA &&
       needs.lock-proof.result == 'success' &&
@@ -438,7 +438,7 @@ jobs:
           approved_google_blob='ec7efbe187cfb35b38977f8d9eb252d006fd4064'
           enum_stages={'source_pin','rust_setup','source_tree','signing_gate','config_strip',
                        'prism','public_helper','pub_get','l10n','codegen','preview_test',
-                       'go_metadata','mac_host_toolchain','mac_go_preflight','native_compile','android_sdk','android_wrapper','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
+                       'go_metadata','mac_host_toolchain','mac_go_preflight','native_compile','android_sdk','android_wrapper','android_local_properties','android_assemble','android_unit_test','bundle_verify','receipt','unexpected'}
           enum_arms={'setup','baseline','preview','unexpected'}
           class NativePhaseError(ValueError):
               def __init__(self,rc,journaled=False):
@@ -463,7 +463,7 @@ jobs:
                           'SUBPROCESS_LAUNCH' if isinstance(error,OSError) else
                           'ASSERTION' if isinstance(error,AssertionError) else
                           'DATA_SHAPE' if isinstance(error,(TypeError,KeyError,ValueError)) else 'UNEXPECTED')
-                  if isinstance(error,(NativePrepError,AndroidPreflightError)):
+                  if isinstance(error,(NativePrepError,AndroidPreflightError,WindowsPreflightError)):
                       reason=error.args[0]
                   diagnostic_tail(stage,arm,rc,op='python_guard',event='guard',reasons=(reason,))
               print(f'V1_PHASE_FAILED stage={stage} arm={arm} rc={rc}',flush=True)
@@ -600,7 +600,12 @@ jobs:
               'native_assets.json':'NATIVE_ASSETS_MANIFEST', 'windows.h':'WINDOWS_SDK_HEADER'
           }
           windows_crumb_types={'ARCH_MISMATCH','MSVC_SDK','MSVC_TOOLSET','GENERATOR','CMAKE_COMPILER',
-                               'APP_INSTALL_COPY','CMAKE_POLICY','MSVC_RECOGNIZED','CMAKE_CONFIGURE'}
+                               'APP_INSTALL_COPY','CMAKE_POLICY','MSVC_RECOGNIZED','CMAKE_CONFIGURE',
+                               'CMAKE_FLUTTER_ASSEMBLE','CMAKE_INSTALL'}
+          windows_preflight_reasons={'WIN_NATIVE_HOST_ARCH','WIN_RUST_TARGET','WIN_GO_HOST','WIN_SETUP_PACKAGE_PIN',
+              'WIN_DART_SDK','WIN_CORE_ALREADY_PRESENT','WIN_PREFLIGHT_CORE_ABSENT','WIN_PREFLIGHT_HELPER_ABSENT',
+              'WIN_PREFLIGHT_MANIFEST_ABSENT','WIN_PREFLIGHT_ALL_PRESENT_ERROR','WIN_BUILD_RECEIPT',
+              'WIN_NATIVE_OUTPUT','WIN_PE_TARGET','WIN_MANIFEST_HASH'}
           windows_coded_line=re.compile(
               r'(?i)(?<![a-z])(?:fatal\s+error|error|warning)\s+((?:MSB|LNK|C|RC)\d{4})\s*:\s*(.{1,850})$')
           def windows_assets_in(text):
@@ -613,6 +618,12 @@ jobs:
                   labels=windows_assets_in(code.group(2))
                   crumb=('MSVC_SDK' if k=='MSB8036' else 'MSVC_TOOLSET' if k in ('MSB8020','MSB8040')
                         else 'ARCH_MISMATCH' if k=='LNK1112' else 'MSVC_RECOGNIZED')
+                  if k=='MSB8066':
+                      project=re.search(r'(?i)(?:\[|[\\/])(flutter_assemble|install)\.vcxproj\]\s*$',code.group(2))
+                      phase={'flutter_assemble':'CMAKE_FLUTTER_ASSEMBLE','install':'CMAKE_INSTALL'}
+                      if project:
+                          crumb=phase[project.group(1).lower()]
+                          return ('MSVC/MSBuild diagnostic MSB8066: custom build nonzero; failing project '+crumb,crumb)
                   return ('MSVC/MSBuild diagnostic '+k+': '+msvc_windows_codes[k]+
                           (' ['+', '.join(labels[:3])+']' if labels else ''),crumb)
               l=line.lower().lstrip()
@@ -635,6 +646,71 @@ jobs:
               if l.startswith('cmake error'):
                   return ('CMake: configuration or install error (location withheld)','CMAKE_CONFIGURE')
               return None
+          def fixed_native_failure(line):
+              # No output contains user-controlled symbols, Java packages, paths, tasks, or arguments.
+              rules=(
+                  (r"(?i)^.*\bManifest merger failed(?:\s*[:.]|\s+with\b|$)",
+                   'Android: manifest merger failed (manifest and details withheld).'),
+                  (r"(?i)^(?:>\s*)?(?:\[CXX[0-9]{4}\]\s*)?(?:NDK.*\b(?:did not have a source.properties file|not configured|not installed)|SDK location not found)\b",
+                   'Android: required SDK or NDK unavailable (location withheld).'),
+                  (r"(?i)^(?:>\s*)?(?:Could not determine the dependencies of task|A problem occurred evaluating (?:root )?project|Could not resolve all (?:files|dependencies))\b",
+                   'Gradle: dependency/task configuration failed (task and details withheld).'),
+                  (r"(?i)^(?:>\s*)?(?:Could not find method|Could not get unknown property)\b",
+                   'Gradle: DSL method or property not found (name withheld).'),
+                  (r"(?i)^(?:>\s*)?(?:e:\s+)?(?:file://[^ ]+\s+)?(?:unresolved reference|cannot access class)\b",
+                   'Kotlin: symbol or class could not be resolved (identifier withheld).'),
+                  (r"(?i)^\*\* BUILD (?:FAILED|INTERRUPTED) \*\*$",
+                   'Xcode: native build did not complete.'),
+                  (r"(?i)^(?:Error:\s*)?Command (?:PhaseScriptExecution|CompileSwiftSources|SwiftCompile|Ld|CodeSign|CompileC|ProcessInfoPlistFile) failed with a nonzero exit code\.?$",
+                   'Xcode: native build phase returned nonzero (phase input withheld).'),
+                  (r"(?i)^(?:Xcode build done\.\s*)?(?:Error:\s*)?(?:error:\s*)?(?:No profiles for\b|Signing for .{1,180} requires a development team|Code signing is required)",
+                   'Xcode: signing policy blocked a build phase (identity withheld).'),
+                  (r"(?i)^(?:Error:\s*)?(?:ProcessException:\s*)?(?:The system cannot find the (?:file|path) specified|Access is denied)\.?\s*$",
+                   'Windows: build input missing or inaccessible (location withheld).'),
+              )
+              for match, excerpt in rules:
+                  if re.search(match,line):
+                      return excerpt
+              return None
+
+          wrapper_head=re.compile(r'(?i)\berror\s+MSB8066\s*:\s*Custom\s+build for\b')
+          wrapper_end=re.compile(r"(?i)(?:exited with (?:code|exit code)|failed with exit code)\s+([1-9][0-9]{0,2})\.?\s*\[(?:[^][\r\n]*[\\/])?(flutter_assemble|install)\.vcxproj\]\s*$")
+          wrapper_end_unknown=re.compile(r"(?i)(?:exited with (?:code|exit code)|failed with exit code)\s+([1-9][0-9]{0,2})\.?\s*\[(?:[^][\r\n]+)\.vcxproj\]\s*$")
+          def window_wrapper_receipts(sampled):
+              # A physical continuation is accepted only near one real anchored wrapper. Never copy a command/project path.
+              receipts={}
+              for i,entry in enumerate(sampled):
+                  head=ansi.sub('',entry).strip()
+                  if credential_line.search(head) or configure_path.search(head) or not wrapper_head.search(head):
+                      continue
+                  lead=head[:wrapper_head.search(head).start()]
+                  if lead and not re.fullmatch(r"(?i)(?:\d+>\s*)?(?:(?:[A-Z]:[\\/][^<>|\r\n]{1,380}?|(?:Microsoft[.]CppCommon|flutter_assemble|install))\.(?:targets|vcxproj|rules)(?:\(\d{1,7}(?:,\d{1,7})?\))?\s*:\s*)?",lead):
+                      continue
+                  for offset,part in enumerate(sampled[i:i+6]):
+                      line=ansi.sub('',part).strip()
+                      if line=='__V1_DIAG_SAMPLING_GAP__' or credential_line.search(line) or configure_path.search(line):
+                          break
+                      if offset and (wrapper_head.search(line) or re.search(r'(?i)\b(?:error|warning)\s+(?:MSB|LNK|C)\d{4}\s*:',line)):
+                          break
+                      m=wrapper_end.search(line)
+                      u=m or wrapper_end_unknown.search(line)
+                      if u and 1<=int(u.group(1))<=255:
+                          project={'flutter_assemble':'CMAKE_FLUTTER_ASSEMBLE','install':'CMAKE_INSTALL'}
+                          label=project[m.group(2).lower()] if m else 'CMAKE_PROJECT_WITHHELD'
+                          receipts[i]=(f'MSVC/MSBuild MSB8066: project={label}; wrapped exit={int(u.group(1))} (command withheld).',label)
+                          break
+              return receipts
+
+          def preserve_first_failure(excerpt):
+              # Ignore generic progress/footer and avoid treating a compiler warning as first failure.
+              x=excerpt.lower()
+              return (not x.startswith(('* try:', '* what went wrong:', 'failure: build failed')) and
+                      ' warning' not in x and not x.startswith('warning') and
+                      (x.startswith(('android:', 'android sdk:', 'gradle:', 'execution failed', 'kotlin:', 'xcode:',
+                                     'windows:', 'cmake:', 'msvc/', 'windows linker:', 'go:', 'dart:', 'rust error',
+                                     'native tool diagnostic', 'some tests failed', 'error: building native assets',
+                                     'error: a compilation error')) or ' error [source location withheld]' in x))
+
           def canonical_line(raw):
               # Source/command text is never copied: only matched, bounded compiler fragments survive.
               line=ansi.sub('',raw).strip()
@@ -644,6 +720,9 @@ jobs:
                   win_line=windows_compiler_line(line)
                   if win_line is not None:
                       return win_line[0]
+              known=fixed_native_failure(line)
+              if known is not None:
+                  return known
               # Capture fixed compiler grammar before path removal consumes its :line:column delimiter.
               excerpt=compiler_excerpt(line)
               if excerpt is not None:
@@ -736,7 +815,7 @@ jobs:
           record_count=0
           operations={'dart_preview_pure','flutter_windows','flutter_macos','flutter_precache','flutter_pub',
                       'flutter_localization','dart_codegen','gradle_native','gradle_assemble','gradle_unit_test','android_sdk','go_metadata',
-                      'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe','dart_mac_go_preflight','mac_go_buildinfo'}
+                      'git','rustup','lipo','hook_log','windows_configure_log','windows_cache_probe','python_guard','other','mac_sdk_probe','dart_mac_go_preflight','mac_go_buildinfo','dart_windows_preflight'}
           reason_tokens={
               'DART_COMPILE': (b'error when reading', b'kernel_snapshot_program', b'compilation failed',
                                b'isn\'t defined for the type', b'failed to load', b'could not compile test'),
@@ -773,6 +852,8 @@ jobs:
               if name in ('xcrun','xcodebuild'):return 'mac_sdk_probe'
               if name=='dart' and cmd[:1]==('--disable-dart-dev',) and any(P(x).name=='mac_core_preflight.dart' for x in args[1:]):
                   return 'dart_mac_go_preflight'
+              if name=='dart' and cmd[:1]==('--disable-dart-dev',) and any(P(x).name=='win_core_preflight.dart' for x in args[1:]):
+                  return 'dart_windows_preflight'
               if name=='bash' and args[1:] and P(args[1]).name=='gradlew':
                   if ':app:assembleRelease' in args:return 'gradle_assemble'
                   if ':app:testDebugUnitTest' in args:return 'gradle_unit_test'
@@ -780,7 +861,7 @@ jobs:
               if name=='sdkmanager':return 'android_sdk'
               if name in ('git','rustup','lipo'):return name
               return 'other'
-          def stream_evidence(file,quiet=False):
+          def stream_evidence(file,quiet=False,on_failure=False):
               file.seek(0,os.SEEK_END)
               n=file.tell()
               cap=65536
@@ -796,28 +877,38 @@ jobs:
                       first=first.rpartition(b'\n')[0]
                   if before!=b'\n':
                       last=last.partition(b'\n')[2]
-                  raw=first+b'\n'+last
+                  raw=first+b'\n__V1_DIAG_SAMPLING_GAP__\n'+last
               sampled=raw.decode('utf-8',errors='replace').splitlines()
               matching=set()
               for reason,tokens in reason_tokens.items():
                   if any(t in raw.lower() for t in tokens): matching.add(reason)
               stream=[]
+              first_known=[]
+              wrappers=window_wrapper_receipts(sampled) if platform=='windows' and on_failure and not quiet else {}
               recognized=0
               sensitive=0
-              for value in sampled:
+              for index,value in enumerate(sampled):
                   plain=ansi.sub('',value)
                   if credential_line.search(plain) or configure_path.search(plain):
                       sensitive+=1
                       continue
                   if quiet:
                       continue
-                  fragment=canonical_line(plain)
+                  wrapper=wrappers.get(index)
+                  if wrapper:
+                      matching.add(wrapper[1])
+                  fragment=wrapper[0] if wrapper else canonical_line(plain)
                   if fragment is not None:
                       recognized+=1
+                      if on_failure and len(first_known)<3 and fragment not in first_known and preserve_first_failure(fragment):
+                          first_known.append(fragment)
                       if fragment not in stream:
                           stream.append(fragment)
                           if len(stream)>16:
                               del stream[0]
+              if first_known:
+                  # Preserve earliest safe error classes even if a long error flood would evict them.
+                  stream=first_known+[value for value in stream if value not in first_known][-(16-len(first_known)):]
               summary={'bytes':n,'sampled_lines':len(sampled),'sample_truncated':n>2*cap,
                        'safe_matches':recognized,'sensitive_lines_dropped':sensitive,'kept':len(stream),
                        'state':('EMPTY' if not n else 'QUIET_WITHHELD' if quiet else
@@ -830,18 +921,20 @@ jobs:
                       detail=windows_compiler_line(cleaned)
                       if detail is not None:
                           matching.add(detail[1])
+              if on_failure:
+                  summary['first_safe_failure_count']=len(first_known)
               return summary,sorted(matching),stream
 
           def diagnostic_tail(stage,arm,rc,out=(),err=(),*,op='other',event='exit',out_summary=None,err_summary=None,reasons=(),breadcrumbs=None):
               global record_count
               if record_count>=256 or (rc==0 and record_count>=224):return
               record_count+=1
-              allowed_long_reason=set(reason_tokens)|windows_crumb_types|{'NO_OUTPUT','NO_RECOGNIZED_MARKER','SUBPROCESS_LAUNCH',
+              allowed_long_reason=set(reason_tokens)|windows_crumb_types|windows_preflight_reasons|{'CMAKE_PROJECT_WITHHELD','NO_OUTPUT','NO_RECOGNIZED_MARKER','SUBPROCESS_LAUNCH',
                   'TIMEOUT','MISSING_FILE','PERMISSION_DENIED','ASSERTION','DATA_SHAPE','UNEXPECTED',
                   'GO_REQUIRE_SHAPE','GO_SUM_SHAPE','GO_DIR_PIN','GO_VERSION','GO_WORKSPACE_OR_TOOLCHAIN',
                   'GO_INPUT_PIN','GO_POLICY_DRIFT','GO_DIRECTIVE_DRIFT','GO_REQUIRE_DRIFT','GO_SUM_CONFLICT',
                   'GO_SUM_UNPINNED','GO_RESTORE_FAILED','GO_ORIGINAL_FULL_SUM_CONFLICT','GO_MODULE_SET_CHANGED',
-                  'ANDROID_GRADLE_DIST_PIN','ANDROID_GRADLE_PROPERTIES_CHANGED','ANDROID_GRADLE_PROPERTIES_MISSING','ANDROID_GRADLE_PROPERTIES_PIN','ANDROID_LOCAL_PROPERTIES','ANDROID_NDK_ROOT','ANDROID_NDK_VERSION','ANDROID_SDK_INSTALL_VERIFY','ANDROID_SDK_MANAGER_MISSING','ANDROID_SDK_PLATFORM_IDENTITY','ANDROID_SDK_PLATFORM_JAR','ANDROID_SDK_PLATFORM_MINOR','ANDROID_SDK_PLATFORM_PATH','ANDROID_SDK_PROPERTIES_DUPLICATE','ANDROID_SDK_PROPERTIES_MISSING','ANDROID_SDK_ROOT_MISSING','ANDROID_WRAPPER_DESTINATION','ANDROID_WRAPPER_SOURCE',
+                  'ANDROID_GRADLE_DIST_PIN','ANDROID_GRADLE_PROPERTIES_CHANGED','ANDROID_GRADLE_PROPERTIES_MISSING','ANDROID_GRADLE_PROPERTIES_PIN','ANDROID_LOCAL_PROPERTIES','ANDROID_APP_ARM_PIN','ANDROID_APP_MANIFEST_PIN','ANDROID_APP_VERSION_MISMATCH','ANDROID_APP_VERSION_MISSING','ANDROID_LOCAL_PROPERTIES_BUILD_MODE','ANDROID_LOCAL_PROPERTIES_CHANGED','ANDROID_LOCAL_PROPERTIES_DUPLICATE','ANDROID_LOCAL_PROPERTIES_ENCODING','ANDROID_LOCAL_PROPERTIES_ISOLATION','ANDROID_LOCAL_PROPERTIES_KEY','ANDROID_LOCAL_PROPERTIES_MISSING','ANDROID_LOCAL_PROPERTIES_OPEN_REFUSED','ANDROID_LOCAL_PROPERTIES_ORDINARY_FILE','ANDROID_LOCAL_PROPERTIES_PINNED','ANDROID_LOCAL_PROPERTIES_PINNED_TOOL_PATH','ANDROID_LOCAL_PROPERTIES_RACE','ANDROID_LOCAL_PROPERTIES_READBACK','ANDROID_LOCAL_PROPERTIES_SIZE','ANDROID_LOCAL_PROPERTIES_SYNTAX','ANDROID_LOCAL_PROPERTIES_TOOL_PATH_DRIFT','ANDROID_LOCAL_PROPERTIES_VERSION_DRIFT','ANDROID_NDK_ROOT','ANDROID_NDK_VERSION','ANDROID_SDK_INSTALL_VERIFY','ANDROID_SDK_MANAGER_MISSING','ANDROID_SDK_PLATFORM_IDENTITY','ANDROID_SDK_PLATFORM_JAR','ANDROID_SDK_PLATFORM_MINOR','ANDROID_SDK_PLATFORM_PATH','ANDROID_SDK_PROPERTIES_DUPLICATE','ANDROID_SDK_PROPERTIES_MISSING','ANDROID_SDK_ROOT_MISSING','ANDROID_WRAPPER_DESTINATION','ANDROID_WRAPPER_SOURCE',
                   'GO_REQUIRE_FULL_PIN_MISSING','GO_REQUIRE_FULL_PIN_UNVERIFIED','PURE_PREVIEW_ASSERTION_RECEIPT','PURE_PREVIEW_BLOB_PIN','PURE_PREVIEW_DART_PIN','PURE_PREVIEW_DECLARATION_PIN','PURE_PREVIEW_FORBIDDEN_IMPORT','PURE_PREVIEW_NOT_ISOLATED','PURE_PREVIEW_PATH_PIN','PURE_PREVIEW_POLICY_IMPORT','PURE_PREVIEW_TEST_IMPORT_PIN','PURE_PREVIEW_UNEXPECTED_DART_TOOL','MAC_HOST_ARCH','MAC_SDK_PROBE','MAC_CLANG_PROBE','MAC_SETUP_PACKAGE_PIN','MAC_GO_PROBE_DART','MAC_CORE_ALREADY_PRESENT','MAC_GO_REBUILD_PROOF','MAC_GO_OUTPUT','MAC_CORE_SLICE','MAC_CORE_BUILDINFO'}
               empty={'bytes':0,'sampled_lines':0,'sample_truncated':False,'safe_matches':0,'sensitive_lines_dropped':0,
                      'kept':0,'state':'NOT_RUN' if event=='guard' else 'EMPTY'}
@@ -929,7 +1022,7 @@ jobs:
                       continue
                   try:
                       with f.open('rb') as read:
-                          summary,reasons,excerpts=stream_evidence(read)
+                          summary,reasons,excerpts=stream_evidence(read,on_failure=bool(rc))
                       diagnostic_tail(stage,current_arm,rc,op='windows_configure_log',out=excerpts,
                                       out_summary=summary,reasons=reasons)
                   except OSError:
@@ -948,8 +1041,12 @@ jobs:
                   except OSError:
                       diagnostic_tail(stage,current_arm,126,op=op,event='guard',reasons=('SUBPROCESS_LAUNCH',))
                       raise NativePhaseError(126,journaled=True) from None
-                  osummary,orr,out=stream_evidence(stdout,quiet)
-                  esummary,errr,err=stream_evidence(stderr)
+                  failed_cmd=bool(p.returncode)
+                  build_quiet_ops={'dart_mac_go_preflight','dart_windows_preflight','dart_preview_pure','mac_go_buildinfo'}
+                  # Successful quiet stdout stays withheld; only the fixed safe grammar is used on failing build stdout.
+                  hold_stdout=quiet and not (failed_cmd and op in build_quiet_ops)
+                  osummary,orr,out=stream_evidence(stdout,hold_stdout,on_failure=failed_cmd)
+                  esummary,errr,err=stream_evidence(stderr,on_failure=failed_cmd)
                   reasons=set(orr)|set(errr)
                   if p.returncode and not reasons:
                       reasons={'NO_RECOGNIZED_MARKER' if osummary['bytes'] or esummary['bytes'] else 'NO_OUTPUT'}
@@ -966,7 +1063,7 @@ jobs:
                           try:
                               if not hook.is_symlink() and hook.is_file() and hook.resolve().is_relative_to(P(cwd).resolve()):
                                   with hook.open('rb') as f:
-                                      hsummary,hr,hw=stream_evidence(f)
+                                      hsummary,hr,hw=stream_evidence(f,on_failure=True)
                                   diagnostic_tail(stage,current_arm,p.returncode,op='hook_log',out=hw,
                                                   out_summary=hsummary,reasons=hr or ('NO_RECOGNIZED_MARKER',))
                           except OSError:
@@ -1228,6 +1325,7 @@ jobs:
               with tempfile.TemporaryDirectory(prefix='mac-go-proof-',dir=runner_root) as t:
                   script=P(t)/'mac_core_preflight.dart'
                   script.write_text("""import 'package:setup_hooks/setup_hooks.dart';
+                  import 'package:setup_hooks/src/build.dart' show buildPlatform;
                     Future<void> main(List<String> args) async {
                       final exact = Target.resolve(platform: 'macos', goarch: args[2]);
                       if (exact.hasHelper) throw StateError('macOS Go-only target expected');
@@ -1263,6 +1361,132 @@ jobs:
 
           def must(ok, code):
               if not ok: raise AndroidPreflightError(code)
+
+          ANDROID_PROPERTIES_LIMIT=16*1024
+          ANDROID_PROPERTIES_ARMS={
+              'baseline': ('c49dbcba549e7302f8892b42d5dc3a775ac209f9','0.9.5','2026112702'),
+              'preview': ('3d13ef4dc040c60f9bed438ada364582cc5e7b5c','0.9.6-v1.preview.1','2026121601'),
+          }
+          ANDROID_PROPERTIES_KEYS={'sdk.dir','flutter.sdk','flutter.buildMode','flutter.versionName','flutter.versionCode'}
+
+          def android_properties_blob(data):
+              return hashlib.sha1(f'blob {len(data)}\0'.encode()+data).hexdigest()
+
+          def android_properties_version(arm, raw):
+              must(arm in ANDROID_PROPERTIES_ARMS,'ANDROID_APP_ARM_PIN')
+              expected,name,code=ANDROID_PROPERTIES_ARMS[arm]
+              bits=re.findall(rb'(?m)^version:[ \t]*([^\r\n]+)$',raw)
+              must(len(bits)==1,'ANDROID_APP_VERSION_MISSING')
+              must(bits[0]==(name+'+'+code).encode(),'ANDROID_APP_VERSION_MISMATCH')
+              must(android_properties_blob(raw)==expected,'ANDROID_APP_MANIFEST_PIN')
+              return name,code
+
+          def android_properties_parse(raw):
+              must(len(raw)<=ANDROID_PROPERTIES_LIMIT,'ANDROID_LOCAL_PROPERTIES_SIZE')
+              rows={}
+              try:
+                  data=raw.decode('utf-8')
+              except UnicodeError as exc:
+                  raise AndroidPreflightError('ANDROID_LOCAL_PROPERTIES_ENCODING') from exc
+              for line in data.splitlines():
+                  line=line.strip()
+                  if not line or line.startswith(('#','!')):
+                      continue
+                  pair=re.fullmatch(r'([A-Za-z.]+)[ \t]*=[ \t]*([^\\\x00-\x1f]+)',line)
+                  must(pair is not None,'ANDROID_LOCAL_PROPERTIES_SYNTAX')
+                  k,v=pair.groups()
+                  must(k in ANDROID_PROPERTIES_KEYS,'ANDROID_LOCAL_PROPERTIES_KEY')
+                  must(k not in rows,'ANDROID_LOCAL_PROPERTIES_DUPLICATE')
+                  rows[k]=v
+              return rows
+
+          def android_properties_tool_path(p):
+              p=P(p).resolve(strict=True)
+              s=str(p)
+              must(p.is_dir() and p.is_absolute() and not any(x in s for x in '\r\n\\\x00='),
+                      'ANDROID_LOCAL_PROPERTIES_PINNED_TOOL_PATH')
+              return s
+
+          def android_properties_allow_existing(rows, expected):
+              for k in ('sdk.dir','flutter.sdk'):
+                  if k in rows:
+                      must(rows[k]==expected[k],'ANDROID_LOCAL_PROPERTIES_TOOL_PATH_DRIFT')
+              for k in ('flutter.versionName','flutter.versionCode'):
+                  if k in rows:
+                      must(rows[k]==expected[k],'ANDROID_LOCAL_PROPERTIES_VERSION_DRIFT')
+              if 'flutter.buildMode' in rows:
+                  must(rows['flutter.buildMode'] in {'debug','profile','release'},
+                          'ANDROID_LOCAL_PROPERTIES_BUILD_MODE')
+
+          def android_properties_inode(data):
+              return data.st_dev,data.st_ino,data.st_nlink,data.st_size,data.st_mtime_ns,data.st_ctime_ns
+
+          def android_properties_read_ordinary(path, missing_ok=False):
+              import stat
+              try:
+                  flags=os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+                  fd=os.open(path,flags)
+              except FileNotFoundError:
+                  if missing_ok:return None,None
+                  raise AndroidPreflightError('ANDROID_LOCAL_PROPERTIES_MISSING') from None
+              except OSError:
+                  raise AndroidPreflightError('ANDROID_LOCAL_PROPERTIES_OPEN_REFUSED') from None
+              try:
+                  st=os.fstat(fd)
+                  must(stat.S_ISREG(st.st_mode) and st.st_nlink==1,'ANDROID_LOCAL_PROPERTIES_ORDINARY_FILE')
+                  with os.fdopen(fd,'rb',closefd=False) as f: raw=f.read(ANDROID_PROPERTIES_LIMIT+1)
+                  must(len(raw)<=ANDROID_PROPERTIES_LIMIT,'ANDROID_LOCAL_PROPERTIES_SIZE')
+                  must(android_properties_inode(st)==android_properties_inode(os.fstat(fd)),'ANDROID_LOCAL_PROPERTIES_CHANGED')
+                  return raw,st
+              finally:
+                  os.close(fd)
+
+          def prepare_android_local_properties(root, arm, flutter, sdk):
+              # The caller has already checked exact HEAD/Gradle wrapper/distribution/Android platform/JAR/NDK.
+              # Refuse all other directories: only this run's fresh baseline/preview Android subtree is writable.
+              root=P(root)
+              must(arm in ANDROID_PROPERTIES_ARMS and root.name=='v1-sealed' and root.is_absolute()
+                      and root.is_dir() and not root.is_symlink() and root.resolve()==root,'ANDROID_LOCAL_PROPERTIES_ISOLATION')
+              tree=root/arm
+              android=tree/'android'
+              must(all(d.is_dir() and not d.is_symlink() and d.resolve()==d for d in (tree,android)),
+                      'ANDROID_LOCAL_PROPERTIES_ISOLATION')
+              raw_manifest,_=android_properties_read_ordinary(tree/'pubspec.yaml')
+              version_name,version_code=android_properties_version(arm,raw_manifest)
+              expected={'sdk.dir':android_properties_tool_path(sdk),'flutter.sdk':android_properties_tool_path(flutter),
+                        'flutter.versionName':version_name,'flutter.versionCode':version_code}
+              path=android/'local.properties'
+              before,old_stat=android_properties_read_ordinary(path,missing_ok=True)
+              if before is not None:
+                  android_properties_allow_existing(android_properties_parse(before),expected)
+              # Build mode remains selected by each original Gradle task; no stale mode is carried forward.
+              exact=''.join(k+'='+v+'\n' for k,v in expected.items()).encode()
+              if before==exact:
+                  at_path,st=android_properties_read_ordinary(path)
+                  must(android_properties_inode(old_stat)==android_properties_inode(st) and at_path==exact,
+                       'ANDROID_LOCAL_PROPERTIES_RACE')
+                  return 'ANDROID_LOCAL_PROPERTIES_PINNED'
+              fd,temp=tempfile.mkstemp(prefix='.v1-pinned-properties-',dir=android)
+              q=P(temp)
+              try:
+                  with os.fdopen(fd,'wb') as stream:
+                      stream.write(exact)
+                      stream.flush()
+                      os.fsync(stream.fileno())
+                  if old_stat is None:
+                      try: os.link(q,path,follow_symlinks=False)
+                      except FileExistsError:
+                          raise AndroidPreflightError('ANDROID_LOCAL_PROPERTIES_RACE') from None
+                      q.unlink()
+                  else:
+                      check,st=android_properties_read_ordinary(path)
+                      must(android_properties_inode(old_stat)==android_properties_inode(st) and check==before,'ANDROID_LOCAL_PROPERTIES_RACE')
+                      os.replace(q,path)
+                  actual,_=android_properties_read_ordinary(path)
+                  must(actual==exact and android_properties_parse(actual)==expected,'ANDROID_LOCAL_PROPERTIES_READBACK')
+              finally:
+                  q.unlink(missing_ok=True)
+              return 'ANDROID_LOCAL_PROPERTIES_PINNED'
 
           def props_file(path):
               must(path.is_file() and not path.is_symlink() and path.stat().st_size < 65536, 'ANDROID_SDK_PROPERTIES_MISSING')
@@ -1348,6 +1572,94 @@ jobs:
                   assert 64<=off<=1024*1024
                   f.seek(off)
                   assert f.read(6)==b'PE\0\0'+(b'\x64\xaa' if arch=='arm64' else b'\x64\x86')
+          enum_stages.add('windows_native_preflight')
+          class WindowsPreflightError(ValueError):
+              pass
+
+          def windows_gate(ok,code):
+              if not ok: raise WindowsPreflightError(code)
+
+          def windows_native_preflight(tree, runner_root, flutter_root, arch, invoke):
+              import urllib.parse, urllib.request
+              windows_gate(os.name=='nt' and os.environ.get('RUNNER_OS')=='Windows' and
+                           arch in {'amd64','arm64'} and os.environ.get('RUNNER_ARCH','').upper()==
+                           {'amd64':'X64','arm64':'ARM64'}.get(arch) and
+                           (os.environ.get('PROCESSOR_ARCHITEW6432') or os.environ.get('PROCESSOR_ARCHITECTURE','')).upper()==arch.upper(),
+                           'WIN_NATIVE_HOST_ARCH')
+              target={'amd64':'x86_64','arm64':'aarch64'}[arch]
+              windows_gate(os.environ.get('RUSTUP_TOOLCHAIN')==f'1.100.1-{target}-pc-windows-msvc','WIN_RUST_TARGET')
+              tree=tree.resolve(strict=True)
+              host=invoke(['go','env','-json','GOVERSION','GOHOSTOS','GOHOSTARCH'],cwd=tree,quiet=True)
+              windows_gate(json.loads(host)=={'GOVERSION':'go1.27.1','GOHOSTOS':'windows','GOHOSTARCH':arch},'WIN_GO_HOST')
+              package=tree/'plugins/setup/setup_hooks'
+              source=tree/'.dart_tool/package_config.json'
+              windows_gate(package.is_dir() and package.resolve()==package and source.is_file() and
+                           source.resolve()==source and source.stat().st_size<2**20,'WIN_SETUP_PACKAGE_PIN')
+              pins={'lib/setup_hooks.dart':'b37e235c78631f4b72e1b4b38d437b6358086e48',
+                    'lib/src/build.dart':'6e7c538573a7a7552abd3858b5157bf9b07cce51',
+                    'lib/src/target.dart':'38b5a8d4f1b278ce45ebf1aecd465ded4f50c4a9',
+                    'lib/src/go_builder.dart':'56d479a23424bd4683c97389f276e08edbf79c69',
+                    'lib/src/rust_builder.dart':'baba9e43dec26d61abed377abd6f6d4f1a1f0e84'}
+              for rel,want in pins.items():
+                  f=package/rel
+                  windows_gate(f.is_file() and f.resolve()==f and f.stat().st_size<131072,'WIN_SETUP_PACKAGE_PIN')
+                  raw=f.read_bytes().replace(b'\r\n',b'\n')
+                  blob=hashlib.sha1(b'blob '+str(len(raw)).encode()+b'\0'+raw).hexdigest()
+                  windows_gate(blob==want,'WIN_SETUP_PACKAGE_PIN')
+              cfg=json.loads(source.read_text(encoding='utf-8'))
+              windows_gate(cfg.get('configVersion')==2 and isinstance(cfg.get('packages'),list) and
+                           0<len(cfg['packages'])<=512,'WIN_SETUP_PACKAGE_PIN')
+              hits=[]
+              for item in cfg['packages']:
+                  windows_gate(isinstance(item,dict) and isinstance(item.get('rootUri'),str),'WIN_SETUP_PACKAGE_PIN')
+                  url=urllib.parse.urlparse(urllib.parse.urljoin(source.as_uri(),item['rootUri']))
+                  windows_gate(url.scheme=='file' and not (url.netloc or url.query or url.fragment),'WIN_SETUP_PACKAGE_PIN')
+                  path=P(urllib.request.url2pathname(url.path)).resolve(strict=True)
+                  windows_gate(path.is_dir(),'WIN_SETUP_PACKAGE_PIN')
+                  if item.get('name')=='setup_hooks':
+                      hits.append(path if item.get('packageUri')=='lib/' else None)
+                  item['rootUri']=path.as_uri()+'/'
+              windows_gate(hits==[package],'WIN_SETUP_PACKAGE_PIN')
+              flutter=P(flutter_root).resolve(strict=True)
+              dart=flutter/'bin/cache/dart-sdk/bin/dart.exe'
+              windows_gate(dart.is_file() and dart.resolve()==dart,'WIN_DART_SDK')
+              out=tree/'libclash/windows'
+              files=[out/n for n in ('FlClashCore.exe','WONDERX-V1-Helper.exe','manifest.json')]
+              windows_gate(out.resolve()==out and all(not os.path.lexists(f) for f in files),'WIN_CORE_ALREADY_PRESENT')
+              with tempfile.TemporaryDirectory(prefix='win-core-proof-',dir=runner_root) as temp:
+                  d=P(temp)
+                  config=d/'package_config.json'
+                  config.write_text(json.dumps(cfg),encoding='utf-8')
+                  script=d/'win_core_preflight.dart'
+                  script.write_text("""import 'package:setup_hooks/setup_hooks.dart';
+                    import 'package:setup_hooks/src/build.dart' show buildPlatform;
+                    Future<void> main(List<String> args) async {
+                      final target = Target.resolve(platform: 'windows', goarch: args[2]);
+                      if (!target.hasHelper) throw StateError('Expected Windows helper');
+                      final report = await buildPlatform(BuildRequest(
+                        rootDir: args[0], harnessDir: args[1], target: target));
+                      if (!report.rebuilt) throw StateError('Expected fresh Windows build');
+                      print('V1_WIN_NATIVE_REBUILT');
+                    }
+                    """,encoding='utf-8')
+                  try:
+                      proof=invoke([str(dart),'--disable-dart-dev','--packages='+str(config),str(script),
+                                    str(tree),str(package),arch],cwd=tree,quiet=True)
+                  except NativePhaseError:
+                      # Observable prerequisite snapshots, never guess a subprocess/root cause.
+                      have=[f.is_file() and not f.is_symlink() for f in files]
+                      raise WindowsPreflightError('WIN_PREFLIGHT_CORE_ABSENT' if not have[0] else
+                          'WIN_PREFLIGHT_HELPER_ABSENT' if not have[1] else
+                          'WIN_PREFLIGHT_MANIFEST_ABSENT' if not have[2] else 'WIN_PREFLIGHT_ALL_PRESENT_ERROR') from None
+                  windows_gate(proof=='V1_WIN_NATIVE_REBUILT','WIN_BUILD_RECEIPT')
+              windows_gate(all(f.is_file() and f.resolve()==f and f.stat().st_size>0 for f in files),'WIN_NATIVE_OUTPUT')
+              try:
+                  pe(files[0],arch);pe(files[1],arch)
+              except (AssertionError,OSError):
+                  raise WindowsPreflightError('WIN_PE_TARGET') from None
+              windows_gate(files[2].stat().st_size<65536 and
+                           json.loads(files[2].read_text('utf-8')).get('coreSha256')==sha(files[0]),'WIN_MANIFEST_HASH')
+
           def public_helper(d):
               if platform=='windows':
                   return  # version-pinned helper is already tracked in this branded tree
@@ -1456,9 +1768,8 @@ jobs:
                           stage='android_wrapper'
                           flutter=P(os.environ['FLUTTER_ROOT']).resolve(strict=True)
                           require_wrapper(android,flutter,lambda argv:run(argv,cwd=d))
-                          local=android/'local.properties'
-                          must(not os.path.lexists(local),'ANDROID_LOCAL_PROPERTIES')
-                          local.write_text('flutter.sdk='+str(flutter)+'\nsdk.dir='+str(sdk)+'\n',encoding='utf8')
+                          stage='android_local_properties'
+                          prepare_android_local_properties(root.resolve(strict=True),arm,flutter,sdk)
                           init=root/'unsigned.init.gradle'
                           init.write_text("""gradle.beforeProject { p ->
                             p.pluginManager.withPlugin('com.android.application') {
@@ -1484,6 +1795,10 @@ jobs:
                           shutil.copyfile(apk,out/'WONDERX-compiled-unsigned-arm64.apk')
                           proof={'unsigned_apk_sha256':sha(apk),'installable_without_signing':False}
                       else:
+                          if platform=='windows':
+                              stage='windows_native_preflight'
+                              windows_native_preflight(d,root,os.environ['FLUTTER_ROOT'],arch,run)
+                              stage='native_compile'
                           argv=['flutter','build',platform,'--debug','--no-pub','--dart-define=SAFE_MODE=true']
                           run(argv,cwd=d)
                           stage='bundle_verify'
