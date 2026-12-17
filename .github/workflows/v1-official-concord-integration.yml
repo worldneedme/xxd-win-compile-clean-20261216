@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-hosted-window-20261217]
+    branches: [review/v1-concord-native-overlay-20261217]
 permissions:
   contents: read
 concurrency:
@@ -175,6 +175,66 @@ jobs:
             exit 1
           fi
           printf 'CONCORD_MIGRATION_VERSION_8_AND_WINDOWS_INSTALLER_ID_PRESERVED\n'
+          # Keep WONDERX repository policy and artwork while retaining upstream native lifecycle changes.
+          if ! (
+            git restore -SW --source="$ours" -- .agents .github AGENTS.md \
+              android/app/src/main/res/drawable/ic_launcher_foreground.xml \
+              android/app/src/main/res/drawable/ic_launcher_foreground_tv.xml \
+              android/app/src/main/res/values/ic_launcher_background.xml \
+              android/service/src/main/res/drawable/ic_service.xml &&
+            git restore -SW --source="$theirs" -- \
+              android/app/src/main/kotlin/com/follow/clash/MainActivity.kt \
+              android/app/src/main/kotlin/com/follow/clash/models/State.kt \
+              android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt \
+              macos/Runner.xcodeproj/project.pbxproj macos/Runner/Info.plist &&
+            python3 - <<'PY'
+          from pathlib import Path
+          import plistlib
+
+          def patch(file, edits):
+              path = Path(file)
+              text = path.read_text()
+              for old, new, expected in edits:
+                  if text.count(old) != expected:
+                      raise ValueError("native source anchor count changed")
+                  text = text.replace(old, new)
+              path.write_text(text)
+
+          app = Path("android/app/src/main/kotlin/com/follow/clash")
+          if not (app / "plugins/IntegrityPlugin.kt").is_file():
+              raise ValueError("existing Android integrity plugin is missing")
+          patch(app / "MainActivity.kt", (
+              ("import com.follow.clash.plugins.LinkPlugin\n",
+               "import com.follow.clash.plugins.IntegrityPlugin\nimport com.follow.clash.plugins.LinkPlugin\n", 1),
+              ("        flutterEngine.plugins.add(LinkPlugin())\n",
+               "        flutterEngine.plugins.add(IntegrityPlugin())\n        flutterEngine.plugins.add(LinkPlugin())\n", 1),
+          ))
+          patch(app / "models/State.kt", (('currentProfileName: String = "FlClash"',
+                                              'currentProfileName: String = "WONDERX V1"', 1),))
+          patch("android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt",
+                (('setContentTitle("FlClash")', 'setContentTitle("WONDERX V1")', 1),))
+          project = Path("macos/Runner.xcodeproj/project.pbxproj")
+          original = project.read_text()
+          product_count = original.count("FlClash.app")
+          display_count = original.count("INFOPLIST_KEY_CFBundleDisplayName = FlClash;")
+          if product_count < 1 or display_count < 1:
+              raise ValueError("macOS metadata anchors are missing")
+          patch(project, (("FlClash.app", "WONDERX-V1.app", product_count),
+                          ("INFOPLIST_KEY_CFBundleDisplayName = FlClash;",
+                           'INFOPLIST_KEY_CFBundleDisplayName = "WONDERX V1";', display_count)))
+          info = plistlib.loads(Path("macos/Runner/Info.plist").read_bytes())
+          if info["CFBundleIdentifier"] != "$(PRODUCT_BUNDLE_IDENTIFIER)":
+              raise ValueError("unexpected macOS bundle ID expansion")
+          PY
+          ) >"$RUNNER_TEMP/concord-native-overlay.log" 2>&1; then
+            echo '::error::CONCORD_NATIVE_OVERLAY_FAILED'
+            exit 1
+          fi
+          git add -- android/app/src/main/kotlin/com/follow/clash/MainActivity.kt \
+            android/app/src/main/kotlin/com/follow/clash/models/State.kt \
+            android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt \
+            macos/Runner.xcodeproj/project.pbxproj
+          echo CONCORD_ANDROID_INTEGRITY_AND_DESKTOP_BRANDING_PRESERVED
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
@@ -238,6 +298,16 @@ jobs:
             git diff --name-only --diff-filter=U | awk -F/ '{area=$1; if (area !~ /^(android|lib|windows|macos|assets|arb|test|core|plugins|services)$/) area="other"; count[area]++} END {for (area in count) printf "| %s | %s |\n", area, count[area]}' | sort
           } >>"$GITHUB_STEP_SUMMARY"
           printf 'CONCORD_MERGE_CONFLICTS before=%s remaining=%s\n' "$before" "$after"
+          # List only unresolved paths independently present in the public upstream snapshot.
+          git diff --name-only --diff-filter=U -z | while IFS= read -r -d '' file; do
+            case "$file" in
+              lib/*|android/*|macos/*|windows/*|services/helper/*|plugins/setup/*|test/*)
+                if git cat-file -e "$theirs:$file" 2>/dev/null; then
+                  printf 'PUBLIC_PATH_REVIEW %s\n' "$file"
+                fi
+                ;;
+            esac
+          done
           if [ "$after" -ne 0 ]; then
             echo '::error::Unresolved integration paths require review before any build'
             exit 1
