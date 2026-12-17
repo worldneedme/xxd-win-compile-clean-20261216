@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-frozen-windows-r3-20261217]
+    branches: [review/v1-concord-frozen-windows-r4-20261217]
 permissions:
   contents: read
 concurrency:
@@ -971,7 +971,38 @@ jobs:
           printf '%s\n' "$commit" >"$stage/source.sha"
           mkdir -p "$stage/frozen"
           cd "$stage"
-          tar --exclude=source/.claude --exclude=source/.dart_tool --exclude=source/build --exclude=source/dist -czf - source source.sha |
+          python3 - <<'PY' |
+          import sys
+          import tarfile
+          from pathlib import PurePosixPath
+
+          skipped = 0
+          regenerated = (
+              "source/linux/flutter/ephemeral",
+              "source/windows/flutter/ephemeral",
+              "source/macos/Flutter/ephemeral",
+              "source/.claude",
+              "source/build",
+              "source/dist",
+          )
+
+          def portable(member):
+              global skipped
+              name = member.name
+              if any(name == root or name.startswith(root + "/") for root in regenerated):
+                  return None
+              if ".dart_tool" in PurePosixPath(name).parts or ".plugin_symlinks" in PurePosixPath(name).parts:
+                  return None
+              if member.issym() or member.islnk():
+                  skipped += 1
+                  return None
+              return member
+
+          with tarfile.open(fileobj=sys.stdout.buffer, mode="w|gz") as archive:
+              for member in ("source", "source.sha"):
+                  archive.add(member, filter=portable)
+          print(f"CONCORD_PORTABLE_ARCHIVE_LINKS_EXCLUDED {skipped}", file=sys.stderr)
+          PY
             openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$stage/frozen/windows-source.tar.gz.cms" "$stage/windows-transfer.pem"
           test -s "$stage/frozen/windows-source.tar.gz.cms"
           printf 'CONCORD_FROZEN_SOURCE_SHA %s\n' "$commit"
@@ -1070,6 +1101,15 @@ jobs:
           flutter-version: '3.50.2'
           channel: master
           cache: false
+      - name: Resolve Flutter dependencies on Windows
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/v1-concord/source"
+          if ! flutter pub get >"$RUNNER_TEMP/concord-windows-pub.log" 2>&1; then
+            echo '::error::CONCORD_WINDOWS_DEPENDENCY_RESOLUTION_FAILED'
+            exit 1
+          fi
+          echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
       - name: Compile and package the Windows x64 integration
         shell: bash
         run: |
