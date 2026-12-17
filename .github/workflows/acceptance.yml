@@ -36,7 +36,7 @@ jobs:
           gh api -H 'Accept: application/octet-stream' "/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:R2_ASSET_ID" > "$env:RUNNER_TEMP\r2.exe"
           if ((Get-FileHash "$env:RUNNER_TEMP\r2.exe").Hash.ToLower() -ne $env:R2_SHA256) { throw 'r2 SHA-256 mismatch' }
           choco install tesseract --no-progress -y
-          python -m pip install --disable-pip-version-check pywinauto pyautogui opencv-python pillow pytesseract scikit-image mitmproxy
+          python -m pip install --disable-pip-version-check pywinauto pyautogui opencv-python pillow pytesseract scikit-image mitmproxy requests pyyaml
       - name: Run visual acceptance with semantic probe first
         shell: pwsh
         run: |
