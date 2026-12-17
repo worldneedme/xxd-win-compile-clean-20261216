@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-windows-native-diagnostic-20261217]
+    branches: [review/v1-concord-exact-hook-diagnostic-20261217]
 permissions:
   contents: read
   actions: read
@@ -181,6 +181,81 @@ jobs:
               raise SystemExit("CONCORD_WINDOWS_EMPTY_PACKAGE")
           print("CONCORD_WINDOWS_NATIVE_PACKAGE_READY types=exe,zip")
           PY
+      - name: Seal scoped Flutter and native hook failure details
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/v1-concord"
+          mkdir -p "$stage/scoped-diagnostic"
+          test -f "$RUNNER_TEMP/concord-windows-package.log" || exit 0
+          python - "$stage/source" "$RUNNER_TEMP/concord-windows-package.log" "$stage/scoped-diagnostic/failure.json" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          source, build_log, report = map(Path, sys.argv[1:])
+          sources = [("flutter", build_log)]
+          native_cache = source / ".dart_tool" / "setup_build_cache"
+          hooks_runner = source / ".dart_tool" / "hooks_runner"
+          sources.extend(("setup-native", p) for p in native_cache.rglob("hook.log") if p.is_file())
+          for name in ("stderr.txt", "stdout.txt", "stderr", "*.log"):
+              sources.extend(("flutter-hook", p) for p in hooks_runner.rglob(name) if p.is_file())
+
+          prefix = re.compile(r"^\s*(?:\[\s*\+?[^\]]{1,24}\]|[0-9]+>)\s*")
+          interesting = re.compile(r"error|failed|exception|terminated|panic|unsupported|cannot|not found|unknown argument|denied|invalid", re.I)
+          forbidden = re.compile(r"authorization|bearer\s|password|session[-_ ]?token|private[_ -]?key|BEGIN .* KEY|secret|cookie|subscription", re.I)
+          wrappers = re.compile(r"MSB8066|Exception: Build process failed|Command failed \(exit|Process completed with exit code", re.I)
+          urls = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.)[^\s\]\)<>]+")
+          winpaths = re.compile(r"""(?i)(?:[a-z]:[\\/]|\\\\)[^\s"'<>%|]+""")
+          posixpaths = re.compile(r"""(?<!\w)/(?:[\w.%-]+/)+[\w.%+-]*""")
+          high_entropy = re.compile(r"(?<![\w-])[A-Za-z0-9_+=/-]{35,}(?![\w-])")
+          emails = re.compile(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", re.I)
+          ips = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)")
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          evidence = []
+          used = set()
+          for name, path in sources:
+              if path in used or path.stat().st_size > 24_000_000:
+                  continue
+              used.add(path)
+              lines = []
+              for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                  line = prefix.sub("", ansi.sub("", raw)).strip()
+                  if not interesting.search(line) or forbidden.search(line):
+                      continue
+                  if re.match(r"^(?:[0-9]+\s+\||\(|\$\s|at\s|#\d+\s)", line):
+                      continue
+                  line = ips.sub("[ip]", emails.sub("[email]", urls.sub("[url]", line)))
+                  line = high_entropy.sub("[identifier]", posixpaths.sub("[path]", winpaths.sub("[path]", line)))
+                  line = "".join(c if c.isprintable() else " " for c in line)
+                  if len(line) > 700:
+                      line = line[:700]
+                  if line not in lines:
+                      lines.append(line)
+              if lines:
+                  native = [line for line in lines if not wrappers.search(line)]
+                  evidence.append({"stage": name, "first_native": native[:6], "tail": lines[-10:]})
+              if len(evidence) >= 10:
+                  break
+          report.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURRekNDQWl1Z0F3SUJBZ0lVQmNYc0ZRZ3BIangyMUxGZEd0cHRMTWs3QTR3d0RRWUpLb1pJaHZjTkFRRUwKQlFBd01URXZNQzBHQTFVRUF3d21WMDlPUkVWU1dDQldNU0J6WTI5d1pXUWdZMjl0Y0dsc1pYSWdaR2xoWjI1dgpjM1JwWTNNd0hoY05Nall4TWpFM01EZzFOakl4V2hjTk1qWXhNakU1TURnMU5qSXhXakF4TVM4d0xRWURWUVFECkRDWlhUMDVFUlZKWUlGWXhJSE5qYjNCbFpDQmpiMjF3YVd4bGNpQmthV0ZuYm05emRHbGpjekNDQVNJd0RRWUoKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBSWtpaFR1WFFNWVd4dFg4RjBtYVIrbTlKNExvN2RJago5cUlUSUhqdjJDdm1pTEg0eE0rRTJuYUlWb0Q1MnJhK0tXa1ovWWJBZjJoWHlmQ3I1OGdsNDNUejBKSFliTlpoClhOc1MrL2x5MTZldXRwSkRSZFFocldPRXlyVndPWDZKdEZwRFMvYVY5QnpCdUtQSGg5cWk0LzBxcjNHd1RYdTEKSU9VbXdVYU5KbWcwL0kxR1BSUDNMV2srdUMvMUZITEEySGRCWERJeUgxbHBVeEZGZ09PbS9uOEwxemRzUWl6RApTZjNKYjNjaXJITjF5RVdJOVp5N3Yrc09GSkQzWDBmNjNpWTZXenBRRFg3NUJ2Rm5RdWp2N1VZRXhDRlNva1A1CnRXSlhjVm0rNnlYVVVkZmlMQllpSU1xK0JRZ3VHbERwSVVxYW1uQmNvbEZocFcrM1JVYm14N0VDQXdFQUFhTlQKTUZFd0hRWURWUjBPQkJZRUZJM3JtNHFVRTh2eWpUaldxZHowcWVTclNLYk5NQjhHQTFVZEl3UVlNQmFBRkkzcgptNHFVRTh2eWpUaldxZHowcWVTclNLYk5NQThHQTFVZEV3RUIvd1FGTUFNQkFmOHdEUVlKS29aSWh2Y05BUUVMCkJRQURnZ0VCQUZ0OHY1RVAwMjBQM2l5VENHS3htVEh0cXRUaGQrUmVzSkRpOFBNeXR3VERGSHlUUE9QellXL1YKaGdRcGE4VzV4TnhqVEdiT0JCZlMrQ2VFL1NvNUlhSW1LYU4vRzU3eGN0QWJ5bUVabnd1OFpjS0pEbEF2WjdMOQpEVkNqUno1OUwzVnM0dTZzQ0NLYmRxMEorTmdTakNQK0NEbUxTTnQrTXYwVVNXRmlNOWtkWExBa3FNRXA1aG92CjdIeVE0bzRJb3M5NEFSY1BxMzlKMjJRdjVoWDJHcFFqdk5LR3l2YkdMd1BpTmJsQkVTMnVpTUc4c25hdzhNWGoKUXBXTUJTT2tuN09ZU1RnbEpUZVc4WGkrdDVMTWRvVWVwMFZXeUU5V3FlYWFqVEhDdmJMeXJVYTF0bmdFdWhPWQo2Mm1DK2hKQXJQUkUrRlYybStFRm40aWkzMHFEY09zPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==' | base64 --decode >"$stage/scoped-diagnostic/recipient.pem"
+          actual=$(openssl x509 -in "$stage/scoped-diagnostic/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = '89d0b5c4ffb234b0bf5aaccf1b63a3f0fd2a148b2b04d1deb46b3fa37ad82940'
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$stage/scoped-diagnostic/failure.json" -out "$stage/scoped-diagnostic/failure.json.cms" \
+            "$stage/scoped-diagnostic/recipient.pem"
+          rm -f "$stage/scoped-diagnostic/failure.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: concord-windows-exact-hook-diagnostic
+          path: ${{ runner.temp }}/v1-concord/scoped-diagnostic/failure.json.cms
+          if-no-files-found: ignore
+          retention-days: 2
       - name: Run three Windows x64 clean-install launch checks
         shell: pwsh
         run: |
@@ -266,3 +341,98 @@ jobs:
           path: ${{ runner.temp }}/v1-concord/sealed/x64-test-package.tar.gz.cms
           if-no-files-found: ignore
           retention-days: 1
+  nowhere:
+    if: >-
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event.repository.private == false &&
+      github.actor == github.repository_owner &&
+      github.run_attempt == 1 &&
+      github.sha == vars.V1_CONCORD_INTEGRATION_SHA
+    environment: v1-public-encrypted-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - name: Check pinned Concord and private Nowhere source
+        shell: bash
+        env:
+          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/nowhere"
+          mkdir -p "$work/concord" "$work/private"
+          git -C "$work/concord" init --quiet
+          git -C "$work/private" init --quiet
+          if ! git -C "$work/concord" fetch --quiet --no-tags --depth=1 https://github.com/concord-net/Concord.git 1a5fa60285bc2a864a5cd539c55a81f13b31eba0 >"$work/pin.log" 2>&1; then
+            echo '::error::CONCORD_PIN_FETCH_FAILED'
+            exit 1
+          fi
+          git -C "$work/concord" checkout --quiet --detach FETCH_HEAD
+          test -n "$PARENT_TOKEN"
+          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 -w0)
+          printf '::add-mask::%s\n' "$auth"
+          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C "$work/private" fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git 07f3bbb8d6f7b02bdd55eac48754e723e7e204ff >"$work/private.log" 2>&1; then
+            echo '::error::NOWHERE_PRIVATE_FETCH_FAILED'
+            exit 1
+          fi
+          unset PARENT_TOKEN auth
+          test "$(git -C "$work/private" rev-parse FETCH_HEAD)" = 07f3bbb8d6f7b02bdd55eac48754e723e7e204ff
+          git -C "$work/private" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$work"
+          if ! bash "$work/tools/concord-v1/apply-nowhere.sh" "$work/concord" >"$work/apply.log" 2>&1; then
+            echo '::error::NOWHERE_PATCH_FAILED'
+            exit 1
+          fi
+          echo NOWHERE_PRIVATE_PATCH_VERIFIED
+      - name: Compile protocol tests and verify Concord outbound integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/nowhere"
+          cd "$work/concord"
+          rustup toolchain install 1.100.0 --profile minimal
+          report_rust() {
+            python3 - "$1" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          log_path = Path(sys.argv[1])
+          seen = set()
+          markers = {
+              "UNRESOLVED_DEPENDENCY": r"failed to (select a version|get |download)",
+              "LINK": r"linking with .* failed|undefined reference",
+              "NATIVE_BUILD": r"failed to run custom build command",
+              "LOCK": r"lock file.*needs to be updated",
+              "PANIC": r"panicked at|test result: FAILED",
+          }
+          for line in log_path.read_text(errors="replace").splitlines():
+              match = re.search(r'"code":\{"code":"(E[0-9]{4})"', line)
+              if match:
+                  marker = match[1]
+                  if marker not in seen:
+                      print(f"NOWHERE_RUST_DIAGNOSTIC {marker}")
+                      seen.add(marker)
+                  continue
+              for marker, expression in markers.items():
+                  if marker not in seen and re.search(expression, line):
+                      print(f"NOWHERE_RUST_DIAGNOSTIC {marker}")
+                      seen.add(marker)
+          PY
+          }
+          if ! cargo +1.100.0 check -p concord-proxy --message-format=json >"$work/check.log" 2>&1; then
+            report_rust "$work/check.log"
+            echo '::error::NOWHERE_CONCORD_OUTBOUND_CHECK_FAILED'
+            exit 1
+          fi
+          echo NOWHERE_CONCORD_OUTBOUND_CHECK_PASSED
+          if ! cargo +1.100.0 test -p wonderx-nowhere --locked >"$work/test.log" 2>&1; then
+            report_rust "$work/test.log"
+            echo '::error::NOWHERE_PROTOCOL_TEST_FAILED'
+            exit 1
+          fi
+          grep -E '^test result: ok\. [0-9]+ passed;' "$work/test.log"
+          echo NOWHERE_PROTOCOL_TEST_PASSED
