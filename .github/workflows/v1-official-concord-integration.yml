@@ -1,7 +1,7 @@
 name: Verify the actual subscription against the packaged V1 core
 on:
   push:
-    branches: [review/v1-live-subscription-macos26-core-20261217]
+    branches: [review/v1-live-subscription-macos-dmg-core-20261217]
 permissions:
   contents: read
   actions: read
@@ -87,7 +87,8 @@ jobs:
                   with zf.open(keys[0]) as f, executable.open("wb") as out:
                       shutil.copyfileobj(f, out)
           else:
-              images = list((home/"source"/"dist").glob("*.dmg"))
+              images = [f for f in (home/"source"/"dist").glob("*.dmg") if not f.name.startswith("._") and f.stat().st_size > 1_000_000]
+              print(f"V1_PACKAGED_MACOS_INSTALLER_COUNT count={len(images)}", flush=True)
               if len(images) != 1:
                   raise SystemExit("V1_PACKAGED_MACOS_IMAGE_COUNT")
               mount = home/"mount"
