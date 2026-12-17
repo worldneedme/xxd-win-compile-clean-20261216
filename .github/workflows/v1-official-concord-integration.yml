@@ -874,12 +874,33 @@ jobs:
         run: |
           cd "$RUNNER_TEMP/v1-concord/source"
           git restore --source="$UPSTREAM_RELEASE" --staged --worktree -- .gitmodules
-          prism_sha=cae9a43572bddb9b20b9350ef7fde3f434a758c7
+          prism_sha=be311026e8951345a39a9152559aa924fd9dc021
           git update-index --cacheinfo "160000,$prism_sha,plugins/prism_ui"
-          # Preserve the complete V1 presentation while adapting its dependencies.
-          git restore --source="$V1_BASE" --staged --worktree -- lib/pages lib/views
-          git diff --cached --quiet "$V1_BASE" -- lib/pages lib/views plugins/prism_ui
-          echo V1_PRESENTATION_AND_PRISM_BASELINE_VERIFIED
+          # Restore V1 presentation files and retain the upstream-only pages.
+          presentation="$RUNNER_TEMP/v1-preserved-presentation.zlist"
+          git ls-tree -rz --name-only "$V1_BASE" -- lib/pages lib/views >"$presentation"
+          test -s "$presentation"
+          git --literal-pathspecs restore --source="$V1_BASE" --staged --worktree \
+            --pathspec-from-file="$presentation" --pathspec-file-nul
+          python3 - <<'PY'
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def inventory(tree):
+              result = subprocess.check_output(["git", "ls-tree", "-rz", tree, "--", "lib/pages", "lib/views"])
+              return dict(entry.split(b"\t", 1)[::-1] for entry in result.split(b"\0") if entry)
+
+          old = inventory(os.environ["V1_BASE"])
+          official = inventory(os.environ["UPSTREAM_RELEASE"])
+          tree = subprocess.check_output(["git", "write-tree"]).strip().decode()
+          candidate = inventory(tree)
+          if any(candidate.get(file) != entry for file, entry in old.items()):
+              raise SystemExit("V1_PRESENTATION_BASELINE_MISMATCH")
+          upstream_only = official.keys() - old.keys()
+          kept = sum(file in candidate for file in upstream_only)
+          print(f"V1_PRESENTATION_BASELINE_VERIFIED preserved={len(old)} upstream_only_present={kept}/{len(upstream_only)}")
+          PY
           if [ "$(git ls-files --stage concord | cut -d' ' -f2)" != "$CONCORD_RELEASE" ]; then
             echo '::error::CONCORD_GITLINK_MISMATCH'
             exit 1
@@ -937,7 +958,7 @@ jobs:
                   if level not in {"error", "warning", "info"} or not re.fullmatch(r"[a-z][a-z_0-9]+", code):
                       continue
                   counts[level, code] += 1
-                  if level != "error" or shown >= 30:
+                  if level != "error" or shown >= 85:
                       continue
                   target = re.fullmatch(r"([a-zA-Z0-9_./-]+\.dart):([0-9]+):([0-9]+)", location)
                   if not target:
@@ -946,7 +967,7 @@ jobs:
                   if path not in official:
                       path = f"[custom-{path.split('/')[0]}]"
                   symbol = ""
-                  if code.startswith("undefined_"):
+                  if code.startswith("undefined_") and not path.startswith("[custom-"):
                       match = re.search(r"'([A-Za-z_][A-Za-z_0-9]{0,56})'", description)
                       if match:
                           symbol = " " + match[1]
@@ -1091,7 +1112,7 @@ jobs:
           git config core.autocrlf false
           test "$(git rev-parse HEAD)" = "$(cat "$stage/source.sha")"
           test "$(git -C concord rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
-          test "$(git -C plugins/prism_ui rev-parse HEAD)" = cae9a43572bddb9b20b9350ef7fde3f434a758c7
+          test "$(git -C plugins/prism_ui rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
           printf 'CONCORD_WINDOWS_FROZEN_SOURCE_VERIFIED %s\n' "$(cat "$stage/source.sha")"
       - name: Set up native Windows tools
         shell: bash
