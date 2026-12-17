@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-backup-ui-20261217]
+    branches: [review/v1-concord-lifecycle-icon-20261217]
 permissions:
   contents: read
 concurrency:
@@ -541,6 +541,62 @@ jobs:
           fi
           git add -- lib/views/profiles/add.dart lib/providers/actions/backup.dart lib/views/profiles/custom/custom_proxies.dart
           echo CONCORD_PROFILE_ONLY_ENTRY_POINTS_AND_BACKUP_GUARD_PRESERVED
+          # Use the current Concord start/restart lifecycle and reapply the installed profile constraint.
+          if ! (
+            git restore -SW --source="$theirs" -- lib/providers/actions/common.dart lib/providers/actions/core.dart lib/providers/actions/setup.dart lib/providers/app.dart &&
+            git restore -SW --source="$ours" -- macos/Runner/Assets.xcassets/AppIcon.appiconset &&
+            git rm -q -r -f --ignore-unmatch -- macos/Runner/AppIcon.icon
+          ) >"$RUNNER_TEMP/concord-lifecycle-input.log" 2>&1; then
+            echo '::error::CONCORD_LIFECYCLE_SOURCE_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! python3 - >"$RUNNER_TEMP/concord-lifecycle.log" 2>&1 <<'PY'
+          import json
+          from pathlib import Path
+
+          setup = Path("lib/providers/actions/setup.dart")
+          text = setup.read_text()
+          anchor = "    return _profileBuilder.build(setupState: setupState, inputs: inputs);"
+          if text.count(anchor) != 1:
+              raise ValueError("profile build stage changed upstream")
+          guard = """    final profileId = setupState.profileId;
+              if (profileId != null && enforceOfficialProfileSource) {
+                final profile = ref.read(profilesProvider).getProfile(profileId);
+                if (profile == null ||
+                    profile.type != ProfileType.url ||
+                    !isAllowedSubscriptionUrl(profile.url) ||
+                    profile.scriptId != null) {
+                  throw MessageException(allowedSubscriptionTip);
+                }
+              }
+          """
+          start = "  Future<BuiltProfile> getProfile({"
+          if text.count(start) != 1:
+              raise ValueError("profile build declaration changed upstream")
+          text = text.replace(start, "  @protected\n  bool get enforceOfficialProfileSource => true;\n\n" + start, 1)
+          setup.write_text(text.replace(anchor, guard + anchor, 1))
+
+          icon_dir = Path("macos/Runner/Assets.xcassets/AppIcon.appiconset")
+          files = {image["filename"] for image in json.loads((icon_dir / "Contents.json").read_text())["images"]}
+          if len(files) != 7 or any(not (icon_dir / name).is_file() for name in files):
+              raise ValueError("WONDERX AppIcon image set is incomplete")
+          project = Path("macos/Runner.xcodeproj/project.pbxproj")
+          lines = project.read_text().splitlines(keepends=True)
+          kept = [line for line in lines if "7A1C0DE02F00A1C00000000" not in line]
+          if len(lines) - len(kept) != 4 or not any("ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;" in line for line in kept):
+              raise ValueError("Xcode icon resources changed upstream")
+          project.write_text("".join(kept))
+          PY
+          then
+            echo '::error::CONCORD_LIFECYCLE_OR_MACOS_ICON_REVIEW_FAILED'
+            exit 1
+          fi
+          if ! dart format lib/providers/actions/setup.dart >"$RUNNER_TEMP/concord-lifecycle-format.log" 2>&1; then
+            echo '::error::CONCORD_LIFECYCLE_FORMAT_FAILED'
+            exit 1
+          fi
+          git add -- lib/providers/actions/setup.dart macos/Runner.xcodeproj/project.pbxproj
+          echo CONCORD_LIFECYCLE_PROFILE_CONSTRAINT_AND_WONDERX_MACOS_ICON_PRESERVED
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
