@@ -86,6 +86,7 @@ jobs:
           # The official release removed this tree. Old outbound logic is ported independently.
           git rm -q -r -f --ignore-unmatch -- core
           # Preserve existing brand artwork at paths shared by both versions.
+          git diff -z --name-only --diff-filter=U >"$RUNNER_TEMP/concord-conflicts.zlist"
           while IFS= read -r -d '' path; do
             case "$path" in
               assets/images/*.ico|assets/images/*.png|android/app/src/main/res/*.webp|android/app/src/main/ic_launcher-playstore.png|windows/runner/resources/*.ico|macos/Runner/Assets.xcassets/AppIcon.appiconset/*.png)
@@ -94,7 +95,7 @@ jobs:
                 fi
                 ;;
             esac
-          done < <(git diff -z --name-only --diff-filter=U)
+          done <"$RUNNER_TEMP/concord-conflicts.zlist"
           test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
           after=$(git diff --name-only --diff-filter=U | wc -l)
           {
