@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-frozen-windows-r2-20261217]
+    branches: [review/v1-concord-frozen-windows-r3-20261217]
 permissions:
   contents: read
 concurrency:
@@ -971,7 +971,7 @@ jobs:
           printf '%s\n' "$commit" >"$stage/source.sha"
           mkdir -p "$stage/frozen"
           cd "$stage"
-          tar --exclude=source/.dart_tool --exclude=source/build --exclude=source/dist -czf - source source.sha |
+          tar --exclude=source/.claude --exclude=source/.dart_tool --exclude=source/build --exclude=source/dist -czf - source source.sha |
             openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$stage/frozen/windows-source.tar.gz.cms" "$stage/windows-transfer.pem"
           test -s "$stage/frozen/windows-source.tar.gz.cms"
           printf 'CONCORD_FROZEN_SOURCE_SHA %s\n' "$commit"
@@ -1031,7 +1031,7 @@ jobs:
           fi
           rm -f "$stage/windows-key.pem"
           posix_stage=$(cygpath -u "$stage")
-          if ! tar --no-same-owner --no-same-permissions -xzf "$posix_stage/transfer.tar.gz" -C "$posix_stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
+          if ! tar --exclude=source/.claude --no-same-owner --no-same-permissions -xzf "$posix_stage/transfer.tar.gz" -C "$posix_stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
             if grep -qiE 'symbolic link|symlink' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
               echo CONCORD_WINDOWS_UNPACK_SYMLINK_FAILURE
             elif grep -qiE 'permission denied|access is denied' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
