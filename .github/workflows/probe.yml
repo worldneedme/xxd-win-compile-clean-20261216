@@ -1,7 +1,5 @@
 name: Win11 r2 UIA acceptance probe
 on:
-  push:
-    branches: [review/v1-win11-parity-assembly-20261218]
   workflow_dispatch: {}
 jobs:
   probe:
@@ -10,15 +8,15 @@ jobs:
     permissions:
       contents: read
     env:
-      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN || secrets.DANGERX_READ_KEY }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
         run: python -m pip install --disable-pip-version-check pywinauto pillow
       - shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'; Invoke-WebRequest 'https://github.com/worldneedme/xxd-build/releases/download/wonderx-v1-0.9.5-nowhere-ui-20261127-r2/fl_clash-0.9.5-windows-amd64-setup.exe' -OutFile (Join-Path $env:RUNNER_TEMP 'r2.exe')
-          $i=(Join-Path $env:RUNNER_TEMP 'r2.exe'); $d=Join-Path $env:RUNNER_TEMP 'r2-probe'; New-Item -ItemType Directory -Force $d|Out-Null
+          $ErrorActionPreference='Stop'; gh release download v1-r2-baseline-acceptance -R $env:GITHUB_REPOSITORY -p 'fl_clash-0.9.5-windows-amd64-setup.exe' -D $env:RUNNER_TEMP; if((Get-FileHash (Join-Path $env:RUNNER_TEMP 'fl_clash-0.9.5-windows-amd64-setup.exe')).Hash.ToLower() -ne '9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d'){throw 'r2 SHA-256 mismatch'}
+          $i=(Join-Path $env:RUNNER_TEMP 'fl_clash-0.9.5-windows-amd64-setup.exe'); $d=Join-Path $env:RUNNER_TEMP 'r2-probe'; New-Item -ItemType Directory -Force $d|Out-Null
           Start-Process $i -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+$d)) -Wait
           $e=(Get-ChildItem $d -Recurse -Filter 'WONDERX-V1.exe'|Select-Object -First 1).FullName; if(-not $e){throw 'r2 exe missing'}; Start-Process $e
           python phase2/probe_runner.py --out $env:RUNNER_TEMP\probe-evidence
