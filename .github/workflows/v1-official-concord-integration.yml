@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-provider-codegen-20261217]
+    branches: [review/v1-concord-native-runner-20261217]
 permissions:
   contents: read
   actions: read
@@ -160,6 +160,54 @@ jobs:
             exit 1
           fi
           echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
+      - name: Apply the official Windows native runner and V1 protocol overlays
+        shell: bash
+        env:
+          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          cd "$root/source"
+          upstream=https://raw.githubusercontent.com/concord-net/FlClash/dc3f620159197a3bfeb99f6d70185266d314de42
+          curl -fsSL --retry 3 -o "$root/main.cpp" "$upstream/windows/runner/main.cpp"
+          curl -fsSL --retry 3 -o "$root/rust_api.h" "$upstream/windows/runner/rust_api.h"
+          printf '%s  %s\n' c0843c5a92908466d3f7a287a6853e5014a8720ccd297a0532f0a29cc2c56480 "$root/main.cpp" \
+            595f58718d55dbd92aa104f28a2f12fff516d0717e5d8be905fb7af0c757da5d "$root/rust_api.h" | sha256sum -c - >/dev/null
+          sed 's/window.Create(L"FlClash",/window.Create(L"WONDERX V1",/' "$root/main.cpp" > windows/runner/main.cpp
+          cp "$root/rust_api.h" windows/runner/rust_api.h
+          grep -qF 'window.Create(L"WONDERX V1",' windows/runner/main.cpp
+          grep -qF 'flclash_forward_links' windows/runner/main.cpp
+          grep -qF 'flclash_clear_stale_proxy' windows/runner/main.cpp
+          echo V1_OFFICIAL_WINDOWS_RUNNER_VERIFIED
+          test -n "$PARENT_TOKEN"
+          mkdir -p "$root/protocols"
+          git -C "$root/protocols" init --quiet
+          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 -w0)
+          printf '::add-mask::%s\n' "$auth"
+          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C "$root/protocols" fetch --quiet --no-tags --depth=1 \
+            https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$RUNNER_TEMP/concord-windows-overlays.log" 2>&1; then
+            echo '::error::V1_PROTOCOLS_PRIVATE_FETCH_FAILED'
+            exit 1
+          fi
+          unset auth PARENT_TOKEN
+          test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
+          if ! git -C "$root/protocols" restore --source=FETCH_HEAD --staged --worktree -- tools/concord-v1 >"$RUNNER_TEMP/concord-windows-overlays.log" 2>&1; then
+            echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
+            exit 1
+          fi
+          for protocol in nowhere juicity trusttunnel; do
+            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
+              echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
+              exit 1
+            fi
+          done
+          if ! cargo +1.100.0 update --workspace --manifest-path concord/Cargo.toml >"$RUNNER_TEMP/concord-windows-cargo-lock.log" 2>&1; then
+            echo '::error::V1_NATIVE_CARGO_LOCK_UPDATE_FAILED'
+            exit 1
+          fi
+          echo V1_WINDOWS_CONCORD_PROTOCOL_OVERLAYS_VERIFIED
       - name: Compile and package the Windows x64 integration
         shell: bash
         run: |
@@ -380,12 +428,12 @@ jobs:
           printf '::add-mask::%s\n' "$auth"
           if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$work/private" fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git 78821facc64da3a38a5787dfc661fe97f71a518a >"$work/private.log" 2>&1; then
+            git -C "$work/private" fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$work/private.log" 2>&1; then
             echo '::error::NOWHERE_PRIVATE_FETCH_FAILED'
             exit 1
           fi
           unset PARENT_TOKEN auth
-          test "$(git -C "$work/private" rev-parse FETCH_HEAD)" = 78821facc64da3a38a5787dfc661fe97f71a518a
+          test "$(git -C "$work/private" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
           git -C "$work/private" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$work"
           if ! bash "$work/tools/concord-v1/apply-nowhere.sh" "$work/concord" >"$work/apply.log" 2>&1; then
             echo '::error::NOWHERE_PATCH_FAILED'
@@ -401,6 +449,7 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal
           report_rust() {
             python3 - "$1" <<'PY'
+          import json
           import re
           import sys
           from pathlib import Path
@@ -419,8 +468,22 @@ jobs:
               if match:
                   marker = match[1]
                   if marker not in seen:
-                      print(f"NOWHERE_RUST_DIAGNOSTIC {marker}")
+                      print(f"V1_RUST_DIAGNOSTIC {marker}")
                       seen.add(marker)
+                  parsed = json.loads(line)
+                  if parsed.get("reason") != "compiler-message":
+                      continue
+                  message = parsed.get("message", {})
+                  for span in message.get("spans", []):
+                      if not span.get("is_primary"):
+                          continue
+                      name = Path(span.get("file_name", "")).name
+                      row = span.get("line_start")
+                      if name in {"nowhere.rs", "juicity.rs", "trusttunnel.rs", "types.rs", "parse.rs", "build.rs", "outbound.rs"} and isinstance(row, int):
+                          print(f"V1_RUST_LOCATION {name}:{row} {marker}")
+                      label = span.get("label") or ""
+                      if re.fullmatch(r"(expected|found|requires|missing) [A-Za-z0-9 _:(),<>./&'\x60+-]{1,120}", label):
+                          print(f"V1_RUST_TYPE {label}")
                   continue
               for marker, expression in markers.items():
                   if marker not in seen and re.search(expression, line):
@@ -458,3 +521,20 @@ jobs:
           fi
           grep -E '^test result: ok\. 2 passed;' "$work/juicity-test.log"
           echo JUICITY_PROTOCOL_TEST_PASSED
+          if ! bash "$work/tools/concord-v1/apply-trusttunnel.sh" "$work/concord" >"$work/trusttunnel-apply.log" 2>&1; then
+            echo '::error::TRUSTTUNNEL_PATCH_FAILED'
+            exit 1
+          fi
+          if ! cargo +1.100.0 check -p concord-proxy --locked --message-format=json >"$work/trusttunnel-check.log" 2>&1; then
+            report_rust "$work/trusttunnel-check.log"
+            echo '::error::TRUSTTUNNEL_OUTBOUND_CHECK_FAILED'
+            exit 1
+          fi
+          echo TRUSTTUNNEL_OUTBOUND_CHECK_PASSED
+          if ! cargo +1.100.0 test -p concord-proxy --locked trusttunnel::tests --message-format=json >"$work/trusttunnel-test.log" 2>&1; then
+            report_rust "$work/trusttunnel-test.log"
+            echo '::error::TRUSTTUNNEL_PROTOCOL_TEST_FAILED'
+            exit 1
+          fi
+          grep -E '^test result: ok\. 2 passed;' "$work/trusttunnel-test.log"
+          echo TRUSTTUNNEL_PROTOCOL_TEST_PASSED
