@@ -1,7 +1,7 @@
 name: V1 live subscription native Windows smoke
 on:
   push:
-    branches: [review/v1-live-subscription-windows-20261217]
+    branches: [review/v1-live-subscription-windows-native-20261217]
 permissions:
   contents: read
   actions: read
@@ -351,6 +351,22 @@ jobs:
           path: ${{ runner.temp }}/v1-concord/scoped-diagnostic/failure.json.cms
           if-no-files-found: ignore
           retention-days: 2
+      - name: Seal the exact compiled installer for smoke-only retries
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
+          cd "$root"
+          tar -czf v1-live-installer.tar.gz source/dist
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in v1-live-installer.tar.gz \
+            -out v1-live-installer.tar.gz.cms recipient.pem windows-transfer.pem
+          rm -f v1-live-installer.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-v1-live-subscription-test-installer-x64
+          path: ${{ runner.temp }}/v1-concord/v1-live-installer.tar.gz.cms
+          if-no-files-found: error
+          retention-days: 2
       - name: Import the actual subscription and refresh it in the Windows app
         shell: pwsh
         env:
@@ -506,7 +522,43 @@ jobs:
             if (!$after -or $after -eq $before) { throw 'V1_LIVE_PROFILE_REFRESH_NOT_OBSERVED' }
             Write-Output 'V1_LIVE_PROFILE_REFRESHED'
             if (!(Click-Element '^(Proxies|代理|代理组)$' 12)) { throw 'V1_LIVE_PROXIES_NAVIGATION_NOT_FOUND' }
-            if (!(Click-Element '^(Delay|Test delay|Latency test|Latency|延迟|测延迟|延迟测试|测速)$' 18)) { throw 'V1_LIVE_DELAY_BUTTON_NOT_FOUND' }
+            $expanded = Click-Element '^(Show more|展开|显示更多)Test all delays|Test delay|Latency test|延迟测试|测试延迟|测延迟|测速)$' 18)) { throw 'V1_LIVE_DELAY_BUTTON_NOT_FOUND' }
+            $deadline = (Get-Date).AddSeconds(50)
+            $latencies = @()
+            do {
+              $latencies = @(Elements | Where-Object { $_.Current.Name -match '(^|\s)[1-9][0-9]*\s*ms\b' -and !$_.Current.IsOffscreen })
+              if ($latencies.Count -gt 0) { break }
+              Start-Sleep -Seconds 1
+            } while ((Get-Date) -lt $deadline)
+            if ($latencies.Count -eq 0) { throw 'V1_LIVE_NODE_DELAY_NOT_OBSERVED' }
+            Write-Output "V1_LIVE_NODE_DELAY_VISIBLE count=$($latencies.Count)"
+            Snapshot 'subscription-proxies.png'
+            @{ import=$true; refresh=$true; visibleDelayResults=$latencies.Count; screenshot=$true } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $evidence.FullName 'receipt.json') -Encoding utf8NoBOM
+          } finally {
+            Remove-Item Env:V1_LIVE_URL -ErrorAction SilentlyContinue
+            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
+          }
+      - name: Seal the native Windows subscription screenshot and receipt
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
+          test -f "$root/live-smoke/receipt.json" || exit 0
+          cd "$root"
+          tar -czf live-evidence.tar.gz live-smoke/receipt.json live-smoke/subscription-proxies.png
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in live-evidence.tar.gz \
+            -out live-evidence.tar.gz.cms recipient.pem
+          rm -f live-evidence.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: encrypted-v1-live-subscription-windows-x64
+          path: ${{ runner.temp }}/v1-concord/live-evidence.tar.gz.cms
+          if-no-files-found: ignore
+          retention-days: 2
+ 2
+            if (!(Click-Element '^(Delay test|Test all delays|Test delay|Latency test|延迟测试|测试延迟|测延迟|测速)$' 18)) { throw 'V1_LIVE_DELAY_BUTTON_NOT_FOUND' }
             $deadline = (Get-Date).AddSeconds(50)
             $latencies = @()
             do {
