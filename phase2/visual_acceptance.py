@@ -1,16 +1,18 @@
-import argparse,json,os,shutil,subprocess,time,socket,re
+import argparse,json,os,subprocess,time,socket
 from pathlib import Path
-import cv2,numpy as np,pytesseract
+import numpy as np,requests,yaml,pytesseract
 from PIL import Image,ImageGrab
 from pywinauto import Desktop
 from skimage.metrics import structural_similarity
-def snap(p): ImageGrab.grab(bbox=(0,0,1280,800)).save(p)
-def ocr_click(text,out):
- im=np.array(ImageGrab.grab());data=pytesseract.image_to_data(im,output_type=pytesseract.Output.DICT)
- for i,t in enumerate(data['text']):
-  if text.lower() in t.lower():
-   import pyautogui;x=data['left'][i]+data['width'][i]//2;y=data['top'][i]+data['height'][i]//2;pyautogui.click(x,y);snap(out/f'click-{text}.png');return
+FRAME=(0,0,1280,800)
+def snap(p): ImageGrab.grab(bbox=FRAME).save(p)
+def ocr_pos(text):
+ d=pytesseract.image_to_data(np.array(ImageGrab.grab()),output_type=pytesseract.Output.DICT)
+ for i,t in enumerate(d['text']):
+  if text.lower() in t.lower() and d['width'][i]>0:return [d['left'][i]+d['width'][i]//2,d['top'][i]+d['height'][i]//2]
  raise RuntimeError('OCR target not found: '+text)
+def click_at(pos):
+ import pyautogui;pyautogui.click(*pos);time.sleep(2)
 def win():
  for _ in range(60):
   h=[w for w in Desktop(backend='uia').windows() if any(x in (w.window_text() or '').upper() for x in ('WONDERX','FLCLASH','FLUTTERVIEW'))]
@@ -21,38 +23,47 @@ def dump(w,o):
  r=[]
  for c in w.descendants():
   q=c.rectangle();r.append({'name':c.window_text(),'type':c.element_info.control_type,'automation_id':c.element_info.automation_id,'rect':[q.left,q.top,q.right,q.bottom]})
- (o/'uia-tree.json').write_text(json.dumps(r,indent=2,ensure_ascii=False));return r
+ (o/'uia-tree.json').write_text(json.dumps(r,indent=2,ensure_ascii=False))
 def install(i,d):
- subprocess.run([i,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR='+str(d)],check=True)
- return next(d.rglob('WONDERX-V1.exe'))
-def snapstate(o,t):
- d=o/(t+'-state');d.mkdir(exist_ok=True)
+ subprocess.run([i,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR='+str(d)],check=True);return next(d.rglob('WONDERX-V1.exe'))
+def state_summary(o,t):
+ fields=[]
  for r in (Path(os.environ.get('APPDATA',''))/'WONDERX',Path(os.environ.get('APPDATA',''))/'fl_clash',Path(os.environ.get('LOCALAPPDATA',''))/'WONDERX'):
-  if r.exists():shutil.copytree(r,d/r.name,dirs_exist_ok=True)
+  if r.exists():fields += [str(x.relative_to(r)).replace('\\','/') for x in r.rglob('*') if x.is_file()]
+ (o/(t+'-state-fields.json')).write_text(json.dumps(sorted(set(fields)),indent=2));return set(fields)
+def pipe_inventory(d):
+ ps="Get-Process | Where-Object {$_.ProcessName -match 'wonderx|flclash|sing|mihomo|concord'} | Select-Object ProcessName,Id,Path | ConvertTo-Json -Compress"
+ pipes=subprocess.run(['powershell','-NoProfile','-Command',"Get-ChildItem '\\\\.\\pipe\\' | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress"],capture_output=True,text=True).stdout
+ procs=subprocess.run(['powershell','-NoProfile','-Command',ps],capture_output=True,text=True).stdout
+ return {'processes':procs,'pipes':pipes,'install_files':[str(x.relative_to(d)).replace('\\','/') for x in d.rglob('*') if x.is_file()]}
+def tcp_probe(nodes):
+ out=[]
+ for idx,n in enumerate(nodes,1):
+  if not n.get('server') or not n.get('port'):continue
+  for rnd in (1,2,3):
+   t=time.time();result='ok'
+   try:s=socket.create_connection((n['server'],int(n['port'])),timeout=5);s.close()
+   except Exception as ex:result=type(ex).__name__
+   out.append({'node_index':idx,'protocol':n.get('type'),'kernel':'pipe-client-unavailable','round':rnd,'ms':round((time.time()-t)*1000,1),'result':result})
+ return out
 def main(a):
  o=Path(a.out);o.mkdir(parents=True,exist_ok=True);d=Path(os.environ['RUNNER_TEMP'])/'covered';d.mkdir(exist_ok=True)
- try: subprocess.Popen(['Narrator.exe'])
- except OSError as ex: (o/'narrator-error.txt').write_text(str(ex))
- e=install(a.r2,d);proxy=subprocess.Popen(['mitmdump','-p','8080','-w',str(o/'subscription.flows')]);subprocess.run(['netsh','winhttp','set','proxy','127.0.0.1:8080'],check=False);p=subprocess.Popen([str(e)]);time.sleep(8);w=win();w.set_focus();dump(w,o);snap(o/'baseline-home.png');snapstate(o,'baseline')
- (o/'semantic-status.json').write_text(json.dumps({'content_semantics':False,'tree':'uia-tree.json'}));img=cv2.imread(str(o/'baseline-home.png'))
- if img is None or img.shape[1]<1200 or img.shape[0]<700:raise RuntimeError('fixed 1280x800 frame unavailable')
- try: ocr_click('Settings',o);ocr_click('Proxy',o)
- except Exception as ex: (o/'ocr-error.txt').write_text(str(ex))
- p.terminate();e=install(a.new,d);p=subprocess.Popen([str(e)]);time.sleep(8);w=win();w.set_focus();snap(o/'covered-home.png');snapstate(o,'covered');proxy.terminate();subprocess.run(['netsh','winhttp','reset','proxy'],check=False)
- x=np.array(Image.open(o/'baseline-home.png').convert('RGB'));y=np.array(Image.open(o/'covered-home.png').convert('RGB'));diff=1-float(structural_similarity(x,y,channel_axis=2,data_range=255));(o/'visual-summary.json').write_text(json.dumps({'home_ssim_difference':diff,'threshold':.005,'pass':diff<=.005},indent=2))
- import requests,yaml
- cfg=requests.get(a.subscription,timeout=20).text
- doc=yaml.safe_load(cfg) or {};nodes=doc.get('proxies',[]);probe=[]
- for idx,n in enumerate(nodes,1):
-  host=n.get('server');port=n.get('port')
-  if not host or not port: continue
-  for i in (1,2,3):
-   t=time.time();ok=False
-   try:
-    s=socket.create_connection((host,int(port)),timeout=5);s.close();ok=True
-   except Exception: pass
-   probe.append({'node_index':idx,'protocol':n.get('type'),'round':i,'tcp_ms':round((time.time()-t)*1000,1),'reachable':ok})
- (o/'protocol-probe.json').write_text(json.dumps(probe,indent=2,ensure_ascii=False))
- (o/'protocol-matrix.json').write_text(json.dumps({'executed':False,'reason':'real node reachability captured, but Go/Rust native IPC controls are unavailable; no synthetic matrix rows emitted'},indent=2))
- raise RuntimeError('protocol matrix did not execute; no synthetic evidence emitted')
+ try:ip=requests.get('https://api.ipify.org',timeout=10).text.strip()
+ except Exception:ip='unavailable'
+ (o/'runner-window.json').write_text(json.dumps({'runner_ip':ip,'window_start_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'path':'/api/v1/client/subscribe'},indent=2))
+ try:subprocess.Popen(['Narrator.exe'])
+ except OSError as ex:(o/'narrator-error.txt').write_text(str(ex))
+ r2=install(a.r2,d);p=subprocess.Popen([str(r2)]);time.sleep(8);w=win();w.set_focus();dump(w,o);snap(o/'r2-home.png');r2state=state_summary(o,'r2');(o/'pipe-r2.json').write_text(json.dumps(pipe_inventory(d),indent=2));positions={}
+ for label in ('Settings','Proxy'):
+  try:positions[label]=ocr_pos(label);click_at(positions[label]);snap(o/f'r2-{label}.png')
+  except Exception as ex:(o/'ocr-error.txt').write_text(str(ex))
+ p.terminate();p.wait(timeout=10);new=install(a.new,d);p=subprocess.Popen([str(new)]);time.sleep(8);w=win();w.set_focus();snap(o/'new-home.png');newstate=state_summary(o,'new');(o/'pipe-new.json').write_text(json.dumps(pipe_inventory(d),indent=2))
+ for label,pos in positions.items():
+  try:click_at(pos);snap(o/f'new-{label}.png')
+  except Exception as ex:(o/'ocr-error.txt').write_text(str(ex))
+ pairs=[]
+ for label in ('home','Settings','Proxy'):
+  x=np.array(Image.open(o/f'r2-{label}.png').convert('RGB'));y=np.array(Image.open(o/f'new-{label}.png').convert('RGB'));score=float(structural_similarity(x,y,channel_axis=2,data_range=255));pairs.append({'screen':label,'ssim':score,'pass':score>=.995})
+ (o/'visual-summary.json').write_text(json.dumps({'threshold':.995,'screens':pairs,'pass':all(x['pass'] for x in pairs)},indent=2));p.terminate();p.wait(timeout=10);(o/'state-summary.json').write_text(json.dumps({'before_count':len(r2state),'after_count':len(newstate),'same_field_set':r2state==newstate},indent=2))
+ doc=yaml.safe_load(requests.get(a.subscription,timeout=20).text) or {}; (o/'protocol-probe.json').write_text(json.dumps(tcp_probe(doc.get('proxies',[])),indent=2,ensure_ascii=False));(o/'protocol-matrix.json').write_text(json.dumps({'executed':False,'reason':'pipe inventory captured; no approved pipe client executable was present in either install directory'},indent=2));raise RuntimeError('protocol matrix did not execute; pipe client unavailable')
 p=argparse.ArgumentParser();p.add_argument('--r2');p.add_argument('--new');p.add_argument('--subscription');p.add_argument('--out');main(p.parse_args())
