@@ -1,0 +1,89 @@
+name: Verify V1 Win11 UI baseline and Concord delay port
+on:
+  push:
+    branches: [review/v1-win11-parity-probe-20261218]
+permissions:
+  contents: read
+concurrency:
+  group: v1-win11-parity-probe
+  cancel-in-progress: true
+jobs:
+  verify:
+    if: >-
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.actor == github.repository_owner && github.run_attempt == 1
+    runs-on: windows-2022
+    environment: v1-public-encrypted-build
+    timeout-minutes: 35
+    env:
+      V1_BASELINE: ffec41127ea4e73566417a64aaa202d45935b17f
+      V1_CANDIDATE: 04489265f658edc846871309d392bdb3c5ae71ef
+      CONCORD_SHA: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+    steps:
+      - name: Fetch exact private source and compare V1 pages
+        shell: bash
+        env:
+          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$PARENT_TOKEN"
+          parent="$RUNNER_TEMP/v1-ui-parity"
+          git init -q "$parent"
+          git -C "$parent" config core.autocrlf false
+          auth="$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 -w0)"
+          printf '::add-mask::%s\n' "$auth"
+          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C "$parent" fetch -q --no-tags --depth=1 --filter=blob:none \
+            https://github.com/worldneedme/xxdmanfl0609.git \
+            "$V1_BASELINE:refs/v1/base" "$V1_CANDIDATE:refs/v1/candidate" \
+            >"$RUNNER_TEMP/v1-parent-fetch.log" 2>&1; then
+            echo '::error::V1_PARENT_AUTH_OR_FETCH_FAILED'
+            exit 1
+          fi
+          test "$(git -C "$parent" rev-parse refs/v1/base)" = "$V1_BASELINE"
+          test "$(git -C "$parent" rev-parse refs/v1/candidate)" = "$V1_CANDIDATE"
+          git -C "$parent" diff --quiet "$V1_BASELINE" "$V1_CANDIDATE" -- lib/pages lib/views plugins/prism_ui
+          git -C "$parent" archive "$V1_CANDIDATE" tools/concord-v1 >"$RUNNER_TEMP/v1-overlays.tar"
+          tar -xf "$RUNNER_TEMP/v1-overlays.tar" -C "$parent"
+          unset auth PARENT_TOKEN
+          echo V1_WIN11_UI_SOURCE_BASELINE_VERIFIED
+      - name: Apply protocol and delay overlays to pinned Concord
+        shell: bash
+        run: |
+          set -euo pipefail
+          core="$RUNNER_TEMP/v1-parity-concord"
+          git config --global core.longpaths true
+          git init -q "$core"
+          git -C "$core" config core.autocrlf false
+          git -C "$core" fetch -q --no-tags --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
+          git -C "$core" switch -q --detach FETCH_HEAD
+          test "$(git -C "$core" rev-parse HEAD)" = "$CONCORD_SHA"
+          if ! bash "$RUNNER_TEMP/v1-ui-parity/tools/concord-v1/apply-v1-win11-overlays.sh" "$core" >"$RUNNER_TEMP/v1-overlays-apply.log" 2>&1; then
+            echo '::error::V1_CONCORD_OVERLAYS_FAILED'
+            exit 1
+          fi
+          echo V1_CONCORD_PROTOCOL_DELAY_OVERLAYS_VERIFIED
+      - name: Compile and test Concord group behavior on hosted Windows
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/v1-parity-concord"
+          choco install nasm --no-progress -y >"$RUNNER_TEMP/v1-nasm.log" 2>&1
+          export PATH="/c/Program Files/NASM:$PATH"
+          export LIBCLANG_PATH='C:\Program Files\LLVM\bin'
+          rustup toolchain install 1.100.0 --profile minimal >"$RUNNER_TEMP/v1-rustup.log" 2>&1
+          rustup toolchain install 1.99.0 --profile minimal >>"$RUNNER_TEMP/v1-rustup.log" 2>&1
+          cargo +1.100.0 update --workspace >"$RUNNER_TEMP/v1-cargo-lock.log" 2>&1
+          if ! cargo +1.100.0 test --locked -p concord-group --lib >"$RUNNER_TEMP/v1-group-test.log" 2>&1; then
+            python - <<'PY'
+          import os
+          import re
+          from pathlib import Path
+          log = (Path(os.environ["RUNNER_TEMP"]) / "v1-group-test.log").read_text(encoding="utf-8", errors="replace")
+          matches = re.findall(r"^error\[(E\d{4})\]:", log, flags=re.MULTILINE)
+          print("V1_CONCORD_TEST_ERROR_CODES " + ",".join(dict.fromkeys(matches)) if matches else "V1_CONCORD_TEST_FAILED")
+          PY
+            exit 1
+          fi
+          grep -E '^test result: ' "$RUNNER_TEMP/v1-group-test.log"
