@@ -11,7 +11,7 @@ jobs:
     permissions: {actions: read, contents: read}
     env:
       SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN || secrets.DANGERX_READ_KEY }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: dawidd6/action-download-artifact@v6
@@ -28,8 +28,8 @@ jobs:
         env: {R2_RELEASE: wonderx-v1-0.9.5-nowhere-ui-20261127-r2}
         run: |
           $ErrorActionPreference='Stop'; if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL secret is required' }
-          Invoke-WebRequest 'https://github.com/worldneedme/xxd-build/releases/download/wonderx-v1-0.9.5-nowhere-ui-20261127-r2/fl_clash-0.9.5-windows-amd64-setup.exe' -OutFile (Join-Path $env:RUNNER_TEMP 'r2.exe')
-          $r2=(Join-Path $env:RUNNER_TEMP 'r2.exe'); $shared=Join-Path $env:RUNNER_TEMP 'wonderx-covered'; New-Item -ItemType Directory -Force $shared|Out-Null
+          gh release download v1-r2-baseline-acceptance -R $env:GITHUB_REPOSITORY -p 'fl_clash-0.9.5-windows-amd64-setup.exe' -D $env:RUNNER_TEMP; if((Get-FileHash (Join-Path $env:RUNNER_TEMP 'fl_clash-0.9.5-windows-amd64-setup.exe')).Hash.ToLower() -ne '9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d'){throw 'r2 SHA-256 mismatch'}
+          $r2=(Join-Path $env:RUNNER_TEMP 'fl_clash-0.9.5-windows-amd64-setup.exe'); $shared=Join-Path $env:RUNNER_TEMP 'wonderx-covered'; New-Item -ItemType Directory -Force $shared|Out-Null
           Start-Process $r2 -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+$shared)) -Wait -PassThru|ForEach-Object{if($_.ExitCode-ne 0){throw 'r2 install failed'}}
           python phase2/acceptance_runner.py --phase baseline --app-dir $shared --subscription $env:SUBSCRIPTION_URL --evidence $env:RUNNER_TEMP\parity-evidence
           $new=(Get-ChildItem build -Filter '*windows-amd64-setup.exe'|Select-Object -First 1).FullName; Get-Process WONDERX-V1 -ErrorAction SilentlyContinue|Stop-Process -Force
