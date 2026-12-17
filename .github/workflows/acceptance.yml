@@ -28,7 +28,7 @@ jobs:
         env: {R2_RELEASE: wonderx-v1-0.9.5-nowhere-ui-20261127-r2}
         run: |
           $ErrorActionPreference='Stop'; if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL secret is required' }
-          $rel=(gh api repos/worldneedme/xxd-build/releases/tags/$env:R2_RELEASE|ConvertFrom-Json); $asset=$rel.assets|Where-Object name -like '*windows-amd64-setup.exe'|Select-Object -First 1; Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $env:RUNNER_TEMP 'r2.exe')
+          Invoke-WebRequest 'https://github.com/worldneedme/xxd-build/releases/download/wonderx-v1-0.9.5-nowhere-ui-20261127-r2/fl_clash-0.9.5-windows-amd64-setup.exe' -OutFile (Join-Path $env:RUNNER_TEMP 'r2.exe')
           $r2=(Join-Path $env:RUNNER_TEMP 'r2.exe'); $shared=Join-Path $env:RUNNER_TEMP 'wonderx-covered'; New-Item -ItemType Directory -Force $shared|Out-Null
           Start-Process $r2 -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+$shared)) -Wait -PassThru|ForEach-Object{if($_.ExitCode-ne 0){throw 'r2 install failed'}}
           python phase2/acceptance_runner.py --phase baseline --app-dir $shared --subscription $env:SUBSCRIPTION_URL --evidence $env:RUNNER_TEMP\parity-evidence
