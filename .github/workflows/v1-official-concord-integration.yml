@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-v1-policy-20261217]
+    branches: [review/v1-concord-helper-identity-20261217]
 permissions:
   contents: read
 concurrency:
@@ -316,6 +316,48 @@ jobs:
           fi
           git add -- lib/application.dart lib/common/constant.dart lib/common/proxy.dart
           echo CONCORD_SUBSCRIPTION_ENTRY_POLICY_AND_RELEASE_IDENTITY_PRESERVED
+          # Keep the installed service and helper executable names aligned across the host, package, and service.
+          if ! git restore -SW --source="$theirs" -- \
+            plugins/setup/setup_hooks/lib/src/rust_builder.dart \
+            plugins/setup/setup_hooks/lib/src/artifact_set.dart \
+            services/helper/build.rs services/helper/names.txt \
+            services/helper/src/service/hub.rs services/helper/src/service/peer.rs \
+            services/helper/src/service/windows.rs windows/packaging/exe/inno_setup.iss \
+            >"$RUNNER_TEMP/concord-helper-restore.log" 2>&1; then
+            echo '::error::CONCORD_HELPER_SOURCE_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! python3 - >"$RUNNER_TEMP/concord-helper-policy.log" 2>&1 <<'PY'
+          from pathlib import Path
+
+          old_name = "FlClashHelperService"
+          service_name = "WONDERX-V1-Helper"
+          names = Path("services/helper/names.txt")
+          contents = names.read_text()
+          if contents.count(old_name) != 2:
+              raise ValueError("helper service and registry definitions differ from upstream")
+          names.write_text(contents.replace(old_name, service_name))
+          for path in ("lib/common/constant.dart", "plugins/setup/setup_hooks/lib/src/artifact_set.dart"):
+              file = Path(path)
+              contents = file.read_text()
+              if contents.count(old_name) != 1:
+                  raise ValueError("helper executable definition missing")
+              file.write_text(contents.replace(old_name, service_name))
+          installer = Path("windows/packaging/exe/inno_setup.iss")
+          contents = installer.read_text()
+          names = "FlClash,FlClashCore,FlClashHelperService"
+          if contents.count(names) != 1 or contents.count(old_name) != 2:
+              raise ValueError("installer helper identity differs from upstream")
+          contents = contents.replace(names, "WONDERX-V1,FlClashCore,WONDERX-V1-Core,WONDERX-V1-Helper")
+          installer.write_text(contents.replace(old_name, service_name))
+          PY
+          then
+            echo '::error::CONCORD_HELPER_IDENTITY_RECONCILIATION_FAILED'
+            exit 1
+          fi
+          git add -- lib/common/constant.dart plugins/setup/setup_hooks/lib/src/artifact_set.dart \
+            services/helper/names.txt windows/packaging/exe/inno_setup.iss
+          echo CONCORD_EXISTING_WINDOWS_HELPER_NAME_AND_INSTALLER_MATCH
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
