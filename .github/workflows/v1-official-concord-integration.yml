@@ -1,12 +1,12 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-android-existing-apk-20261217]
+    branches: [review/v1-concord-android-hosted-emulator-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: wonderx-v1-concord-android-smoke-only
+  group: wonderx-v1-concord-android-emulator
   cancel-in-progress: true
 jobs:
   android:
@@ -15,7 +15,7 @@ jobs:
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_ANDROID_SMOKE_SHA
+      github.sha == vars.V1_CONCORD_ANDROID_EMULATOR_SHA
     environment: v1-public-encrypted-build
     runs-on: ubuntu-24.04
     timeout-minutes: 22
@@ -70,15 +70,66 @@ jobs:
           printf '%s\n' "$candidate" >"$root/candidate.path"
           printf 'clean\n' >"$root/android-mode"
           echo "V1_ANDROID_EXISTING_APK_VERIFIED sha256=$actual"
-      - name: Enable the hosted Android emulator accelerator
+      - name: Check hosted emulator acceleration
+        id: kvm
         shell: bash
         run: |
           set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | \
-            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
+          if [ -c /dev/kvm ]; then
+            sudo chmod go+rw /dev/kvm
+          else
+            sudo modprobe kvm_intel >/dev/null 2>&1 || true
+            if [ -c /dev/kvm ]; then sudo chmod go+rw /dev/kvm; fi
+          fi
+          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
+            echo 'options=-accel on' >>"$GITHUB_OUTPUT"
+            echo V1_ANDROID_KVM_READY
+          else
+            echo 'options=-accel off' >>"$GITHUB_OUTPUT"
+            echo V1_ANDROID_SOFTWARE_EMULATOR
+          fi
+      - name: Prepare a bash script for the three emulator rounds
+        shell: bash
+        run: |
+          cat >"$RUNNER_TEMP/v1-android-smoke.sh" <<'V1_ANDROID_SMOKE'
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          candidate=$(cat "$root/candidate.path")
+          app=$(cat "$root/app-id")
+          mode=$(cat "$root/android-mode")
+          adb shell getprop ro.product.cpu.abilist | tr -d '\r' | grep -q 'arm64-v8a'
+          mkdir -p "$root/upgrade-smoke"
+          for round in 1 2 3; do
+            result="$root/upgrade-smoke/round-$round"
+            mkdir -p "$result"
+            adb uninstall "$app" >/dev/null 2>&1 || true
+            adb logcat -c
+            if [ "$mode" = cover ]; then
+              adb install "$root/baseline.apk" >/dev/null
+              adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
+              sleep 9
+              adb shell pidof "$app" >/dev/null
+              adb exec-out screencap -p >"$result/baseline.png"
+              adb shell am force-stop "$app"
+              adb install -r "$candidate" >/dev/null
+            else
+              adb install "$candidate" >/dev/null
+            fi
+            adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
+            sleep 9
+            adb shell pidof "$app" >/dev/null
+            adb exec-out screencap -p >"$result/preview.png"
+            test -s "$result/preview.png"
+            if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $app," > /dev/null; then
+              echo '::error::V1_ANDROID_RUNTIME_CRASH'
+              exit 1
+            fi
+            printf '{"round":%s,"mode":"%s","appStarted":true}\n' "$round" "$mode" >"$result/receipt.json"
+            adb shell am force-stop "$app"
+          done
+          adb uninstall "$app" >/dev/null
+          echo "V1_ANDROID_SMOKE_COMPLETE rounds=3 mode=$mode"
+          V1_ANDROID_SMOKE
       - name: Exercise the ARM64 APK in the hosted Android emulator
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
@@ -86,45 +137,8 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
-          script: |
-            set -euo pipefail
-            root="$RUNNER_TEMP/v1-concord"
-            candidate=$(cat "$root/candidate.path")
-            app=$(cat "$root/app-id")
-            mode=$(cat "$root/android-mode")
-            adb shell getprop ro.product.cpu.abilist | tr -d '\r' | grep -q 'arm64-v8a'
-            mkdir -p "$root/upgrade-smoke"
-            for round in 1 2 3; do
-              result="$root/upgrade-smoke/round-$round"
-              mkdir -p "$result"
-              adb uninstall "$app" >/dev/null 2>&1 || true
-              adb logcat -c
-              if [ "$mode" = cover ]; then
-                adb install "$root/baseline.apk" >/dev/null
-                adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
-                sleep 9
-                adb shell pidof "$app" >/dev/null
-                adb exec-out screencap -p >"$result/baseline.png"
-                adb shell am force-stop "$app"
-                adb install -r "$candidate" >/dev/null
-              else
-                adb install "$candidate" >/dev/null
-              fi
-              adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
-              sleep 9
-              adb shell pidof "$app" >/dev/null
-              adb exec-out screencap -p >"$result/preview.png"
-              test -s "$result/preview.png"
-              if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $app," > /dev/null; then
-                echo '::error::V1_ANDROID_RUNTIME_CRASH'
-                exit 1
-              fi
-              printf '{"round":%s,"mode":"%s","appStarted":true}\n' "$round" "$mode" >"$result/receipt.json"
-              adb shell am force-stop "$app"
-            done
-            adb uninstall "$app" >/dev/null
-            echo "V1_ANDROID_SMOKE_COMPLETE rounds=3 mode=$mode"
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim ${{ steps.kvm.outputs.options }}
+          script: bash "$RUNNER_TEMP/v1-android-smoke.sh"
       - name: Seal clean-install receipts and screenshots
         shell: bash
         if: always()
