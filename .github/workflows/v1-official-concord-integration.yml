@@ -71,11 +71,11 @@ jobs:
         run: |
           bash prepare.sh >prepare.log 2>&1 || { grep -E '^(LIB_DIFF_COUNT |STAGE [a-z0-9_]+$|FAILED_LINE [0-9]+$)' prepare.log || true; exit 1; }
           grep '^LIB_DIFF_COUNT ' prepare.log
-      - name: Restore Go golden samples
-        uses: actions/download-artifact@v4
-        with:
-          name: go-golden-samples
-          path: .
+      - name: Record local Go golden samples for Rust comparison
+        run: |
+          set -euo pipefail
+          bash tools/concord-v1/legacy/record.sh >record.log 2>&1 || { tail -40 record.log; exit 1; }
+          test -s golden.jsonl
       - name: Cache Concord, Flutter and pub dependencies
         uses: actions/cache@v4
         with:
