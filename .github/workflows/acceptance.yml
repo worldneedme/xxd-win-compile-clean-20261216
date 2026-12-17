@@ -17,7 +17,7 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      R2_ASSET_ID: '898325597'
+      R2_ASSET_ID: '898342407'
       R2_SHA256: 9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +35,8 @@ jobs:
           $ErrorActionPreference='Stop'
           gh api -H 'Accept: application/octet-stream' "/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:R2_ASSET_ID" > "$env:RUNNER_TEMP\r2.exe"
           if ((Get-FileHash "$env:RUNNER_TEMP\r2.exe").Hash.ToLower() -ne $env:R2_SHA256) { throw 'r2 SHA-256 mismatch' }
-          python -m pip install --disable-pip-version-check pywinauto opencv-python pillow pytesseract scikit-image mitmproxy
+          choco install tesseract --no-progress -y
+          python -m pip install --disable-pip-version-check pywinauto pyautogui opencv-python pillow pytesseract scikit-image mitmproxy
       - name: Run visual acceptance with semantic probe first
         shell: pwsh
         run: |
