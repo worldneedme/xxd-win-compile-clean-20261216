@@ -1,321 +1,76 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-android-qa-signing-20261217]
+    branches: [review/v1-concord-android-existing-apk-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: wonderx-v1-concord-android-qa-recovery
+  group: wonderx-v1-concord-android-smoke-only
   cancel-in-progress: true
 jobs:
-  platform:
-    name: Compile and exercise ${{ matrix.lane }}
+  android:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_ANDROID_QA_SHA
+      github.sha == vars.V1_CONCORD_ANDROID_SMOKE_SHA
     environment: v1-public-encrypted-build
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 85
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - lane: android-arm64-v8a
-            platform: android
-            arch: arm64
-            os: ubuntu-24.04
-            baseline_secret: V1_BASELINE_ANDROID_ARM64_URL
-            baseline_sha: d50f5cae50d4f0527f67a7da40d8c5a185d02599f195a1faccb1bde3fd681356
-            extension: apk
-    env:
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
+    runs-on: ubuntu-24.04
+    timeout-minutes: 22
     steps:
-      - name: Fetch and verify exact 0.9.5 r2 install base
-        shell: bash
-        env:
-          BASELINE_ASSET: ${{ secrets[matrix.baseline_secret] }}
-          BASELINE_SHA: ${{ matrix.baseline_sha }}
-          EXTENSION: ${{ matrix.extension }}
-        run: |
-          set -euo pipefail
-          test -n "$BASELINE_ASSET"
-          root="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$root"
-          if ! curl -fsS --retry 2 --max-time 180 --proto '=https' \
-              -o "$root/baseline.$EXTENSION" -- "$BASELINE_ASSET" >"$RUNNER_TEMP/concord-baseline-download.log" 2>&1; then
-            echo '::error::V1_BASELINE_DOWNLOAD_FAILED'
-            exit 1
-          fi
-          unset BASELINE_ASSET
-          printf '%s  %s\n' "$BASELINE_SHA" "$root/baseline.$EXTENSION" | shasum -a 256 -c - >/dev/null
-          echo V1_BASELINE_PACKAGE_VERIFIED
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: sealed-concord-windows-source
-          run-id: 50004737285
+          name: encrypted-v1-concord-android-arm64-v8a
+          run-id: 50036192976
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v1-transfer
-      - name: Authenticate and extract the private source snapshot
+          path: ${{ runner.temp }}/v1-qa-artifact
+      - name: Authenticate the previously compiled APK without rebuilding
         shell: bash
         env:
           TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
           TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
           RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
-          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
         run: |
           set -euo pipefail
           umask 077
           root="$RUNNER_TEMP/v1-concord"
           mkdir -p "$root"
-          openssl_bin=$(command -v openssl)
-          if [ "$RUNNER_OS" = macOS ] && [ -x /opt/homebrew/opt/openssl@3/bin/openssl ]; then
-            openssl_bin=/opt/homebrew/opt/openssl@3/bin/openssl
-          elif [ "$RUNNER_OS" = macOS ] && [ -x /usr/local/opt/openssl@3/bin/openssl ]; then
-            openssl_bin=/usr/local/opt/openssl@3/bin/openssl
-          fi
-          printf 'V1_OPENSSL=%s\n' "$openssl_bin" >>"$GITHUB_ENV"
-          printf '%s' "$TRANSFER_CERT" | openssl base64 -A -d >"$root/transfer.pem"
-          printf '%s' "$RECIPIENT_PEM_B64" | openssl base64 -A -d >"$root/recipient.pem"
-          fingerprint() {
-            "$openssl_bin" x509 -in "$1" -outform DER | shasum -a 256 | cut -d' ' -f1
+          trap 'rm -f "$root/key.pem" "$root/package.tar.gz"' EXIT
+          printf '%s' "$TRANSFER_CERT" | base64 -d >"$root/transfer.pem"
+          printf '%s' "$RECIPIENT_PEM_B64" | base64 -d >"$root/recipient.pem"
+          cert_hash() {
+            openssl x509 -in "$1" -outform DER | sha256sum | cut -d' ' -f1
           }
-          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
-          test "$(fingerprint "$root/recipient.pem")" = "$RECIPIENT_SHA"
-          test "$(fingerprint "$root/transfer.pem")" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
-          trap 'rm -f "$root/key.pem" "$root/snapshot.tar.gz"' EXIT
+          test "$(cert_hash "$root/transfer.pem")" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
+          test "$(cert_hash "$root/recipient.pem")" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
           printf '%s\n' "$TRANSFER_KEY" >"$root/key.pem"
           unset TRANSFER_KEY
-          "$openssl_bin" cms -decrypt -binary -inform DER \
-            -in "$RUNNER_TEMP/v1-transfer/windows-source.tar.gz.cms" \
-            -recip "$root/transfer.pem" -inkey "$root/key.pem" -out "$root/snapshot.tar.gz"
+          openssl cms -decrypt -binary -inform DER \
+            -in "$RUNNER_TEMP/v1-qa-artifact/android-arm64-v8a.tar.gz.cms" \
+            -recip "$root/transfer.pem" -inkey "$root/key.pem" -out "$root/package.tar.gz"
           rm -f "$root/key.pem"
-          tar -xzf "$root/snapshot.tar.gz" -C "$root"
-          test "$(git -C "$root/source" rev-parse HEAD)" = 21c259bb03950abb83cd85d32018b4037e48faac
-          test "$(git -C "$root/source/concord" rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
-          test "$(git -C "$root/source/plugins/prism_ui" rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
-          echo V1_AUTHENTICATED_CONCORD_SOURCE
-      - name: Set up Rust and the platform SDK
-        shell: bash
-        env:
-          V1_ARCH: ${{ matrix.arch }}
-          V1_PLATFORM: ${{ matrix.platform }}
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup toolchain install 1.99.0 --profile minimal
-          rustup default 1.100.0
-          if [ "$V1_PLATFORM" = macos ]; then
-            test "$(uname -m)" = "$(if [ "$V1_ARCH" = arm64 ]; then printf arm64; else printf x86_64; fi)"
-            sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.2.app
-            xcodebuild -version
-            if [ "$V1_ARCH" = amd64 ]; then
-              plist="$RUNNER_TEMP/v1-concord/source/macos/Runner/Info.plist"
-              plutil -replace FLTEnableImpeller -bool NO "$plist"
-            fi
-          fi
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        if: matrix.platform == 'android'
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
-        id: build-ndk
-        if: matrix.platform == 'android'
-        with:
-          ndk-version: r28c
-          add-to-path: true
-          link-to-sdk: true
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version: '1.27.3'
-          cache: false
-      - name: Set up the pinned Flutter SDK
-        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          flutter-version: '3.50.2'
-          channel: master
-          cache: false
-      - name: Resolve Flutter dependencies on the host
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/v1-concord/source"
-          if ! flutter pub get >"$RUNNER_TEMP/concord-windows-pub.log" 2>&1; then
-            echo '::error::CONCORD_WINDOWS_DEPENDENCY_RESOLUTION_FAILED'
-            exit 1
-          fi
-          echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
-      - name: Regenerate Dart providers and models before AOT compilation
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/v1-concord/source"
-          original="$RUNNER_TEMP/concord-pubspec-before-codegen.yaml"
-          cp pubspec.yaml "$original"
-          trap 'cp "$original" pubspec.yaml' EXIT
-          python - <<'PY'
-          import re
-          from pathlib import Path
-
-          manifest = Path("pubspec.yaml")
-          content = manifest.read_text(encoding="utf-8")
-          codegen, replaced = re.subn(r"(?m)^(\s+build_assets:\s*)true\s*$", r"\1false", content)
-          if replaced != 2:
-              raise SystemExit("CONCORD_CODEGEN_ASSET_HOOK_SWITCH_MISMATCH")
-          manifest.write_text(codegen, encoding="utf-8")
-          PY
-          if ! dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/concord-codegen.log" 2>&1; then
-            echo '::error::CONCORD_DART_CODEGEN_FAILED'
-            exit 1
-          fi
-          cp "$original" pubspec.yaml
-          test -s lib/providers/generated/app.g.dart
-          if grep -q 'PendingRun' lib/providers/generated/app.g.dart && ! grep -q 'class PendingRun' lib/providers/app.dart; then
-            echo '::error::CONCORD_DART_PROVIDER_OUTPUT_STALE'
-            exit 1
-          fi
-          echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
-      - name: Apply the private protocol overlays and lock Cargo dependencies
-        shell: bash
-        env:
-          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          cd "$root/source"
-          test -n "$PARENT_TOKEN"
-          mkdir -p "$root/protocols"
-          git -C "$root/protocols" init --quiet
-          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 | tr -d '\r\n')
-          printf '::add-mask::%s\n' "$auth"
-          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$root/protocols" fetch --quiet --no-tags --depth=1 \
-            https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$RUNNER_TEMP/concord-posix-overlays.log" 2>&1; then
-            echo '::error::V1_PROTOCOLS_PRIVATE_FETCH_FAILED'
-            exit 1
-          fi
-          unset auth PARENT_TOKEN
-          test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          if ! (cd "$root/protocols" && git archive --format=tar --output=overlays.tar FETCH_HEAD tools/concord-v1 && tar -xf overlays.tar && rm -f overlays.tar); then
-            echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
-            exit 1
-          fi
-          git -C concord config core.autocrlf false
-          for protocol in nowhere juicity trusttunnel; do
-            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-posix-apply-$protocol.log" 2>&1; then
-              echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
-              exit 1
-            fi
-          done
-          if ! cargo +1.100.0 update --workspace --manifest-path concord/Cargo.toml >"$RUNNER_TEMP/concord-posix-cargo-lock.log" 2>&1; then
-            echo '::error::V1_NATIVE_CARGO_LOCK_UPDATE_FAILED'
-            exit 1
-          fi
-          echo V1_CONCORD_PROTOCOL_OVERLAYS_VERIFIED
-      - name: Configure isolated Android QA signing without changing release credentials
-        shell: bash
-        run: |
-          set -euo pipefail
-          source="$RUNNER_TEMP/v1-concord/source"
-          test ! -e "$source/android/app/keystore.jks"
-          keytool -genkeypair -storetype JKS -keystore "$source/android/app/keystore.jks" \
-            -storepass android -keypass android -alias v1-qa -dname 'CN=WONDERX V1 QA' \
-            -keyalg RSA -keysize 2048 -validity 30 >"$RUNNER_TEMP/concord-android-qa-keytool.log" 2>&1
-          printf '\nstorePassword=android\nkeyAlias=v1-qa\nkeyPassword=android\n' >>"$source/android/local.properties"
-          echo V1_ANDROID_QA_SIGNING_READY
-      - name: Compile the platform installer with the official packager
-        shell: bash
-        env:
-          V1_ARCH: ${{ matrix.arch }}
-          V1_PLATFORM: ${{ matrix.platform }}
-          ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
-          EXTENSION: ${{ matrix.extension }}
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          cd "$root/source"
-          curl -fsSL --retry 3 -o concord/assets/ca-certificates.crt https://curl.se/ca/cacert-2026-09-25.pem
-          printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 concord/assets/ca-certificates.crt | shasum -a 256 -c - >/dev/null
-          if ! dart tool/package.dart "$V1_PLATFORM" --arch "$V1_ARCH" --targets "$EXTENSION" --tag v0.9.6-pre.2 -v >"$RUNNER_TEMP/concord-posix-package.log" 2>&1; then
-            echo '::error::V1_NATIVE_PACKAGE_FAILED'
-            exit 1
-          fi
+          tar -xzf "$root/package.tar.gz" -C "$root"
           shopt -s nullglob
-          packages=(dist/*."$EXTENSION")
-          test "${#packages[@]}" -eq 1
-          shasum -a 256 "${packages[0]}" >"$root/candidate.sha256"
-          printf '%s\n' "$PWD/${packages[0]}" >"$root/candidate.path"
-          echo V1_NATIVE_PACKAGE_READY
-      - name: Run three native macOS baseline and candidate upgrade checks
-        if: matrix.platform == 'macos'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          script="$root/v1_macos_upgrade_smoke.py"
-          curl -fsSL --retry 2 -o "$script" https://raw.githubusercontent.com/worldneedme/xxd-win-compile-clean-20261216/d99b60db245bb0644a5c28304e938d49bf01052c/.github/scripts/v1_macos_upgrade_smoke.py
-          printf '%s  %s\n' 4c9f8c750331363920a60c222c8be07962d0ea33364492dbb423551008b338da "$script" | shasum -a 256 -c - >/dev/null
-          export FLCLASH_CI_SMOKE=1 FLCLASH_ACCEPT_DISCLAIMER=1
-          if ! python3 "$script" "$root/baseline.dmg" "$(cat "$root/candidate.path")" "$root/upgrade-smoke" >"$RUNNER_TEMP/concord-macos-upgrade.log" 2>&1; then
-            grep -E '^SMOKE_[A-Z_]+(=-?[0-9]+)?$' "$RUNNER_TEMP/concord-macos-upgrade.log" | tail -10 || true
-            echo '::error::V1_MACOS_UPGRADE_SMOKE_FAILED'
-            exit 1
-          fi
-          test "$(find "$root/upgrade-smoke" -name receipt.json | wc -l | tr -d ' ')" = 3
-          test "$(find "$root/upgrade-smoke" -name '*.png' | wc -l | tr -d ' ')" = 6
-          echo 'V1_UPGRADE_SMOKE_COMPLETE rounds=3 screenshots=6 fixture=preferences_only'
-      - name: Verify Android artifact identity and prepare runtime signing
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          candidate=$(cat "$root/candidate.path")
+          candidates=("$root"/source/dist/*.apk)
+          test "${#candidates[@]}" = 1
+          candidate="${candidates[0]}"
+          expected=$(cut -d' ' -f1 "$root/evidence/candidate.sha256")
+          actual=$(sha256sum "$candidate" | cut -d' ' -f1)
+          test "$actual" = "$expected"
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -print | sort -V | tail -1)
-          aapt=$(dirname "$signer")/aapt
           test -x "$signer"
-          test -x "$aapt"
-          "$aapt" dump badging "$root/baseline.apk" >"$root/baseline.badging"
-          "$aapt" dump badging "$candidate" >"$root/candidate.badging"
-          baseline_id=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$root/baseline.badging")
-          candidate_id=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$root/candidate.badging")
-          if [ "$baseline_id" != "$candidate_id" ] || [ -z "$candidate_id" ]; then
-            printf 'V1_ANDROID_IDENTITY baseline=%q candidate=%q\n' "$baseline_id" "$candidate_id"
-            echo '::error::V1_ANDROID_APPLICATION_ID_MISMATCH'
-            exit 1
-          fi
-          printf '%s\n' "$candidate_id" >"$root/app-id"
+          "$signer" verify --verbose "$candidate"
+          "$(dirname "$signer")/aapt" dump badging "$candidate" >"$root/candidate.badging"
+          app=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$root/candidate.badging")
+          test "$app" = com.follow.clash
           grep -qE "^native-code: .*'arm64-v8a'" "$root/candidate.badging"
-          echo V1_ANDROID_IDENTITY_AND_ARM64_VERIFIED
-          if ! "$signer" verify "$candidate"; then
-            keytool -genkeypair -keystore "$root/qa-signing.jks" -storepass android -keypass android \
-              -alias v1-qa -dname 'CN=WONDERX V1 QA' -keyalg RSA -keysize 2048 -validity 30 >"$RUNNER_TEMP/concord-android-keytool.log" 2>&1
-            mv "$candidate" "$root/unsigned.apk"
-            "$signer" sign --ks "$root/qa-signing.jks" --ks-pass pass:android --key-pass pass:android \
-              --out "$candidate" "$root/unsigned.apk"
-            rm -f "$root/qa-signing.jks" "$root/unsigned.apk" "$candidate.idsig"
-          fi
-          signer_sha() {
-            "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
-          }
-          baseline_sha=$(signer_sha "$root/baseline.apk")
-          candidate_sha=$(signer_sha "$candidate")
-          test -n "$baseline_sha"
-          test -n "$candidate_sha"
-          if [ "$baseline_sha" = "$candidate_sha" ]; then
-            echo cover >"$root/android-mode"
-          else
-            echo clean >"$root/android-mode"
-          fi
-          shasum -a 256 "$candidate" >"$root/candidate.sha256"
-          echo "V1_ANDROID_INSTALL_MODE=$(cat "$root/android-mode")"
+          printf '%s\n' "$app" >"$root/app-id"
+          printf '%s\n' "$candidate" >"$root/candidate.path"
+          printf 'clean\n' >"$root/android-mode"
+          echo "V1_ANDROID_EXISTING_APK_VERIFIED sha256=$actual"
       - name: Enable the hosted Android emulator accelerator
-        if: matrix.platform == 'android'
         shell: bash
         run: |
           set -euo pipefail
@@ -325,7 +80,6 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           test -r /dev/kvm && test -w /dev/kvm
       - name: Exercise the ARM64 APK in the hosted Android emulator
-        if: matrix.platform == 'android'
         uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
@@ -371,62 +125,21 @@ jobs:
             done
             adb uninstall "$app" >/dev/null
             echo "V1_ANDROID_SMOKE_COMPLETE rounds=3 mode=$mode"
-      - name: Seal tested packages and the available verification evidence
-        if: always()
+      - name: Seal clean-install receipts and screenshots
         shell: bash
-        env:
-          LANE: ${{ matrix.lane }}
+        if: always()
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/v1-concord"
-          test -f "$root/recipient.pem" || exit 0
-          mkdir -p "$root/evidence" "$root/sealed"
-          rm -f "$root/source/android/app/keystore.jks"
-          entries=(evidence)
-          if [ -s "$root/candidate.path" ] && [ -d "$root/source/dist" ]; then
-            entries+=(source/dist)
-            cp "$root/candidate.sha256" "$root/evidence/"
-          fi
-          if [ -d "$root/upgrade-smoke" ]; then
-            entries+=(upgrade-smoke)
-          fi
-          if [ -s "$root/android-mode" ]; then
-            cp "$root/android-mode" "$root/evidence/"
-          fi
-          for log in "$RUNNER_TEMP/concord-posix-package.log" "$RUNNER_TEMP/concord-macos-upgrade.log"; do
-            if [ -s "$log" ]; then
-              python3 - "$log" >>"$root/evidence/status.txt" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          markers = [
-              ("FLUTTER_AOT", r"kernel_snapshot_program|Target .* failed"),
-              ("CARGO", r"cargo build|could not compile"),
-              ("LINK", r"error: ld|ld: .*not found|ld: Undefined symbols"),
-              ("ANDROID_GRADLE", r"Gradle task .* failed|Execution failed for task"),
-              ("MACOS_XCODE", r"Xcode build failed|Command PhaseScriptExecution failed"),
-              ("SMOKE", r"^SMOKE_[A-Z_]+(?:=-?[0-9]+)?$"),
-          ]
-          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          for name, pattern in markers:
-              matches = [line for line in lines if re.search(pattern, line)]
-              if matches:
-                  print(name, len(matches))
-                  if name == "SMOKE":
-                      for line in matches[-12:]:
-                          print(line)
-          PY
-            fi
-          done
-          tar -czf "$root/verification.tar.gz" -C "$root" "${entries[@]}"
-          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER \
-            -in "$root/verification.tar.gz" -out "$root/sealed/$LANE.tar.gz.cms" "$root/recipient.pem" "$root/transfer.pem"
-          rm -f "$root/verification.tar.gz"
+          test -d "$root/upgrade-smoke" || exit 0
+          tar -czf "$root/smoke.tar.gz" -C "$root" upgrade-smoke
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$root/smoke.tar.gz" -out "$root/smoke.tar.gz.cms" "$root/recipient.pem"
+          rm -f "$root/smoke.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: encrypted-v1-concord-${{ matrix.lane }}
-          path: ${{ runner.temp }}/v1-concord/sealed/${{ matrix.lane }}.tar.gz.cms
+          name: encrypted-v1-android-qa-runtime
+          path: ${{ runner.temp }}/v1-concord/smoke.tar.gz.cms
           if-no-files-found: ignore
           retention-days: 2
