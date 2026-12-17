@@ -13,7 +13,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: 040287746894e1ce873ec39fac7496bc7d1056a3
+      PATCH_SHA: 91e43e63a0ce5a8764e93550d2069ef0c1681809
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Exact private commits
@@ -51,6 +51,31 @@ jobs:
           grep -x V1_GOLDEN_OK rust.log
           echo MIERU_NAIVE_TESTS_PASSED
           bash tools/concord-v1/legacy/check.sh
+      - name: Build Windows x64 Rust package
+        run: |
+          bash tools/concord-v1/legacy/package.sh >package.log 2>&1 || { tail -80 package.log; exit 1; }
+          cat dist/SHA256SUMS.txt
+      - name: Three independent Windows smoke rounds
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path .\dist -Recurse -Filter '*-windows-amd64-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'Windows x64 installer missing' }
+          for ($round = 1; $round -le 3; $round++) {
+            $dir = Join-Path $env:RUNNER_TEMP "wonderx-smoke-$round"
+            New-Item -ItemType Directory -Force -Path $dir | Out-Null
+            $p = Start-Process -FilePath $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR=' + $dir -Wait -PassThru
+            if ($p.ExitCode -ne 0) { throw "installer round $round failed: $($p.ExitCode)" }
+            if (-not (Get-ChildItem -Path $dir -Recurse -Filter 'WONDERX-V1.exe' -ErrorAction SilentlyContinue)) { throw "app missing in round $round" }
+          }
+          'THREE_WINDOWS_SMOKES_PASSED'
+      - name: Upload Windows x64 artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wonderx-v1-096-win11-x64
+          path: |
+            dist/*-windows-amd64-setup.exe
+            dist/*-windows-amd64.zip
+            dist/SHA256SUMS.txt
       - name: Seal failure details
         if: failure()
         run: |
