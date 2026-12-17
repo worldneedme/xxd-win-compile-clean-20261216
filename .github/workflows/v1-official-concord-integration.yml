@@ -12,7 +12,7 @@ jobs:
   delivery:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
-      github.event.repository.private &&
+      github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1
     runs-on: ubuntu-latest
@@ -90,10 +90,27 @@ jobs:
           (out / "SHA256SUMS.txt").write_text(f"{digest}  {exe.name}\n", encoding="ascii")
           print(f"V1_DELIVERY_EXE bytes={exe.stat().st_size} sha256={digest}")
           PY
+      - name: Wait for verified private visibility before upload
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 30); do
+            visibility=$(gh api "repos/$GITHUB_REPOSITORY" --jq '.visibility' 2>/dev/null || true)
+            status=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 "https://api.github.com/repos/$GITHUB_REPOSITORY" || true)
+            if [[ "$visibility" == private && "$status" == 404 ]]; then
+              printf 'V1_DELIVERY_PRIVATE_VERIFIED\n'
+              exit 0
+            fi
+            sleep 5
+          done
+          printf 'V1_DELIVERY_PRIVATE_GATE_FAILED\n'
+          exit 1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: WONDERX-V1-0.9.6-Win11-x64-setup
           path: ${{ runner.temp }}/win11-delivery/
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
           compression-level: 0
