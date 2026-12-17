@@ -1,7 +1,7 @@
 name: V1 live subscription native Windows smoke
 on:
   push:
-    branches: [review/v1-live-subscription-windows-ui-20261217]
+    branches: [review/v1-live-subscription-windows-safe-ui-20261217]
 permissions:
   contents: read
   actions: read
@@ -417,8 +417,14 @@ jobs:
           $start = [Diagnostics.ProcessStartInfo]::new($exe)
           $start.WorkingDirectory = $install
           $start.UseShellExecute = $false
+          $start.CreateNoWindow = $true
+          $start.RedirectStandardOutput = $true
+          $start.RedirectStandardError = $true
+          $start.Environment.Remove('V1_LIVE_URL') | Out-Null
           $start.ArgumentList.Add($deepLink)
           $app = [Diagnostics.Process]::Start($start)
+          $app.BeginOutputReadLine()
+          $app.BeginErrorReadLine()
           $deepLink = $null
           $decoded = $null
           $start = $null
