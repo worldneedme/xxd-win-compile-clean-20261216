@@ -1,12 +1,12 @@
 name: V1 live subscription native Windows smoke
 on:
   push:
-    branches: [review/v1-live-subscription-windows-import-retry-20261217]
+    branches: [review/v1-live-subscription-windows-accessibility-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: v1-live-subscription-windows-import-retry
+  group: v1-live-subscription-windows-accessibility
   cancel-in-progress: true
 jobs:
   windows:
@@ -15,7 +15,7 @@ jobs:
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_LIVE_WINDOWS_IMPORT_RETRY_SHA
+      github.sha == vars.V1_LIVE_WINDOWS_ACCESSIBILITY_SHA
     environment: v1-public-encrypted-build
     runs-on: windows-2022
     timeout-minutes: 12
@@ -121,7 +121,22 @@ jobs:
           using System;
           using System.Runtime.InteropServices;
           public static class V1Input {
+            public delegate bool ChildCallback(IntPtr window, IntPtr data);
+            [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr root, ChildCallback callback, IntPtr data);
+            [DllImport("oleacc.dll")] public static extern int AccessibleObjectFromWindow(IntPtr window, uint objectId, ref Guid interfaceId, out IntPtr result);
             [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+            public static IntPtr[] AccessibleWindows(IntPtr root) {
+              var windows = new System.Collections.Generic.List<IntPtr>();
+              windows.Add(root);
+              EnumChildWindows(root, (child, unused) => { windows.Add(child); return true; }, IntPtr.Zero);
+              var iid = new Guid("618736e0-3c3d-11cf-810c-00aa00389b71");
+              foreach (var h in windows) {
+                IntPtr obj;
+                if (AccessibleObjectFromWindow(h, 0xfffffffc, ref iid, out obj) == 0 && obj != IntPtr.Zero)
+                  Marshal.Release(obj);
+              }
+              return windows.ToArray();
+            }
             [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
             [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
           }
@@ -131,8 +146,15 @@ jobs:
             $app.Refresh()
             if ($app.HasExited) { throw 'V1_LIVE_APP_EXITED' }
             if (!$app.MainWindowHandle) { return @() }
-            $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-            @($window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
+            $results = @()
+            foreach ($handle in [V1Input]::AccessibleWindows($app.MainWindowHandle)) {
+              try {
+                $window = [Windows.Automation.AutomationElement]::FromHandle($handle)
+                $found = @($window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
+                if ($found.Count -gt $results.Count) { $results = $found }
+              } catch { }
+            }
+            return $results
           }
           function Click-Element([string]$label, [int]$timeout) {
             $deadline = (Get-Date).AddSeconds($timeout)
