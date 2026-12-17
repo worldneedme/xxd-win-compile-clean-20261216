@@ -86,6 +86,12 @@ jobs:
             ~\AppData\Local\Pub\Cache
             C:\hostedtoolcache\windows\flutter
           key: win11-x64-${{ env.PATCH_SHA }}-${{ hashFiles('tools/concord-v1/*.patch', 'tools/concord-v1/*.rs') }}
+      - name: Set up pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: false
       - name: Windows native protocol and legacy contract tests
         env:
           CARGO_PROFILE_TEST_DEBUG: '0'
