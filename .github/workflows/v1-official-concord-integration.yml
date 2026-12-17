@@ -1,566 +1,281 @@
-name: V1 live subscription native Windows smoke
+name: Verify the actual subscription against the packaged V1 core
 on:
   push:
-    branches: [review/v1-live-subscription-windows-safe-ui-20261217]
+    branches: [review/v1-live-subscription-windows-core-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: v1-live-subscription-native
+  group: v1-live-subscription-windows-core
   cancel-in-progress: true
 jobs:
-  windows:
+  core:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_INTEGRATION_SHA
+      github.sha == vars.V1_PACKAGED_CORE_SUB_SHA
     environment: v1-public-encrypted-build
-    runs-on: windows-2022
-    timeout-minutes: 85
-    env:
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-2022
+            os: windows
+            run: 50078030380
+            artifact: sealed-v1-live-subscription-test-installer-x64
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: sealed-concord-windows-source
-          run-id: 50004737285
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v1-transfer
-      - name: Verify the recipients and decrypt the authenticated source snapshot
+          path: ${{ runner.temp }}/v1-original-installer
+      - name: Authenticate and unpack the exact previously compiled core
         shell: bash
         env:
-          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
-          TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
-          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
-          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
-          stage="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$stage"
-          git config --global core.longpaths true
-          printf '%s' "$RECIPIENT_PEM_B64" | base64 --decode >"$stage/recipient.pem"
-          actual=$(openssl x509 -in "$stage/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
-          test "$actual" = "$RECIPIENT_SHA"
-          printf '%s' "$TRANSFER_CERT" | base64 --decode >"$stage/windows-transfer.pem"
-          actual=$(openssl x509 -in "$stage/windows-transfer.pem" -outform DER | sha256sum | cut -d' ' -f1)
-          test "$actual" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
-          trap 'rm -f "$stage/windows-key.pem" "$stage/transfer.tar.gz"' EXIT
-          printf '%s\n' "$TRANSFER_KEY" >"$stage/windows-key.pem"
-          unset TRANSFER_KEY
-          if ! openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/v1-transfer/windows-source.tar.gz.cms" \
-            -recip "$stage/windows-transfer.pem" -inkey "$stage/windows-key.pem" -out "$stage/transfer.tar.gz" \
-            >"$RUNNER_TEMP/concord-transfer-open.log" 2>&1; then
-            echo '::error::CONCORD_AUTHENTICATED_SOURCE_TRANSFER_FAILED'
-            exit 1
-          fi
-          rm -f "$stage/windows-key.pem"
-          posix_stage=$(cygpath -u "$stage")
-          if ! tar --exclude=source/.claude --no-same-owner --no-same-permissions -xzf "$posix_stage/transfer.tar.gz" -C "$posix_stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
-            if grep -qiE 'symbolic link|symlink' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
-              echo CONCORD_WINDOWS_UNPACK_SYMLINK_FAILURE
-            elif grep -qiE 'permission denied|access is denied' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
-              echo CONCORD_WINDOWS_UNPACK_PERMISSIONS_FAILURE
-            elif grep -qiE 'file name too long|filename.*too long' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
-              echo CONCORD_WINDOWS_UNPACK_LONG_PATH_FAILURE
-            elif grep -qiE 'resolve|rmt|remote host|connection refused' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
-              echo CONCORD_WINDOWS_UNPACK_PATH_INTERPRETATION_FAILURE
-            fi
-            echo '::error::CONCORD_WINDOWS_SOURCE_UNPACK_FAILED'
-            exit 1
-          fi
-          cd "$stage/source"
-          git config core.autocrlf false
-          test "$(cat "$stage/source.sha")" = 21c259bb03950abb83cd85d32018b4037e48faac
-          test "$(git rev-parse HEAD)" = "$(cat "$stage/source.sha")"
-          test "$(git -C concord rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
-          test "$(git -C plugins/prism_ui rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
-          printf 'CONCORD_WINDOWS_FROZEN_SOURCE_VERIFIED %s\n' "$(cat "$stage/source.sha")"
-      - name: Set up native Windows tools
-        shell: bash
-        run: |
-          git config --global core.longpaths true
-          choco install nasm --no-progress -y >"$RUNNER_TEMP/concord-nasm.log" 2>&1
-          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
-          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
-          rustup toolchain install 1.100.0 --profile minimal >"$RUNNER_TEMP/concord-rust-install.log" 2>&1
-          rustup toolchain install 1.99.0 --profile minimal >>"$RUNNER_TEMP/concord-rust-install.log" 2>&1
-          rustup default 1.100.0 >>"$RUNNER_TEMP/concord-rust-install.log" 2>&1
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version: '1.27.3'
-          cache: false
-      - name: Set up the pinned Flutter SDK
-        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          flutter-version: '3.50.2'
-          channel: master
-          cache: false
-      - name: Resolve Flutter dependencies on Windows
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/v1-concord/source"
-          if ! flutter pub get >"$RUNNER_TEMP/concord-windows-pub.log" 2>&1; then
-            echo '::error::CONCORD_WINDOWS_DEPENDENCY_RESOLUTION_FAILED'
-            exit 1
-          fi
-          echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
-      - name: Regenerate Dart providers and models before AOT compilation
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/v1-concord/source"
-          original="$RUNNER_TEMP/concord-pubspec-before-codegen.yaml"
-          cp pubspec.yaml "$original"
-          trap 'cp "$original" pubspec.yaml' EXIT
-          python - <<'PY'
-          import re
-          from pathlib import Path
-
-          manifest = Path("pubspec.yaml")
-          content = manifest.read_text(encoding="utf-8")
-          codegen, replaced = re.subn(r"(?m)^(\s+build_assets:\s*)true\s*$", r"\1false", content)
-          if replaced != 2:
-              raise SystemExit("CONCORD_CODEGEN_ASSET_HOOK_SWITCH_MISMATCH")
-          manifest.write_text(codegen, encoding="utf-8")
-          PY
-          if ! dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/concord-codegen.log" 2>&1; then
-            echo '::error::CONCORD_DART_CODEGEN_FAILED'
-            exit 1
-          fi
-          cp "$original" pubspec.yaml
-          test -s lib/providers/generated/app.g.dart
-          if grep -q 'PendingRun' lib/providers/generated/app.g.dart && ! grep -q 'class PendingRun' lib/providers/app.dart; then
-            echo '::error::CONCORD_DART_PROVIDER_OUTPUT_STALE'
-            exit 1
-          fi
-          echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
-      - name: Apply the official Windows native runner and V1 protocol overlays
-        shell: bash
-        env:
-          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
-          cd "$root/source"
-          upstream=https://raw.githubusercontent.com/concord-net/FlClash/dc3f620159197a3bfeb99f6d70185266d314de42
-          curl -fsSL --retry 3 -o "$root/main.cpp" "$upstream/windows/runner/main.cpp"
-          curl -fsSL --retry 3 -o "$root/rust_api.h" "$upstream/windows/runner/rust_api.h"
-          printf '%s  %s\n' c0843c5a92908466d3f7a287a6853e5014a8720ccd297a0532f0a29cc2c56480 "$root/main.cpp" \
-            595f58718d55dbd92aa104f28a2f12fff516d0717e5d8be905fb7af0c757da5d "$root/rust_api.h" | sha256sum -c - >/dev/null
-          sed 's/window.Create(L"FlClash",/window.Create(L"WONDERX V1",/' "$root/main.cpp" > windows/runner/main.cpp
-          cp "$root/rust_api.h" windows/runner/rust_api.h
-          grep -qF 'window.Create(L"WONDERX V1",' windows/runner/main.cpp
-          grep -qF 'flclash_forward_links' windows/runner/main.cpp
-          grep -qF 'flclash_clear_stale_proxy' windows/runner/main.cpp
-          echo V1_OFFICIAL_WINDOWS_RUNNER_VERIFIED
-          test -n "$PARENT_TOKEN"
-          mkdir -p "$root/protocols"
-          git -C "$root/protocols" init --quiet
-          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 -w0)
-          printf '::add-mask::%s\n' "$auth"
-          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$root/protocols" fetch --quiet --no-tags --depth=1 \
-            https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$RUNNER_TEMP/concord-windows-overlays.log" 2>&1; then
-            echo '::error::V1_PROTOCOLS_PRIVATE_FETCH_FAILED'
-            exit 1
-          fi
-          unset auth PARENT_TOKEN
-          test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          if ! (cd "$root/protocols" && git -c core.autocrlf=false -c core.eol=lf archive --format=tar --output=overlays.tar FETCH_HEAD tools/concord-v1 && tar -xf overlays.tar && rm -f overlays.tar); then
-            echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
-            exit 1
-          fi
-          git -C concord config core.autocrlf false
-          python - <<'PY'
-          from pathlib import Path
-          overlay = Path("..") / "protocols" / "tools" / "concord-v1"
-          scripts = sorted(overlay.glob("apply-*.sh"))
-          if len(scripts) != 3:
-              raise SystemExit("V1_PROTOCOL_OVERLAY_FILE_COUNT")
-          for path in overlay.rglob("*"):
-              if not path.is_file():
-                  continue
-              data = path.read_bytes()
-              normalized = data.replace(b"\r\n", b"\n")
-              if b"\r" in normalized:
-                  raise SystemExit("V1_PROTOCOL_OVERLAY_LINE_ENDINGS_INVALID")
-              if data != normalized:
-                  path.write_bytes(normalized)
-          PY
-          for protocol in nowhere juicity trusttunnel; do
-            if ! bash "../protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
-              echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
-              exit 1
-            fi
-          done
-          if ! cargo +1.100.0 update --workspace --manifest-path concord/Cargo.toml >"$RUNNER_TEMP/concord-windows-cargo-lock.log" 2>&1; then
-            echo '::error::V1_NATIVE_CARGO_LOCK_UPDATE_FAILED'
-            exit 1
-          fi
-          echo V1_WINDOWS_CONCORD_PROTOCOL_OVERLAYS_VERIFIED
-      - name: Compile and package the Windows x64 integration
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/v1-concord/source"
-          ca=concord/assets/ca-certificates.crt
-          curl -fsSL --retry 3 -o "$ca" https://curl.se/ca/cacert-2026-09-25.pem
-          printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 "$ca" | sha256sum -c -
-          args=(windows --arch amd64 --targets exe,zip --tag v0.9.6-pre.2)
-          if ! dart tool/package.dart "${args[@]}" --dry-run >"$RUNNER_TEMP/concord-windows-package-plan.log" 2>&1; then
-            if grep -qiE 'not a release version|neither.*pre' "$RUNNER_TEMP/concord-windows-package-plan.log"; then
-              echo CONCORD_WINDOWS_PACKAGE_PLAN_VERSION_CONTRACT
-            elif grep -qiE 'format(exception)?|option|argument' "$RUNNER_TEMP/concord-windows-package-plan.log"; then
-              echo CONCORD_WINDOWS_PACKAGE_PLAN_ARGUMENT_CONTRACT
-            fi
-            echo '::error::CONCORD_WINDOWS_PACKAGE_PLAN_FAILED'
-            exit 1
-          fi
-          echo CONCORD_WINDOWS_PACKAGE_PLAN_VERIFIED
-          result=0
-          dart tool/package.dart "${args[@]}" -v >"$RUNNER_TEMP/concord-windows-package.log" 2>&1 || result=$?
-          if [ "$result" -ne 0 ]; then
-            mkdir -p "$RUNNER_TEMP/v1-concord/x64-smoke"
-            python - "$RUNNER_TEMP/concord-windows-package.log" "$RUNNER_TEMP/v1-concord/x64-smoke/compile-status.txt" <<'PY'
-          import re
-          import sys
-          from pathlib import Path
-
-          markers = {
-              "RUSTUP": r"rustup|toolchain .*not installed",
-              "CARGO": r"cargo build|could not compile|rustc",
-              "LINKER": r"link\.exe|undefined symbol|error lnk",
-              "FLUTTER": r"flutter assemble|flutter build|build windows",
-              "INNO_SETUP": r"inno setup|iscc",
-              "PATH": r"path too long|filename or extension is too long",
-              "DEPENDENCY": r"failed to download|failed to fetch|could not resolve",
-              "DART_EXCEPTION": r"unhandled exception|formatexception|argumenterror|processexception|packageerror",
-              "COMMAND_EXIT": r"exited with|exit code|returned nonzero|exit status",
-              "PERMISSION": r"permission denied|access is denied|access denied",
-              "CMAKE": r"cmake|msbuild",
-          }
-          stage = "package"
-          statuses = []
-          for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
-              lowered = line.lower()
-              if "flutter build" in lowered:
-                  stage = "flutter-build"
-              if "cargo build" in lowered:
-                  stage = "native-cargo"
-              if "iscc" in lowered or "inno setup" in lowered:
-                  stage = "inno-setup"
-              codes = re.findall(r"\b(?:MSB\d{4}|LNK\d{4}|C\d{4}|E\d{4})\b", line)
-              reported = [code for code, pattern in markers.items() if re.search(pattern, lowered)]
-              if reported or codes:
-                  statuses.append(f"{stage}: {','.join(reported + codes[:4])}")
-          # Publish only fixed phase identifiers and compiler diagnostic numbers.
-          unique = list(dict.fromkeys(statuses))
-          Path(sys.argv[2]).write_text("\n".join(unique[-30:]) + "\n", encoding="utf-8")
-          for line in unique[-14:]:
-              print(f"CONCORD_WINDOWS_DIAGNOSTIC {line}")
-          PY
-            echo "::error::CONCORD_WINDOWS_NATIVE_PACKAGE_FAILED exit=$result"
-            exit 1
-          fi
-          python - <<'PY'
-          from pathlib import Path
-
-          files = [path for path in Path("dist").iterdir() if path.is_file() and path.suffix.lower() in {".exe", ".zip"}]
-          if tuple(sorted(path.suffix.lower() for path in files)) != (".exe", ".zip"):
-              raise SystemExit("CONCORD_WINDOWS_PACKAGE_COUNT_MISMATCH")
-          if any(path.stat().st_size < 1024 * 1024 for path in files):
-              raise SystemExit("CONCORD_WINDOWS_EMPTY_PACKAGE")
-          print("CONCORD_WINDOWS_NATIVE_PACKAGE_READY types=exe,zip")
-          PY
-      - name: Seal scoped Flutter and native hook failure details
-        if: failure()
-        shell: bash
-        run: |
-          set -euo pipefail
-          stage="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$stage/scoped-diagnostic"
-          test -f "$RUNNER_TEMP/concord-windows-package.log" || exit 0
-          python - "$stage/source" "$RUNNER_TEMP/concord-windows-package.log" "$stage/scoped-diagnostic/failure.json" <<'PY'
-          import json
-          import os
-          import re
-          import sys
-          from pathlib import Path
-
-          source, build_log, report = map(Path, sys.argv[1:])
-          sources = [("flutter", build_log)]
-          native_cache = source / ".dart_tool" / "setup_build_cache"
-          hooks_runner = source / ".dart_tool" / "hooks_runner"
-          sources.extend(("setup-native", p) for p in native_cache.rglob("hook.log") if p.is_file())
-          for name in ("stderr.txt", "stdout.txt", "stderr", "*.log"):
-              sources.extend(("flutter-hook", p) for p in hooks_runner.rglob(name) if p.is_file())
-
-          prefix = re.compile(r"^\s*(?:\[\s*\+?[^\]]{1,24}\]|[0-9]+>)\s*")
-          interesting = re.compile(r"error|failed|exception|terminated|panic|unsupported|cannot|not found|unknown argument|denied|invalid", re.I)
-          forbidden = re.compile(r"authorization|bearer\s|password|session[-_ ]?token|private[_ -]?key|BEGIN .* KEY|secret|cookie|subscription", re.I)
-          wrappers = re.compile(r"MSB8066|Exception: Build process failed|Command failed \(exit|Process completed with exit code", re.I)
-          urls = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.)[^\s\]\)<>]+")
-          winpaths = re.compile(r"""(?i)(?:[a-z]:[\\/]|\\\\)[^\s"'<>%|]+""")
-          posixpaths = re.compile(r"""(?<!\w)/(?:[\w.%-]+/)+[\w.%+-]*""")
-          high_entropy = re.compile(r"(?<![\w-])[A-Za-z0-9_+=/-]{35,}(?![\w-])")
-          emails = re.compile(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", re.I)
-          ips = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)")
-          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
-          evidence = []
-          used = set()
-          for name, path in sources:
-              if path in used or path.stat().st_size > 24_000_000:
-                  continue
-              used.add(path)
-              lines = []
-              for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-                  line = prefix.sub("", ansi.sub("", raw)).strip()
-                  if not interesting.search(line) or forbidden.search(line):
-                      continue
-                  if re.match(r"^(?:[0-9]+\s+\||\(|\$\s|at\s|#\d+\s)", line):
-                      continue
-                  line = ips.sub("[ip]", emails.sub("[email]", urls.sub("[url]", line)))
-                  line = high_entropy.sub("[identifier]", posixpaths.sub("[path]", winpaths.sub("[path]", line)))
-                  line = "".join(c if c.isprintable() else " " for c in line)
-                  if len(line) > 700:
-                      line = line[:700]
-                  if line not in lines:
-                      lines.append(line)
-              if lines:
-                  native = [line for line in lines if not wrappers.search(line)]
-                  evidence.append({"stage": name, "first_native": native[:6], "tail": lines[-10:]})
-              if len(evidence) >= 10:
-                  break
-          report.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
-          PY
-          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURRekNDQWl1Z0F3SUJBZ0lVQmNYc0ZRZ3BIangyMUxGZEd0cHRMTWs3QTR3d0RRWUpLb1pJaHZjTkFRRUwKQlFBd01URXZNQzBHQTFVRUF3d21WMDlPUkVWU1dDQldNU0J6WTI5d1pXUWdZMjl0Y0dsc1pYSWdaR2xoWjI1dgpjM1JwWTNNd0hoY05Nall4TWpFM01EZzFOakl4V2hjTk1qWXhNakU1TURnMU5qSXhXakF4TVM4d0xRWURWUVFECkRDWlhUMDVFUlZKWUlGWXhJSE5qYjNCbFpDQmpiMjF3YVd4bGNpQmthV0ZuYm05emRHbGpjekNDQVNJd0RRWUoKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBSWtpaFR1WFFNWVd4dFg4RjBtYVIrbTlKNExvN2RJago5cUlUSUhqdjJDdm1pTEg0eE0rRTJuYUlWb0Q1MnJhK0tXa1ovWWJBZjJoWHlmQ3I1OGdsNDNUejBKSFliTlpoClhOc1MrL2x5MTZldXRwSkRSZFFocldPRXlyVndPWDZKdEZwRFMvYVY5QnpCdUtQSGg5cWk0LzBxcjNHd1RYdTEKSU9VbXdVYU5KbWcwL0kxR1BSUDNMV2srdUMvMUZITEEySGRCWERJeUgxbHBVeEZGZ09PbS9uOEwxemRzUWl6RApTZjNKYjNjaXJITjF5RVdJOVp5N3Yrc09GSkQzWDBmNjNpWTZXenBRRFg3NUJ2Rm5RdWp2N1VZRXhDRlNva1A1CnRXSlhjVm0rNnlYVVVkZmlMQllpSU1xK0JRZ3VHbERwSVVxYW1uQmNvbEZocFcrM1JVYm14N0VDQXdFQUFhTlQKTUZFd0hRWURWUjBPQkJZRUZJM3JtNHFVRTh2eWpUaldxZHowcWVTclNLYk5NQjhHQTFVZEl3UVlNQmFBRkkzcgptNHFVRTh2eWpUaldxZHowcWVTclNLYk5NQThHQTFVZEV3RUIvd1FGTUFNQkFmOHdEUVlKS29aSWh2Y05BUUVMCkJRQURnZ0VCQUZ0OHY1RVAwMjBQM2l5VENHS3htVEh0cXRUaGQrUmVzSkRpOFBNeXR3VERGSHlUUE9QellXL1YKaGdRcGE4VzV4TnhqVEdiT0JCZlMrQ2VFL1NvNUlhSW1LYU4vRzU3eGN0QWJ5bUVabnd1OFpjS0pEbEF2WjdMOQpEVkNqUno1OUwzVnM0dTZzQ0NLYmRxMEorTmdTakNQK0NEbUxTTnQrTXYwVVNXRmlNOWtkWExBa3FNRXA1aG92CjdIeVE0bzRJb3M5NEFSY1BxMzlKMjJRdjVoWDJHcFFqdk5LR3l2YkdMd1BpTmJsQkVTMnVpTUc4c25hdzhNWGoKUXBXTUJTT2tuN09ZU1RnbEpUZVc4WGkrdDVMTWRvVWVwMFZXeUU5V3FlYWFqVEhDdmJMeXJVYTF0bmdFdWhPWQo2Mm1DK2hKQXJQUkUrRlYybStFRm40aWkzMHFEY09zPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==' | base64 --decode >"$stage/scoped-diagnostic/recipient.pem"
-          actual=$(openssl x509 -in "$stage/scoped-diagnostic/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
-          test "$actual" = '89d0b5c4ffb234b0bf5aaccf1b63a3f0fd2a148b2b04d1deb46b3fa37ad82940'
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
-            -in "$stage/scoped-diagnostic/failure.json" -out "$stage/scoped-diagnostic/failure.json.cms" \
-            "$stage/scoped-diagnostic/recipient.pem"
-          rm -f "$stage/scoped-diagnostic/failure.json"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: failure()
-        with:
-          name: concord-windows-exact-hook-diagnostic
-          path: ${{ runner.temp }}/v1-concord/scoped-diagnostic/failure.json.cms
-          if-no-files-found: ignore
-          retention-days: 2
-      - name: Seal the exact compiled installer for smoke-only retries
-        shell: bash
-        run: |
-          set -euo pipefail
-          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
-          cd "$root"
-          tar -czf v1-live-installer.tar.gz source/dist
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in v1-live-installer.tar.gz \
-            -out v1-live-installer.tar.gz.cms recipient.pem windows-transfer.pem
-          rm -f v1-live-installer.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: sealed-v1-live-subscription-test-installer-x64
-          path: ${{ runner.temp }}/v1-concord/v1-live-installer.tar.gz.cms
-          if-no-files-found: error
-          retention-days: 2
-      - name: Import the actual subscription and refresh it in the Windows app
-        shell: pwsh
-        env:
-          V1_SUBSCRIPTION_CMS: ${{ secrets.V1_LIVE_SUBSCRIPTION_CMS }}
           V1_TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
           V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          V1_SMOKE_OS: ${{ matrix.os }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          $root = Join-Path $env:RUNNER_TEMP 'v1-concord'
-          $evidence = New-Item -ItemType Directory -Force -Path (Join-Path $root 'live-smoke')
-          $install = Join-Path $root 'live-install'
-          $state = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'com.follow\WONDERX V1'
-          if (Test-Path -LiteralPath $state) { throw 'V1_LIVE_PREEXISTING_STATE' }
-          $setup = @(Get-ChildItem -LiteralPath (Join-Path $root 'source\dist') -Filter '*.exe' -File)
-          if ($setup.Count -ne 1) { throw 'V1_LIVE_INSTALLER_COUNT' }
-          $installer = Start-Process -FilePath $setup[0].FullName -Wait -PassThru -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="{0}"' -f $install))
-          if ($installer.ExitCode -ne 0) { throw 'V1_LIVE_INSTALLER_FAILED' }
-          $exe = Join-Path $install 'WONDERX-V1.exe'
-          if (!(Test-Path -LiteralPath $exe)) { throw 'V1_LIVE_APP_NOT_INSTALLED' }
-
-          $env:FLCLASH_ACCEPT_DISCLAIMER = '1'
-          $env:FLCLASH_CI_SMOKE = '1'
-          New-Item -ItemType Directory -Path $state -Force | Out-Null
-          $preferences = '{"appSettingProps":{"acceptedDisclaimerVersion":1,"autoCheckUpdate":false,"locale":"en_US"}}'
-          @{'flutter.config'=$preferences} | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $state 'shared_preferences.json') -Encoding utf8NoBOM
-          $env:V1_LIVE_STATE = $state
-          $decoded = @'
-          import base64, hashlib, os, subprocess, tempfile
+          set -euo pipefail
+          python - <<'PY'
+          import base64, hashlib, os, shutil, subprocess, tarfile, tempfile, zipfile
           from pathlib import Path
-          with tempfile.TemporaryDirectory() as temp:
-              cert, key = Path(temp)/"cert.pem", Path(temp)/"key.pem"
-              cert.write_bytes(base64.b64decode(os.environ["V1_TRANSFER_CERT"], validate=True))
-              der = subprocess.check_output(["openssl","x509","-in",str(cert),"-outform","DER"], stderr=subprocess.DEVNULL)
-              assert hashlib.sha256(der).hexdigest() == "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
-              key.write_text(os.environ["V1_TRANSFER_KEY"])
-              out = subprocess.check_output(
-                  ["openssl","cms","-decrypt","-binary","-inform","DER","-recip",str(cert),"-inkey",str(key)],
-                  input=base64.b64decode(os.environ["V1_SUBSCRIPTION_CMS"], validate=True),
-                  stderr=subprocess.DEVNULL,
+
+          temp = Path(os.environ["RUNNER_TEMP"])
+          home = temp / "v1-core-test"
+          home.mkdir()
+          cert = home / "transfer.pem"
+          cert.write_bytes(base64.b64decode(os.environ.pop("V1_TRANSFER_CERT"), validate=True))
+          openssl = shutil.which("openssl") or "openssl"
+          for path in ("/opt/homebrew/opt/openssl@3/bin/openssl","/usr/local/opt/openssl@3/bin/openssl"):
+              if os.access(path, os.X_OK):
+                  openssl = path
+                  break
+          der = subprocess.check_output([openssl,"x509","-in",str(cert),"-outform","DER"], stderr=subprocess.DEVNULL)
+          expected = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
+          if hashlib.sha256(der).hexdigest() != expected:
+              raise SystemExit("V1_PACKAGED_CORE_RECIPIENT_INVALID")
+          candidates = list((temp/"v1-original-installer").glob("*.cms"))
+          if len(candidates) != 1:
+              raise SystemExit("V1_PACKAGED_CORE_CIPHERTEXT_COUNT")
+          with tempfile.TemporaryDirectory(dir=home) as working:
+              key, archive = Path(working)/"key", Path(working)/"package.tar.gz"
+              key.touch(mode=0o600)
+              key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
+              result = subprocess.run(
+                  [openssl,"cms","-decrypt","-binary","-inform","DER","-in",str(candidates[0]),
+                  "-recip",str(cert),"-inkey",str(key),"-out",str(archive)], capture_output=True,
               )
-              assert out.startswith(b"https://xv2a.wonderx.link/api/v1/client/subscribe?")
-              print(out.decode("ascii"),end="")
-          '@ | python -
-          if ($LASTEXITCODE -ne 0 -or !$decoded) { throw 'V1_LIVE_SUBSCRIPTION_DECRYPT_FAILED' }
-          Remove-Item Env:V1_TRANSFER_KEY,Env:V1_TRANSFER_CERT,Env:V1_SUBSCRIPTION_CMS
-          $env:V1_LIVE_URL = $decoded
-          $deepLink = 'flclash://install-config?name=V1-CI-Subscription&url=' + [Uri]::EscapeDataString($decoded)
-          $start = [Diagnostics.ProcessStartInfo]::new($exe)
-          $start.WorkingDirectory = $install
-          $start.UseShellExecute = $false
-          $start.CreateNoWindow = $true
-          $start.RedirectStandardOutput = $true
-          $start.RedirectStandardError = $true
-          $start.Environment.Remove('V1_LIVE_URL') | Out-Null
-          $start.ArgumentList.Add($deepLink)
-          $app = [Diagnostics.Process]::Start($start)
-          $app.BeginOutputReadLine()
-          $app.BeginErrorReadLine()
-          $deepLink = $null
-          $decoded = $null
-          $start = $null
-          Add-Type -AssemblyName UIAutomationClient
-          Add-Type -AssemblyName UIAutomationTypes
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          Add-Type @'
-          using System;
-          using System.Runtime.InteropServices;
-          public static class V1Input {
-            [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
-            [DllImport("user32.dll")] public static extern void mouse_event(uint flags, uint x, uint y, uint data, UIntPtr extra);
-          }
-          '@
-
-          function Elements {
-            $app.Refresh()
-            if ($app.HasExited) { throw 'V1_LIVE_APP_EXITED' }
-            if (!$app.MainWindowHandle) { return @() }
-            $window = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-            @($window.FindAll([Windows.Automation.TreeScope]::Descendants, [Windows.Automation.Condition]::TrueCondition))
-          }
-          function Click-Element([string]$label, [int]$timeout) {
-            $deadline = (Get-Date).AddSeconds($timeout)
-            do {
-              $matches = @(Elements | Where-Object { $_.Current.Name -match $label -and $_.Current.IsEnabled -and !$_.Current.IsOffscreen })
-              foreach ($element in $matches) {
-                try {
-                  $pattern = $null
-                  if ($element.TryGetCurrentPattern([Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
-                    $pattern.Invoke()
-                    return $true
-                  }
-                  $rect = $element.Current.BoundingRectangle
-                  if ($rect.Width -gt 0 -and $rect.Height -gt 0) {
-                    [V1Input]::SetCursorPos([int]($rect.X + $rect.Width / 2), [int]($rect.Y + $rect.Height / 2)) | Out-Null
-                    [V1Input]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
-                    [V1Input]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
-                    return $true
-                  }
-                } catch { }
-              }
-              Start-Sleep -Milliseconds 300
-            } while ((Get-Date) -lt $deadline)
-            return $false
-          }
-          function Profile-Timestamp {
-            $value = @'
-          import os, sqlite3
-          from pathlib import Path
-          root = Path(os.environ["V1_LIVE_STATE"])
-          if not root.exists():
-              raise SystemExit(0)
-          for path in root.rglob("*"):
-              if not path.is_file() or path.suffix.lower() not in {".sqlite", ".sqlite3", ".db"}:
-                  continue
+              if result.returncode:
+                  raise SystemExit("V1_PACKAGED_CORE_CIPHERTEXT_INVALID")
+              with tarfile.open(archive) as tf:
+                  tf.extractall(home, filter="data")
+          if os.environ["V1_SMOKE_OS"] == "windows":
+              zips = list((home/"source"/"dist").glob("*.zip"))
+              if len(zips) != 1:
+                  raise SystemExit("V1_PACKAGED_WINDOWS_PORTABLE_ARCHIVE_COUNT")
+              executable = home / "FlClashCore.exe"
+              with zipfile.ZipFile(zips[0]) as zf:
+                  keys = [n for n in zf.namelist() if n.rsplit("/",1)[-1] == executable.name]
+                  if len(keys) != 1:
+                      raise SystemExit("V1_PACKAGED_WINDOWS_CORE_COUNT")
+                  with zf.open(keys[0]) as f, executable.open("wb") as out:
+                      shutil.copyfileobj(f, out)
+          else:
+              images = list((home/"source"/"dist").glob("*.dmg"))
+              if len(images) != 1:
+                  raise SystemExit("V1_PACKAGED_MACOS_IMAGE_COUNT")
+              mount = home/"mount"
+              mount.mkdir()
+              executable = home/"FlClashCore"
+              if subprocess.run(["hdiutil","attach","-nobrowse","-readonly","-mountpoint",str(mount),str(images[0])],capture_output=True).returncode:
+                  raise SystemExit("V1_PACKAGED_MACOS_MOUNT_FAILED")
               try:
-                  with sqlite3.connect(f"{path.as_uri()}?mode=ro", uri=True, timeout=1) as db:
-                      row = db.execute("select last_update_date from profiles where url=?", (os.environ["V1_LIVE_URL"],)).fetchone()
-                      if row and row[0] is not None:
-                          print(row[0])
-                          break
-              except sqlite3.Error:
-                  continue
-          '@ | python -
-            return $value
-          }
-          function Snapshot([string]$name) {
-            $ep = [Windows.Automation.AutomationElement]::FromHandle($app.MainWindowHandle)
-            $rect = $ep.Current.BoundingRectangle
-            if ($rect.Width -le 0 -or $rect.Height -le 0) { throw 'V1_LIVE_SCREENSHOT_WINDOW_INVALID' }
-            $bmp = [Drawing.Bitmap]::new([int]$rect.Width, [int]$rect.Height)
-            $graphics = [Drawing.Graphics]::FromImage($bmp)
-            try {
-              $graphics.CopyFromScreen([int]$rect.X, [int]$rect.Y, 0, 0, $bmp.Size)
-              $bmp.Save((Join-Path $evidence.FullName $name), [Drawing.Imaging.ImageFormat]::Png)
-            } finally { $graphics.Dispose(); $bmp.Dispose() }
-          }
-          try {
-            $confirmed = Click-Element '^(Confirm|OK|Add|确定|确认|添加)$' 30
-            $deadline = (Get-Date).AddSeconds(45)
-            $before = $null
-            do {
-              $before = Profile-Timestamp
-              if ($before) { break }
-              Start-Sleep -Seconds 1
-            } while ((Get-Date) -lt $deadline)
-            if (!$before) { throw 'V1_LIVE_PROFILE_IMPORT_NOT_OBSERVED' }
-            Write-Output 'V1_LIVE_PROFILE_IMPORTED'
-            if (!(Click-Element '^(Profiles|配置|配置文件)$' 10)) { throw 'V1_LIVE_PROFILES_NAVIGATION_NOT_FOUND' }
-            Start-Sleep -Seconds 2
-            if (!(Click-Element '^(Update|Refresh|Update all|更新|刷新|全部更新)$' 14)) { throw 'V1_LIVE_UPDATE_BUTTON_NOT_FOUND' }
-            $deadline = (Get-Date).AddSeconds(45)
-            $after = $null
-            do {
-              $after = Profile-Timestamp
-              if ($after -and $after -ne $before) { break }
-              Start-Sleep -Seconds 1
-            } while ((Get-Date) -lt $deadline)
-            if (!$after -or $after -eq $before) { throw 'V1_LIVE_PROFILE_REFRESH_NOT_OBSERVED' }
-            Write-Output 'V1_LIVE_PROFILE_REFRESHED'
-            if (!(Click-Element '^(Proxies|代理|代理组)$' 12)) { throw 'V1_LIVE_PROXIES_NAVIGATION_NOT_FOUND' }
-            $expanded = Click-Element '^(Show more|展开|显示更多)$' 2
-            if (!(Click-Element '^(Delay test|Test all delays|Test delay|Latency test|延迟测试|测试延迟|测延迟|测速)$' 18)) { throw 'V1_LIVE_DELAY_BUTTON_NOT_FOUND' }
-            $deadline = (Get-Date).AddSeconds(50)
-            $latencies = @()
-            do {
-              $latencies = @(Elements | Where-Object { $_.Current.Name -match '(^|\s)[1-9][0-9]*\s*ms\b' -and !$_.Current.IsOffscreen })
-              if ($latencies.Count -gt 0) { break }
-              Start-Sleep -Seconds 1
-            } while ((Get-Date) -lt $deadline)
-            if ($latencies.Count -eq 0) { throw 'V1_LIVE_NODE_DELAY_NOT_OBSERVED' }
-            Write-Output "V1_LIVE_NODE_DELAY_VISIBLE count=$($latencies.Count)"
-            Snapshot 'subscription-proxies.png'
-            @{ import=$true; refresh=$true; visibleDelayResults=$latencies.Count; screenshot=$true } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $evidence.FullName 'receipt.json') -Encoding utf8NoBOM
-          } finally {
-            Remove-Item Env:V1_LIVE_URL -ErrorAction SilentlyContinue
-            if (!$app.HasExited) { Stop-Process -Id $app.Id -Force -ErrorAction SilentlyContinue }
-          }
-      - name: Seal the native Windows subscription screenshot and receipt
-        if: always()
+                  paths = list(mount.glob("*.app/Contents/MacOS/FlClashCore"))
+                  if len(paths) != 1:
+                      raise SystemExit("V1_PACKAGED_MACOS_CORE_COUNT")
+                  shutil.copy2(paths[0], executable)
+              finally:
+                  subprocess.run(["hdiutil","detach",str(mount)], capture_output=True)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as out:
+              out.write(f"V1_CORE_BINARY={executable}\nV1_OPENSSL={openssl}\n")
+          print("V1_PACKAGED_CORE_AUTHENTICATED", flush=True)
+          PY
+      - name: Prepare the isolated YAML parser on the Hosted Runner
         shell: bash
         run: |
           set -euo pipefail
-          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
-          test -f "$root/live-smoke/receipt.json" || exit 0
-          cd "$root"
-          tar -czf live-evidence.tar.gz live-smoke/receipt.json live-smoke/subscription-proxies.png
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER -in live-evidence.tar.gz \
-            -out live-evidence.tar.gz.cms recipient.pem
-          rm -f live-evidence.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: encrypted-v1-live-subscription-windows-x64
-          path: ${{ runner.temp }}/v1-concord/live-evidence.tar.gz.cms
-          if-no-files-found: ignore
-          retention-days: 2
+          python - <<'PY'
+          import os, subprocess, sys, venv
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "v1-core-python"
+          venv.EnvBuilder(with_pip=True).create(root)
+          interpreter = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+          subprocess.run([str(interpreter), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "PyYAML==6.0.2"], check=True)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
+              env.write(f"V1_CORE_QA_PY={interpreter.as_posix()}\n")
+          PY
+      - name: Parse the actual subscription and verify sampled protocol output
+        shell: bash
+        env:
+          V1_SUBSCRIPTION_CMS: ${{ secrets.V1_LIVE_SUBSCRIPTION_CMS }}
+          V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          V1_SMOKE_OS: ${{ matrix.os }}
+        run: |
+          set -euo pipefail
+          "$V1_CORE_QA_PY" - <<'PY'
+          import base64
+          import collections
+          import concurrent.futures
+          import hashlib
+          import http.client
+          import json
+          import os
+          import platform
+          import socket
+          import subprocess
+          import tempfile
+          import time
+          import urllib.parse
+          from pathlib import Path
+          import yaml
+          
+          home = Path(os.environ["RUNNER_TEMP"]) / "v1-core-test"
+          cert = home / "transfer.pem"
+          openssl = os.environ.get("V1_OPENSSL", "openssl")
+          ua_os = os.environ["V1_SMOKE_OS"]
+          expected = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
+          try:
+              der = subprocess.check_output([openssl, "x509", "-in", str(cert), "-outform", "DER"], stderr=subprocess.DEVNULL)
+              if hashlib.sha256(der).hexdigest() != expected:
+                  raise ValueError("pin")
+              with tempfile.TemporaryDirectory(dir=home) as tmp:
+                  key = Path(tmp) / "key.pem"
+                  key.touch(mode=0o600)
+                  key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
+                  url = urllib.parse.urlsplit(subprocess.check_output(
+                      [openssl, "cms", "-decrypt", "-binary", "-inform", "DER", "-recip", str(cert), "-inkey", str(key)],
+                      input=base64.b64decode(os.environ.pop("V1_SUBSCRIPTION_CMS"), validate=True),
+                      stderr=subprocess.DEVNULL,
+                  ).decode("ascii"))
+              if (url.scheme, url.netloc, url.path) != ("https", "xv2a.wonderx.link", "/api/v1/client/subscribe"):
+                  raise ValueError("target")
+              conn = http.client.HTTPSConnection(url.hostname, timeout=22)
+              try:
+                  conn.request("GET", url.path + "?" + url.query, headers={
+                      "User-Agent": f"WONDERX-V1/0.9.5 (20261217; {ua_os}) flclash-x nowhere/1",
+                      "Cache-Control": "no-cache",
+                  })
+                  response = conn.getresponse()
+                  print(f"V1_CORE_REAL_SUBSCRIPTION_HTTP status={response.status}", flush=True)
+                  if response.status != 200:
+                      raise SystemExit("V1_CORE_SUBSCRIPTION_HTTP_FAILED")
+                  response_bytes = response.read(8_000_001)
+              finally:
+                  conn.close()
+              if len(response_bytes) > 8_000_000:
+                  raise ValueError("size")
+              profile = yaml.safe_load(response_bytes)
+              nodes = profile.get("proxies", [])
+              if not isinstance(nodes, list) or not nodes:
+                  raise ValueError("nodes")
+          except (OSError, ValueError, subprocess.SubprocessError, yaml.YAMLError, http.client.HTTPException):
+              raise SystemExit("V1_CORE_REAL_SUBSCRIPTION_INPUT_FAILED") from None
+          
+          binary = Path(os.environ["V1_CORE_BINARY"])
+          known = {
+              "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic",
+              "nowhere", "juicity", "trusttunnel", "naive", "mieru", "wireguard", "sudoku",
+              "http", "socks5", "snell", "anytls", "shadowquic", "ssh", "masque",
+          }
+          grouped = collections.defaultdict(list)
+          for node in nodes:
+              if isinstance(node, dict) and node.get("type") in known:
+                  grouped[node["type"]].append(node)
+          print(f"V1_CORE_REAL_SUBSCRIPTION_SHAPE nodes={len(nodes)} protocol_types={len(grouped)}", flush=True)
+          with tempfile.TemporaryDirectory(dir=home) as validate_dir:
+              profile_file = Path(validate_dir) / "profile.yaml"
+              profile_file.write_bytes(response_bytes)
+              try:
+                  validated = subprocess.run(
+                      [str(binary), "-t", "-c", str(profile_file)], cwd=validate_dir,
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35,
+                  )
+                  if validated.returncode != 0:
+                      raise SystemExit("V1_PACKAGED_CORE_PROFILE_CHECK_FAILED")
+              except subprocess.TimeoutExpired:
+                  raise SystemExit("V1_PACKAGED_CORE_PROFILE_CHECK_TIMED_OUT") from None
+          print("V1_PACKAGED_CORE_PROFILE_CHECK_PASSED", flush=True)
+          
+          def fetch_node(protocol, values):
+              if protocol == "sudoku":
+                  return protocol, "deferred"
+              eligible = [value for value in values if not value.get("dialer-proxy")]
+              if not eligible:
+                  return protocol, "chained_node_not_exercised"
+          
+              for value in eligible[:2]:
+                  with tempfile.TemporaryDirectory(dir=home) as tmp:
+                      folder = Path(tmp)
+                      with socket.socket() as probe:
+                          probe.bind(("127.0.0.1", 0))
+                          port = probe.getsockname()[1]
+                      node = dict(value)
+                      node["name"] = "ci-live-node"
+                      minimal = {
+                          "mixed-port": port, "bind-address": "127.0.0.1", "allow-lan": False,
+                          "mode": "rule", "log-level": "silent", "proxies": [node],
+                          "rules": ["MATCH,ci-live-node"], "tun": {"enable": False},
+                      }
+                      file = folder / "live.yaml"
+                      file.write_text(yaml.safe_dump(minimal, allow_unicode=True), encoding="utf-8")
+                      proc = subprocess.Popen(
+                          [str(binary), "run", "-f", str(file), "-d", str(folder)],
+                          cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      )
+                      try:
+                          deadline = time.monotonic() + 6
+                          listening = False
+                          while time.monotonic() < deadline and proc.poll() is None:
+                              try:
+                                  with socket.create_connection(("127.0.0.1", port), timeout=0.4):
+                                      listening = True
+                                      break
+                              except OSError:
+                                  time.sleep(0.2)
+                          if not listening:
+                              continue
+                          curl = "curl.exe" if platform.system() == "Windows" else "curl"
+                          p = subprocess.run(
+                              [curl, "--silent", "--noproxy", "", "--max-time", "10",
+                               "--proxy", f"http://127.0.0.1:{port}", "--output", os.devnull,
+                               "--write-out", "%{http_code}", "https://www.gstatic.com/generate_204"],
+                              capture_output=True, timeout=12, check=False,
+                          )
+                          if p.returncode == 0 and p.stdout == b"204":
+                              return protocol, "proxy_http_204"
+                      except subprocess.TimeoutExpired:
+                          continue
+                      finally:
+                          if proc.poll() is None:
+                              proc.terminate()
+                              try:
+                                  proc.wait(timeout=3)
+                              except subprocess.TimeoutExpired:
+                                  proc.kill()
+                                  proc.wait()
+              return protocol, "no_http_204"
+          
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results = list(pool.map(lambda item: fetch_node(*item), sorted(grouped.items())))
+          for protocol, status in results:
+              print(f"V1_PACKAGED_CORE_PROTOCOL type={protocol} result={status}", flush=True)
+          print(f"V1_PACKAGED_CORE_PROTOCOL_SUMMARY pass={sum(v == 'proxy_http_204' for _, v in results)} sampled={sum(v in {'proxy_http_204', 'no_http_204'} for _, v in results)}", flush=True)
+          if not any(v == "proxy_http_204" for _, v in results):
+              raise SystemExit("V1_PACKAGED_CORE_NO_NODE_CONNECTED")
+          PY
