@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-profile-import-20261217]
+    branches: [review/v1-concord-update-contract-20261217]
 permissions:
   contents: read
 concurrency:
@@ -427,6 +427,68 @@ jobs:
           # conflict gate by counting this independently from the paths still in the index.
           git add -- lib/models/profile.dart lib/providers/actions/profiles.dart
           echo CONCORD_IMPORTED_PROFILE_POLICY_PRESERVED
+          # Carry the existing V1 release boundary into the official application updater.
+          if ! (
+            git restore --staged --source="$theirs" -- lib/common/request.dart &&
+            git restore -SW --source="$ours" -- lib/views/about.dart &&
+            git restore -SW --source="$theirs" -- lib/providers/action.dart
+          ); then
+            echo '::error::CONCORD_UPDATE_INPUT_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! V1_OURS="$ours" UPSTREAM_SIDE="$theirs" python3 - >"$RUNNER_TEMP/concord-update.log" 2>&1 <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          def git_file(ref, file):
+              return subprocess.check_output(["git", "show", f"{ref}:{file}"], text=True)
+
+          def one(text, old, new):
+              if text.count(old) != 1:
+                  raise ValueError("unexpected update source layout")
+              return text.replace(old, new, 1)
+
+          request = Path("lib/common/request.dart")
+          text = request.read_text()
+          legacy = git_file(os.environ["V1_OURS"], "lib/common/app_update.dart")
+          first = legacy.index("final _wonderxReleaseTagPattern")
+          last = legacy.index("Future<String> fileSha256(", first)
+          helper = legacy[first:last].replace("wonderxVersionFromReleaseTag", "_wonderxVersionFromReleaseTag")
+          if "_wonderxVersionFromReleaseTag" in text:
+              raise ValueError("duplicate tag parser")
+          text = one(text, "    final remote = ReleaseVersion.tryParse(release['tag_name'] as String);",
+              "    final tag = release['tag_name'] as String;\n"
+              "    if (!tag.startsWith(releaseTagPrefix)) return null;\n"
+              "    final version = _wonderxVersionFromReleaseTag(tag);\n"
+              "    final remote = version == null ? null : ReleaseVersion.tryParse(version);")
+          request.write_text(text + "\n" + helper)
+
+          about = Path("lib/views/about.dart")
+          text = about.read_text()
+          official = git_file(os.environ["UPSTREAM_SIDE"], str(about))
+          next_method = "\n  }"
+          def check_method(source):
+              a = source.index("  Future<void> _checkUpdate(")
+              b = source.index(next_method, a) + len(next_method)
+              return source[a:b]
+          text = one(text, check_method(text), check_method(official))
+          text = one(text, "import 'package:fl_clash/ui/ui.dart';",
+              "import 'package:fl_clash/ui/ui.dart';\n"
+              "import 'package:fl_clash/views/dashboard/widgets/live_status.dart';\n"
+              "import 'package:fl_clash/views/dashboard/widgets/live_status_builtin.dart';")
+          about.write_text(text)
+          PY
+          then
+            echo '::error::CONCORD_UPDATE_CONTRACT_SOURCE_MISMATCH'
+            exit 1
+          fi
+          if ! dart format lib/common/request.dart lib/views/about.dart >"$RUNNER_TEMP/concord-update-format.log" 2>&1; then
+            echo '::error::CONCORD_UPDATE_CONTRACT_FORMAT_CHECK_FAILED'
+            exit 1
+          fi
+          git add -- lib/common/request.dart lib/views/about.dart
+          echo CONCORD_UPDATE_ACCEPTS_ONLY_V1_TAGS_AND_RETAINS_ABOUT_UI
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
@@ -482,7 +544,6 @@ jobs:
           fi
           test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
           after=$(git diff --name-only --diff-filter=U | wc -l)
-          echo CONCORD_RELEASE_METADATA_REVIEW_PENDING
           {
             printf '## WONDERX Concord integration\n\n'
             printf 'WONDERX: `%s` · Official: `%s` · Concord: `%s`\n\n' "$V1_BASE" "$UPSTREAM_RELEASE" "$CONCORD_RELEASE"
