@@ -13,8 +13,9 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: eda162b97788d9d1e9ef1b24029febdd0923ab26
+      PATCH_SHA: cd8d053f7117abad49ceae89454a3aeda9b12cb0
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
+      CONCORD_SHA: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
     steps:
       - name: Fetch exact source and setup script
         env:
@@ -56,7 +57,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: eda162b97788d9d1e9ef1b24029febdd0923ab26
+      PATCH_SHA: cd8d053f7117abad49ceae89454a3aeda9b12cb0
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Fetch exact private source
@@ -94,8 +95,9 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: eda162b97788d9d1e9ef1b24029febdd0923ab26
+      PATCH_SHA: cd8d053f7117abad49ceae89454a3aeda9b12cb0
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
+      CONCORD_SHA: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
     steps:
       - name: Exact private commits
         env:
@@ -129,7 +131,9 @@ jobs:
             ~\.pub-cache
             ~\AppData\Local\Pub\Cache
             C:\hostedtoolcache\windows\flutter
-          key: win11-x64-${{ env.PATCH_SHA }}-${{ hashFiles('tools/concord-v1/*.patch', 'tools/concord-v1/*.rs') }}
+          key: win11-x64-concord-${{ env.CONCORD_SHA }}-patch-${{ hashFiles('tools/concord-v1/*.patch', 'tools/concord-v1/*.rs', 'tools/concord-v1/legacy/*.sh') }}
+          restore-keys: |
+            win11-x64-concord-${{ env.CONCORD_SHA }}-
       - name: Set up pinned Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
