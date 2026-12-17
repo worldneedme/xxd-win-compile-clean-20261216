@@ -1,0 +1,15 @@
+name: Check the private V1 subscription test runner
+on:
+  push:
+    branches: [review/v1-private-subscription-runner-check-20261217]
+permissions: {}
+concurrency:
+  group: v1-private-subscription-runner-check
+  cancel-in-progress: true
+jobs:
+  private-host:
+    if: github.repository == 'worldneedme/xxd-win-compile-clean-20261216' && github.event.repository.private == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: printf '%s\n' V1_PRIVATE_HOST_READY
