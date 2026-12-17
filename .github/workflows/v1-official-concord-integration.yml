@@ -1,17 +1,17 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-official-concord-integration-20261217]
+    branches: [review/v1-private-concord-20261217]
 permissions:
   contents: read
 concurrency:
   group: wonderx-v1-official-concord-integration
-  cancel-in-progress: false
+  cancel-in-progress: true
 jobs:
   integrate:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
-      github.event.repository.private == false &&
+      github.event.repository.private == true &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
