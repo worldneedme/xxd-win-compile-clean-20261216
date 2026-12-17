@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-native-overlay-r4-20261217]
+    branches: [review/v1-concord-v1-policy-20261217]
 permissions:
   contents: read
 concurrency:
@@ -250,6 +250,72 @@ jobs:
             android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt \
             macos/Runner.xcodeproj/project.pbxproj
           echo CONCORD_ANDROID_INTEGRITY_AND_DESKTOP_BRANDING_PRESERVED
+          # Retain the V1 link and update policy without undoing the new application lifecycle.
+          if ! git restore -SW --source="$theirs" -- lib/common/constant.dart lib/application.dart lib/common/proxy.dart >"$RUNNER_TEMP/concord-policy-restore.log" 2>&1; then
+            echo '::error::CONCORD_POLICY_BASE_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! V1_OURS="$ours" python3 - >"$RUNNER_TEMP/concord-policy.log" 2>&1 <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          def previous(path):
+              return subprocess.check_output(["git", "show", f"{os.environ['V1_OURS']}:{path}"], text=True)
+
+          def replace_one(source, old, new):
+              if source.count(old) != 1:
+                  raise ValueError("unexpected pinned source layout")
+              return source.replace(old, new, 1)
+
+          def region(source, start, end):
+              offset = source.index(start)
+              return source[offset:source.index(end, offset)]
+
+          constants = Path("lib/common/constant.dart")
+          text = constants.read_text()
+          old = previous(str(constants))
+          text = replace_one(text, "import 'dart:io';", "import 'dart:convert';\nimport 'dart:io';")
+          text = replace_one(text, "import 'package:flutter/widgets.dart';",
+                             "import 'package:flutter/foundation.dart' show kDebugMode, visibleForTesting;\nimport 'package:flutter/widgets.dart';")
+          for name in ("repository", "maxConcurrentDelayTests", "defaultTestUrl"):
+              prior = re.search(rf"^const {name} = .+;$", old, re.M).group()
+              current = re.search(rf"^const {name} = .+;$", text, re.M).group()
+              text = replace_one(text, current, prior)
+          repository = re.search(r"^const repository = .+;$", old, re.M).group()
+          release_prefix = re.search(r"^const releaseTagPrefix = .+;$", old, re.M).group()
+          text = replace_one(text, repository, repository + "\n" + release_prefix)
+          branding = "\n".join(re.search(rf"^const {name} = .+;$", old, re.M).group() for name in ("brandName", "displayAppName"))
+          text = replace_one(text, "const appHelperService =", branding + "\nconst appHelperService =")
+          policy = region(old, "String get allowedSubscriptionDomain", "const shareLinkSchemes")
+          text = replace_one(text, "const shareLinkSchemes", policy + "const shareLinkSchemes")
+          constants.write_text(text)
+
+          app = Path("lib/application.dart")
+          old = previous(str(app))
+          guard = region(old, "      if (!isAllowedSubscriptionUrl(url)) {", "      final message =")
+          if not guard.rstrip().endswith("}"):
+              raise ValueError("legacy subscription guard end changed")
+          app.write_text(replace_one(app.read_text(), "      final parsed = Uri.tryParse(url);", guard + "      final parsed = Uri.tryParse(url);"))
+
+          proxy = Path("lib/common/proxy.dart")
+          old = previous(str(proxy))
+          selection = region(old, "List<Group> primarySelectorGroups", "abstract interface class SystemProxy")
+          text = replace_one(proxy.read_text(), "show ProxyState;", "show Group, ProxyState;")
+          text = replace_one(text, "abstract interface class SystemProxy", selection + "abstract interface class SystemProxy")
+          proxy.write_text(text)
+          PY
+          then
+            echo '::error::CONCORD_POLICY_SOURCE_RECONCILIATION_FAILED'
+            exit 1
+          fi
+          if ! dart format lib/application.dart lib/common/constant.dart lib/common/proxy.dart >"$RUNNER_TEMP/concord-policy-format.log" 2>&1; then
+            echo '::error::CONCORD_POLICY_FORMAT_CHECK_FAILED'
+            exit 1
+          fi
+          git add -- lib/application.dart lib/common/constant.dart lib/common/proxy.dart
+          echo CONCORD_SUBSCRIPTION_ENTRY_POLICY_AND_RELEASE_IDENTITY_PRESERVED
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
