@@ -1,0 +1,41 @@
+name: Win11 x64 parity acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      source_run: {description: Completed build run id, required: true, type: string}
+jobs:
+  acceptance:
+    runs-on: windows-2025
+    timeout-minutes: 120
+    environment: v1-public-encrypted-build
+    permissions: {actions: read, contents: read}
+    env:
+      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dawidd6/action-download-artifact@v6
+        with:
+          github_token: ${{ secrets.PUBLISH_TOKEN }}
+          workflow: v1-official-concord-integration.yml
+          run_id: ${{ inputs.source_run }}
+          name: wonderx-v1-096-win11-x64
+          path: build
+      - shell: pwsh
+        run: python -m pip install --disable-pip-version-check pywinauto pillow scikit-image mitmproxy
+      - name: Assert baseline, cover install, UI and SSIM acceptance
+        shell: pwsh
+        env: {R2_RELEASE: wonderx-v1-0.9.5-nowhere-ui-20261127-r2}
+        run: |
+          $ErrorActionPreference='Stop'; if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL secret is required' }
+          gh release download $env:R2_RELEASE -R worldneedme/xxd-build -p '*windows-amd64-setup.exe' -D $env:RUNNER_TEMP
+          $r2=(Get-ChildItem $env:RUNNER_TEMP -Filter '*windows-amd64-setup.exe'|Select-Object -First 1).FullName; $shared=Join-Path $env:RUNNER_TEMP 'wonderx-covered'; New-Item -ItemType Directory -Force $shared|Out-Null
+          Start-Process $r2 -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+$shared)) -Wait -PassThru|ForEach-Object{if($_.ExitCode-ne 0){throw 'r2 install failed'}}
+          python phase2/acceptance_runner.py --phase baseline --app-dir $shared --subscription $env:SUBSCRIPTION_URL --evidence $env:RUNNER_TEMP\parity-evidence
+          $new=(Get-ChildItem build -Filter '*windows-amd64-setup.exe'|Select-Object -First 1).FullName; Get-Process WONDERX-V1 -ErrorAction SilentlyContinue|Stop-Process -Force
+          Start-Process $new -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+$shared)) -Wait -PassThru|ForEach-Object{if($_.ExitCode-ne 0){throw 'cover install failed'}}
+          python phase2/acceptance_runner.py --phase covered --app-dir $shared --subscription $env:SUBSCRIPTION_URL --evidence $env:RUNNER_TEMP\parity-evidence
+          python phase2/acceptance_runner.py --compare --evidence $env:RUNNER_TEMP\parity-evidence
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: {name: win11-parity-acceptance-${{ inputs.source_run }}, retention-days: 14, path: ${{ runner.temp }}/parity-evidence}
