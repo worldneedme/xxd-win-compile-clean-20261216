@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-pinned-https-20261217]
+    branches: [review/v1-concord-analyzer-contract-20261217]
 permissions:
   contents: read
 concurrency:
