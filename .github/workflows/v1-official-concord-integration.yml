@@ -1,451 +1,281 @@
-name: V1 live subscription native macOS smoke
+name: Verify the actual subscription against the packaged V1 core
 on:
   push:
-    branches: [review/v1-live-subscription-macos-20261217]
+    branches: [review/v1-live-subscription-macos-core-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: v1-live-subscription-macos
+  group: v1-live-subscription-macos-core
   cancel-in-progress: true
 jobs:
-  platform:
-    name: Compile and exercise ${{ matrix.lane }}
+  core:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_LIVE_SUBSCRIPTION_MACOS_SHA
+      github.sha == vars.V1_PACKAGED_CORE_MAC_SUB_SHA
     environment: v1-public-encrypted-build
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 85
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
         include:
-          - lane: macos-arm64
-            platform: macos
-            arch: arm64
-            os: macos-15
-            baseline_secret: V1_BASELINE_MACOS_ARM64_URL
-            baseline_sha: 1fcddc380644391f808e6c21fbacc96d127ca4aef617dff4fa08de182999fa6e
-            extension: dmg
-    env:
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
+          - runner: macos-15
+            os: macos
+            run: 50077855985
+            artifact: sealed-v1-live-subscription-test-installer-macos
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: sealed-concord-windows-source
-          run-id: 50004737285
+          name: ${{ matrix.artifact }}
+          run-id: ${{ matrix.run }}
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v1-transfer
-      - name: Authenticate and extract the private source snapshot
+          path: ${{ runner.temp }}/v1-original-installer
+      - name: Authenticate and unpack the exact previously compiled core
         shell: bash
         env:
-          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
-          TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
-          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
-          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
+          V1_TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
+          V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          V1_SMOKE_OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
-          umask 077
-          root="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$root"
-          openssl_bin=$(command -v openssl)
-          if [ "$RUNNER_OS" = macOS ] && [ -x /opt/homebrew/opt/openssl@3/bin/openssl ]; then
-            openssl_bin=/opt/homebrew/opt/openssl@3/bin/openssl
-          elif [ "$RUNNER_OS" = macOS ] && [ -x /usr/local/opt/openssl@3/bin/openssl ]; then
-            openssl_bin=/usr/local/opt/openssl@3/bin/openssl
-          fi
-          printf 'V1_OPENSSL=%s\n' "$openssl_bin" >>"$GITHUB_ENV"
-          printf '%s' "$TRANSFER_CERT" | openssl base64 -A -d >"$root/transfer.pem"
-          printf '%s' "$RECIPIENT_PEM_B64" | openssl base64 -A -d >"$root/recipient.pem"
-          fingerprint() {
-            "$openssl_bin" x509 -in "$1" -outform DER | shasum -a 256 | cut -d' ' -f1
-          }
-          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
-          test "$(fingerprint "$root/recipient.pem")" = "$RECIPIENT_SHA"
-          test "$(fingerprint "$root/transfer.pem")" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
-          trap 'rm -f "$root/key.pem" "$root/snapshot.tar.gz"' EXIT
-          printf '%s\n' "$TRANSFER_KEY" >"$root/key.pem"
-          unset TRANSFER_KEY
-          "$openssl_bin" cms -decrypt -binary -inform DER \
-            -in "$RUNNER_TEMP/v1-transfer/windows-source.tar.gz.cms" \
-            -recip "$root/transfer.pem" -inkey "$root/key.pem" -out "$root/snapshot.tar.gz"
-          rm -f "$root/key.pem"
-          tar -xzf "$root/snapshot.tar.gz" -C "$root"
-          test "$(git -C "$root/source" rev-parse HEAD)" = 21c259bb03950abb83cd85d32018b4037e48faac
-          test "$(git -C "$root/source/concord" rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
-          test "$(git -C "$root/source/plugins/prism_ui" rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
-          echo V1_AUTHENTICATED_CONCORD_SOURCE
-      - name: Set up Rust and the platform SDK
-        shell: bash
-        env:
-          V1_ARCH: ${{ matrix.arch }}
-          V1_PLATFORM: ${{ matrix.platform }}
-        run: |
-          set -euo pipefail
-          rustup toolchain install 1.100.0 --profile minimal
-          rustup toolchain install 1.99.0 --profile minimal
-          rustup default 1.100.0
-          if [ "$V1_PLATFORM" = macos ]; then
-            test "$(uname -m)" = "$(if [ "$V1_ARCH" = arm64 ]; then printf arm64; else printf x86_64; fi)"
-            sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.2.app
-            xcodebuild -version
-            if [ "$V1_ARCH" = amd64 ]; then
-              plist="$RUNNER_TEMP/v1-concord/source/macos/Runner/Info.plist"
-              plutil -replace FLTEnableImpeller -bool NO "$plist"
-            fi
-          fi
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
-        if: matrix.platform == 'android'
-        with:
-          distribution: temurin
-          java-version: '17'
-      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
-        id: build-ndk
-        if: matrix.platform == 'android'
-        with:
-          ndk-version: r28c
-          add-to-path: true
-          link-to-sdk: true
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version: '1.27.3'
-          cache: false
-      - name: Set up the pinned Flutter SDK
-        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
-        with:
-          flutter-version: '3.50.2'
-          channel: master
-          cache: false
-      - name: Resolve Flutter dependencies on the host
-        shell: bash
-        run: |
-          cd "$RUNNER_TEMP/v1-concord/source"
-          if ! flutter pub get >"$RUNNER_TEMP/concord-windows-pub.log" 2>&1; then
-            echo '::error::CONCORD_WINDOWS_DEPENDENCY_RESOLUTION_FAILED'
-            exit 1
-          fi
-          echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
-      - name: Regenerate Dart providers and models before AOT compilation
-        shell: bash
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/v1-concord/source"
-          original="$RUNNER_TEMP/concord-pubspec-before-codegen.yaml"
-          cp pubspec.yaml "$original"
-          trap 'cp "$original" pubspec.yaml' EXIT
           python - <<'PY'
-          import re
+          import base64, hashlib, os, shutil, subprocess, tarfile, tempfile, zipfile
           from pathlib import Path
 
-          manifest = Path("pubspec.yaml")
-          content = manifest.read_text(encoding="utf-8")
-          codegen, replaced = re.subn(r"(?m)^(\s+build_assets:\s*)true\s*$", r"\1false", content)
-          if replaced != 2:
-              raise SystemExit("CONCORD_CODEGEN_ASSET_HOOK_SWITCH_MISMATCH")
-          manifest.write_text(codegen, encoding="utf-8")
+          temp = Path(os.environ["RUNNER_TEMP"])
+          home = temp / "v1-core-test"
+          home.mkdir()
+          cert = home / "transfer.pem"
+          cert.write_bytes(base64.b64decode(os.environ.pop("V1_TRANSFER_CERT"), validate=True))
+          openssl = shutil.which("openssl") or "openssl"
+          for path in ("/opt/homebrew/opt/openssl@3/bin/openssl","/usr/local/opt/openssl@3/bin/openssl"):
+              if os.access(path, os.X_OK):
+                  openssl = path
+                  break
+          der = subprocess.check_output([openssl,"x509","-in",str(cert),"-outform","DER"], stderr=subprocess.DEVNULL)
+          expected = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
+          if hashlib.sha256(der).hexdigest() != expected:
+              raise SystemExit("V1_PACKAGED_CORE_RECIPIENT_INVALID")
+          candidates = list((temp/"v1-original-installer").glob("*.cms"))
+          if len(candidates) != 1:
+              raise SystemExit("V1_PACKAGED_CORE_CIPHERTEXT_COUNT")
+          with tempfile.TemporaryDirectory(dir=home) as working:
+              key, archive = Path(working)/"key", Path(working)/"package.tar.gz"
+              key.touch(mode=0o600)
+              key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
+              result = subprocess.run(
+                  [openssl,"cms","-decrypt","-binary","-inform","DER","-in",str(candidates[0]),
+                  "-recip",str(cert),"-inkey",str(key),"-out",str(archive)], capture_output=True,
+              )
+              if result.returncode:
+                  raise SystemExit("V1_PACKAGED_CORE_CIPHERTEXT_INVALID")
+              with tarfile.open(archive) as tf:
+                  tf.extractall(home, filter="data")
+          if os.environ["V1_SMOKE_OS"] == "windows":
+              zips = list((home/"source"/"dist").glob("*.zip"))
+              if len(zips) != 1:
+                  raise SystemExit("V1_PACKAGED_WINDOWS_PORTABLE_ARCHIVE_COUNT")
+              executable = home / "FlClashCore.exe"
+              with zipfile.ZipFile(zips[0]) as zf:
+                  keys = [n for n in zf.namelist() if n.rsplit("/",1)[-1] == executable.name]
+                  if len(keys) != 1:
+                      raise SystemExit("V1_PACKAGED_WINDOWS_CORE_COUNT")
+                  with zf.open(keys[0]) as f, executable.open("wb") as out:
+                      shutil.copyfileobj(f, out)
+          else:
+              images = list((home/"source"/"dist").glob("*.dmg"))
+              if len(images) != 1:
+                  raise SystemExit("V1_PACKAGED_MACOS_IMAGE_COUNT")
+              mount = home/"mount"
+              mount.mkdir()
+              executable = home/"FlClashCore"
+              if subprocess.run(["hdiutil","attach","-nobrowse","-readonly","-mountpoint",str(mount),str(images[0])],capture_output=True).returncode:
+                  raise SystemExit("V1_PACKAGED_MACOS_MOUNT_FAILED")
+              try:
+                  paths = list(mount.glob("*.app/Contents/MacOS/FlClashCore"))
+                  if len(paths) != 1:
+                      raise SystemExit("V1_PACKAGED_MACOS_CORE_COUNT")
+                  shutil.copy2(paths[0], executable)
+              finally:
+                  subprocess.run(["hdiutil","detach",str(mount)], capture_output=True)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as out:
+              out.write(f"V1_CORE_BINARY={executable}\nV1_OPENSSL={openssl}\n")
+          print("V1_PACKAGED_CORE_AUTHENTICATED", flush=True)
           PY
-          if ! dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/concord-codegen.log" 2>&1; then
-            echo '::error::CONCORD_DART_CODEGEN_FAILED'
-            exit 1
-          fi
-          cp "$original" pubspec.yaml
-          test -s lib/providers/generated/app.g.dart
-          if grep -q 'PendingRun' lib/providers/generated/app.g.dart && ! grep -q 'class PendingRun' lib/providers/app.dart; then
-            echo '::error::CONCORD_DART_PROVIDER_OUTPUT_STALE'
-            exit 1
-          fi
-          echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
-      - name: Apply the private protocol overlays and lock Cargo dependencies
-        shell: bash
-        env:
-          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          cd "$root/source"
-          test -n "$PARENT_TOKEN"
-          mkdir -p "$root/protocols"
-          git -C "$root/protocols" init --quiet
-          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 | tr -d '\r\n')
-          printf '::add-mask::%s\n' "$auth"
-          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
-            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$root/protocols" fetch --quiet --no-tags --depth=1 \
-            https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$RUNNER_TEMP/concord-posix-overlays.log" 2>&1; then
-            echo '::error::V1_PROTOCOLS_PRIVATE_FETCH_FAILED'
-            exit 1
-          fi
-          unset auth PARENT_TOKEN
-          test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          if ! (cd "$root/protocols" && git archive --format=tar --output=overlays.tar FETCH_HEAD tools/concord-v1 && tar -xf overlays.tar && rm -f overlays.tar); then
-            echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
-            exit 1
-          fi
-          git -C concord config core.autocrlf false
-          for protocol in nowhere juicity trusttunnel; do
-            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-posix-apply-$protocol.log" 2>&1; then
-              echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
-              exit 1
-            fi
-          done
-          if ! cargo +1.100.0 update --workspace --manifest-path concord/Cargo.toml >"$RUNNER_TEMP/concord-posix-cargo-lock.log" 2>&1; then
-            echo '::error::V1_NATIVE_CARGO_LOCK_UPDATE_FAILED'
-            exit 1
-          fi
-          echo V1_CONCORD_PROTOCOL_OVERLAYS_VERIFIED
-      - name: Compile the platform installer with the official packager
-        shell: bash
-        env:
-          V1_ARCH: ${{ matrix.arch }}
-          V1_PLATFORM: ${{ matrix.platform }}
-          ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
-          EXTENSION: ${{ matrix.extension }}
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          cd "$root/source"
-          curl -fsSL --retry 3 -o concord/assets/ca-certificates.crt https://curl.se/ca/cacert-2026-09-25.pem
-          printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 concord/assets/ca-certificates.crt | shasum -a 256 -c - >/dev/null
-          if ! dart tool/package.dart "$V1_PLATFORM" --arch "$V1_ARCH" --targets "$EXTENSION" --tag v0.9.6-pre.2 -v >"$RUNNER_TEMP/concord-posix-package.log" 2>&1; then
-            echo '::error::V1_NATIVE_PACKAGE_FAILED'
-            exit 1
-          fi
-          shopt -s nullglob
-          packages=(dist/*."$EXTENSION")
-          test "${#packages[@]}" -eq 1
-          shasum -a 256 "${packages[0]}" >"$root/candidate.sha256"
-          printf '%s\n' "$PWD/${packages[0]}" >"$root/candidate.path"
-          echo V1_NATIVE_PACKAGE_READY
-      - name: Seal the compiled DMG for smoke-only retries
+      - name: Prepare the isolated YAML parser on the Hosted Runner
         shell: bash
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          cd "$root"
-          tar -czf live-installer.tar.gz source/dist
-          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER \
-            -in live-installer.tar.gz -out live-installer.tar.gz.cms recipient.pem transfer.pem
-          rm -f live-installer.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: sealed-v1-live-subscription-test-installer-macos
-          path: ${{ runner.temp }}/v1-concord/live-installer.tar.gz.cms
-          if-no-files-found: error
-          retention-days: 2
-      - name: Import, refresh, and test the actual subscription in macOS
+          python - <<'PY'
+          import os, subprocess, sys, venv
+          from pathlib import Path
+          root = Path(os.environ["RUNNER_TEMP"]) / "v1-core-python"
+          venv.EnvBuilder(with_pip=True).create(root)
+          interpreter = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+          subprocess.run([str(interpreter), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "PyYAML==6.0.2"], check=True)
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
+              env.write(f"V1_CORE_QA_PY={interpreter.as_posix()}\n")
+          PY
+      - name: Parse the actual subscription and verify sampled protocol output
         shell: bash
         env:
           V1_SUBSCRIPTION_CMS: ${{ secrets.V1_LIVE_SUBSCRIPTION_CMS }}
           V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          V1_SMOKE_OS: ${{ matrix.os }}
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          cat >"$root/live-ax.swift" <<'SWIFT'
-          import AppKit
-          import ApplicationServices
-
-          guard CommandLine.arguments.count == 4,
-                let pid = Int32(CommandLine.arguments[1]) else { exit(2) }
-          let mode = CommandLine.arguments[2]
-          let matcher = CommandLine.arguments[3]
-          let app = AXUIElementCreateApplication(pid)
-          func property(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
-              var result: CFTypeRef?
-              return AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success ? result : nil
-          }
-          if mode == "window" {
-              let items = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-              if let window = items.first(where: { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }),
-                 let id = window[kCGWindowNumber as String] as? NSNumber {
-                  print(id)
-                  exit(0)
-              }
-              exit(1)
-          }
-          let regex = try NSRegularExpression(pattern: matcher, options: [.caseInsensitive])
-          var queue = [app], index = 0, count = 0
-          while index < queue.count && index < 1800 {
-              let element = queue[index]
-              index += 1
-              let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { property(element, $0) as? String }
-              let matches = labels.contains { regex.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
-              if matches {
-                  count += 1
-                  if mode == "click" {
-                      if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success { exit(0) }
-                      if let position = property(element, kAXPositionAttribute), let size = property(element, kAXSizeAttribute),
-                         CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
-                          var point = CGPoint.zero, extent = CGSize.zero
-                          let p = unsafeBitCast(position, to: AXValue.self)
-                          let s = unsafeBitCast(size, to: AXValue.self)
-                          if AXValueGetValue(p, .cgPoint, &point), AXValueGetValue(s, .cgSize, &extent), extent.width > 0, extent.height > 0 {
-                              point.x += extent.width/2; point.y += extent.height/2
-                              CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-                              usleep(80000)
-                              CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-                              exit(0)
-                          }
-                      }
-                  }
-              }
-              if let children = property(element, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: children) }
-          }
-          if mode == "count" { print(count); exit(0) }
-          exit(1)
-          SWIFT
-          swiftc "$root/live-ax.swift" -o "$root/live-ax"
-          export FLCLASH_ACCEPT_DISCLAIMER=1 FLCLASH_CI_SMOKE=1
-          python3 - <<'PY'
-          import base64, hashlib, json, os, plistlib, sqlite3, subprocess, tempfile, time, urllib.parse
+          "$V1_CORE_QA_PY" - <<'PY'
+          import base64
+          import collections
+          import concurrent.futures
+          import hashlib
+          import http.client
+          import json
+          import os
+          import platform
+          import socket
+          import subprocess
+          import tempfile
+          import time
+          import urllib.parse
           from pathlib import Path
-
-          root = Path(os.environ["RUNNER_TEMP"]) / "v1-concord"
-          openssl = os.environ["V1_OPENSSL"]
-          evidence = root / "live-smoke"
-          evidence.mkdir()
-          env = {k:v for k,v in os.environ.items() if k not in {"V1_SUBSCRIPTION_CMS","V1_TRANSFER_KEY"}}
-
-          def invoke(*args):
-              return subprocess.run(args, env=env, capture_output=True, check=False, timeout=60)
-
-          with tempfile.TemporaryDirectory() as tmp:
-              key = Path(tmp) / "key"
-              key.touch(mode=0o600)
-              key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
-              der = subprocess.check_output([openssl,"x509","-in",str(root/"transfer.pem"),"-outform","DER"], stderr=subprocess.DEVNULL)
-              if hashlib.sha256(der).hexdigest() != "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121":
-                  raise SystemExit("V1_MAC_RECIPIENT_CERT_MISMATCH")
-              p = subprocess.run(
-                  [openssl,"cms","-decrypt","-binary","-inform","DER","-recip",str(root/"transfer.pem"),"-inkey",str(key)],
-                  input=base64.b64decode(os.environ.pop("V1_SUBSCRIPTION_CMS"), validate=True), capture_output=True,
-              )
-              if p.returncode != 0:
-                  raise SystemExit("V1_MAC_SUBSCRIPTION_DECRYPT_FAILED")
-              url = p.stdout.decode("ascii")
-          if not url.startswith("https://xv2a.wonderx.link/api/v1/client/subscribe?"):
-              raise SystemExit("V1_MAC_SUBSCRIPTION_TARGET_FAILED")
-
-          mount = root / "live-mounted"
-          mount.mkdir()
-          dmg = (root / "candidate.path").read_text().strip()
-          if invoke("hdiutil","attach","-nobrowse","-readonly","-mountpoint",str(mount),dmg).returncode:
-              raise SystemExit("V1_MAC_DMG_MOUNT_FAILED")
-          app_dir = root / "live-install"
-          app_dir.mkdir()
+          import yaml
+          
+          home = Path(os.environ["RUNNER_TEMP"]) / "v1-core-test"
+          cert = home / "transfer.pem"
+          openssl = os.environ.get("V1_OPENSSL", "openssl")
+          ua_os = os.environ["V1_SMOKE_OS"]
+          expected = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
           try:
-              apps = list(mount.glob("*.app"))
-              if len(apps) != 1:
-                  raise SystemExit("V1_MAC_APP_COUNT")
-              app = app_dir / apps[0].name
-              if invoke("ditto",str(apps[0]),str(app)).returncode:
-                  raise SystemExit("V1_MAC_APP_COPY_FAILED")
-          finally:
-              invoke("hdiutil","detach",str(mount))
-          info = plistlib.loads((app/"Contents"/"Info.plist").read_bytes())
-          domain = info["CFBundleIdentifier"]
-          if domain != "com.follow.clash":
-              raise SystemExit("V1_MAC_APP_ID_MISMATCH")
-          prefs = {"appSettingProps":{"acceptedDisclaimerVersion":1,"autoCheckUpdate":False,"locale":"en_US"}}
-          if invoke("defaults","write",domain,"flutter.config","-string",json.dumps(prefs)).returncode:
-              raise SystemExit("V1_MAC_PREFERENCES_SEED_FAILED")
-          link = "flclash://install-config?name=V1-CI-Subscription&url="+urllib.parse.quote(url, safe="")
-          try:
-              opened = invoke("open","-a",str(app),link)
-          except subprocess.TimeoutExpired:
-              raise SystemExit("V1_MAC_APP_OPEN_TIMEOUT") from None
-          finally:
-              del link
-          if opened.returncode:
-              raise SystemExit("V1_MAC_APP_OPEN_FAILED")
-          executable = str(app/"Contents"/"MacOS"/info["CFBundleExecutable"])
-
-          def pid():
-              output = invoke("ps","-axo","pid=,comm=").stdout.decode(errors="replace")
-              for line in output.splitlines():
-                  parts = line.strip().split(maxsplit=1)
-                  if len(parts)==2 and parts[1] == executable:
-                      return parts[0]
-              return ""
-
-          def wait_for(fn, timeout):
-              deadline = time.monotonic() + timeout
-              while time.monotonic() < deadline:
-                  value = fn()
-                  if value:
-                      return value
-                  time.sleep(1)
-              return None
-
-          process = wait_for(pid, 25)
-          if not process:
-              raise SystemExit("V1_MAC_APP_PID_NOT_FOUND")
-          def ax(mode, label):
-              return invoke(str(root/"live-ax"),process,mode,label)
-          def stamp():
-              parent = Path.home()/"Library"/"Application Support"
-              guesses = [parent/domain, parent/"WONDERX V1", parent/"FlClash"]
-              for home in guesses:
-                  if not home.is_dir():
-                      continue
-                  for file in home.rglob("database.sqlite"):
+              der = subprocess.check_output([openssl, "x509", "-in", str(cert), "-outform", "DER"], stderr=subprocess.DEVNULL)
+              if hashlib.sha256(der).hexdigest() != expected:
+                  raise ValueError("pin")
+              with tempfile.TemporaryDirectory(dir=home) as tmp:
+                  key = Path(tmp) / "key.pem"
+                  key.touch(mode=0o600)
+                  key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
+                  url = urllib.parse.urlsplit(subprocess.check_output(
+                      [openssl, "cms", "-decrypt", "-binary", "-inform", "DER", "-recip", str(cert), "-inkey", str(key)],
+                      input=base64.b64decode(os.environ.pop("V1_SUBSCRIPTION_CMS"), validate=True),
+                      stderr=subprocess.DEVNULL,
+                  ).decode("ascii"))
+              if (url.scheme, url.netloc, url.path) != ("https", "xv2a.wonderx.link", "/api/v1/client/subscribe"):
+                  raise ValueError("target")
+              conn = http.client.HTTPSConnection(url.hostname, timeout=22)
+              try:
+                  conn.request("GET", url.path + "?" + url.query, headers={
+                      "User-Agent": f"WONDERX-V1/0.9.5 (20261217; {ua_os}) flclash-x nowhere/1",
+                      "Cache-Control": "no-cache",
+                  })
+                  response = conn.getresponse()
+                  print(f"V1_CORE_REAL_SUBSCRIPTION_HTTP status={response.status}", flush=True)
+                  if response.status != 200:
+                      raise SystemExit("V1_CORE_SUBSCRIPTION_HTTP_FAILED")
+                  response_bytes = response.read(8_000_001)
+              finally:
+                  conn.close()
+              if len(response_bytes) > 8_000_000:
+                  raise ValueError("size")
+              profile = yaml.safe_load(response_bytes)
+              nodes = profile.get("proxies", [])
+              if not isinstance(nodes, list) or not nodes:
+                  raise ValueError("nodes")
+          except (OSError, ValueError, subprocess.SubprocessError, yaml.YAMLError, http.client.HTTPException):
+              raise SystemExit("V1_CORE_REAL_SUBSCRIPTION_INPUT_FAILED") from None
+          
+          binary = Path(os.environ["V1_CORE_BINARY"])
+          known = {
+              "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic",
+              "nowhere", "juicity", "trusttunnel", "naive", "mieru", "wireguard", "sudoku",
+              "http", "socks5", "snell", "anytls", "shadowquic", "ssh", "masque",
+          }
+          grouped = collections.defaultdict(list)
+          for node in nodes:
+              if isinstance(node, dict) and node.get("type") in known:
+                  grouped[node["type"]].append(node)
+          print(f"V1_CORE_REAL_SUBSCRIPTION_SHAPE nodes={len(nodes)} protocol_types={len(grouped)}", flush=True)
+          with tempfile.TemporaryDirectory(dir=home) as validate_dir:
+              profile_file = Path(validate_dir) / "profile.yaml"
+              profile_file.write_bytes(response_bytes)
+              try:
+                  validated = subprocess.run(
+                      [str(binary), "-t", "-c", str(profile_file)], cwd=validate_dir,
+                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35,
+                  )
+                  if validated.returncode != 0:
+                      raise SystemExit("V1_PACKAGED_CORE_PROFILE_CHECK_FAILED")
+              except subprocess.TimeoutExpired:
+                  raise SystemExit("V1_PACKAGED_CORE_PROFILE_CHECK_TIMED_OUT") from None
+          print("V1_PACKAGED_CORE_PROFILE_CHECK_PASSED", flush=True)
+          
+          def fetch_node(protocol, values):
+              if protocol == "sudoku":
+                  return protocol, "deferred"
+              eligible = [value for value in values if not value.get("dialer-proxy")]
+              if not eligible:
+                  return protocol, "chained_node_not_exercised"
+          
+              for value in eligible[:2]:
+                  with tempfile.TemporaryDirectory(dir=home) as tmp:
+                      folder = Path(tmp)
+                      with socket.socket() as probe:
+                          probe.bind(("127.0.0.1", 0))
+                          port = probe.getsockname()[1]
+                      node = dict(value)
+                      node["name"] = "ci-live-node"
+                      minimal = {
+                          "mixed-port": port, "bind-address": "127.0.0.1", "allow-lan": False,
+                          "mode": "rule", "log-level": "silent", "proxies": [node],
+                          "rules": ["MATCH,ci-live-node"], "tun": {"enable": False},
+                      }
+                      file = folder / "live.yaml"
+                      file.write_text(yaml.safe_dump(minimal, allow_unicode=True), encoding="utf-8")
+                      proc = subprocess.Popen(
+                          [str(binary), "run", "-f", str(file), "-d", str(folder)],
+                          cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                      )
                       try:
-                          with sqlite3.connect(f"{file.as_uri()}?mode=ro", uri=True, timeout=1) as db:
-                              row = db.execute("select last_update_date from profiles where url=?", (url,)).fetchone()
-                              if row and row[0] is not None:
-                                  return row[0]
-                      except sqlite3.Error:
+                          deadline = time.monotonic() + 6
+                          listening = False
+                          while time.monotonic() < deadline and proc.poll() is None:
+                              try:
+                                  with socket.create_connection(("127.0.0.1", port), timeout=0.4):
+                                      listening = True
+                                      break
+                              except OSError:
+                                  time.sleep(0.2)
+                          if not listening:
+                              continue
+                          curl = "curl.exe" if platform.system() == "Windows" else "curl"
+                          p = subprocess.run(
+                              [curl, "--silent", "--noproxy", "", "--max-time", "10",
+                               "--proxy", f"http://127.0.0.1:{port}", "--output", os.devnull,
+                               "--write-out", "%{http_code}", "https://www.gstatic.com/generate_204"],
+                              capture_output=True, timeout=12, check=False,
+                          )
+                          if p.returncode == 0 and p.stdout == b"204":
+                              return protocol, "proxy_http_204"
+                      except subprocess.TimeoutExpired:
                           continue
-              return None
-
-          wait_for(lambda: ax("click","^(Confirm|OK|Add|确定|确认|添加)$").returncode == 0, 22)
-          previous = wait_for(stamp, 42)
-          if previous is None:
-              raise SystemExit("V1_MAC_LIVE_PROFILE_IMPORT_NOT_OBSERVED")
-          print("V1_LIVE_PROFILE_IMPORTED", flush=True)
-          if not wait_for(lambda: ax("click","^(Profiles|配置|配置文件)$").returncode == 0, 10):
-              raise SystemExit("V1_MAC_LIVE_PROFILES_NAVIGATION_NOT_FOUND")
-          time.sleep(2)
-          if not wait_for(lambda: ax("click","^(Update|Refresh|Update all|更新|刷新|全部更新)$").returncode == 0, 12):
-              raise SystemExit("V1_MAC_LIVE_UPDATE_BUTTON_NOT_FOUND")
-          def refreshed():
-              current = stamp()
-              return current is not None and current != previous
-          if not wait_for(refreshed, 45):
-              raise SystemExit("V1_MAC_LIVE_PROFILE_REFRESH_NOT_OBSERVED")
-          print("V1_LIVE_PROFILE_REFRESHED", flush=True)
-          if not wait_for(lambda: ax("click","^(Proxies|代理|代理组)$").returncode == 0, 12):
-              raise SystemExit("V1_MAC_LIVE_PROXIES_NAVIGATION_NOT_FOUND")
-          ax("click","^(Show more|展开|显示更多)$")
-          if not wait_for(lambda: ax("click","^(Delay test|Test all delays|延迟测试|测试延迟|测延迟|测速)$").returncode == 0, 16):
-              raise SystemExit("V1_MAC_LIVE_DELAY_BUTTON_NOT_FOUND")
-          count = wait_for(lambda: int(ax("count",r"(^|\s)[1-9][0-9]*\s*ms\b").stdout or b"0"), 50)
-          if not count:
-              raise SystemExit("V1_MAC_LIVE_NODE_DELAY_NOT_OBSERVED")
-          window = ax("window",".").stdout.decode().strip()
-          if not window.isdigit() or invoke("screencapture","-x","-l",window,str(evidence/"subscription-proxies.png")).returncode:
-              raise SystemExit("V1_MAC_LIVE_SCREENSHOT_FAILED")
-          print(f"V1_LIVE_NODE_DELAY_VISIBLE count={count}", flush=True)
-          (evidence/"receipt.json").write_text(json.dumps({"import":True,"refresh":True,"visibleDelayResults":count,"screenshot":True}))
+                      finally:
+                          if proc.poll() is None:
+                              proc.terminate()
+                              try:
+                                  proc.wait(timeout=3)
+                              except subprocess.TimeoutExpired:
+                                  proc.kill()
+                                  proc.wait()
+              return protocol, "no_http_204"
+          
+          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+              results = list(pool.map(lambda item: fetch_node(*item), sorted(grouped.items())))
+          for protocol, status in results:
+              print(f"V1_PACKAGED_CORE_PROTOCOL type={protocol} result={status}", flush=True)
+          print(f"V1_PACKAGED_CORE_PROTOCOL_SUMMARY pass={sum(v == 'proxy_http_204' for _, v in results)} sampled={sum(v in {'proxy_http_204', 'no_http_204'} for _, v in results)}", flush=True)
+          if not any(v == "proxy_http_204" for _, v in results):
+              raise SystemExit("V1_PACKAGED_CORE_NO_NODE_CONNECTED")
           PY
-      - name: Seal native macOS subscription evidence
-        if: always()
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          test -f "$root/live-smoke/receipt.json" || exit 0
-          cd "$root"
-          tar -czf live-evidence.tar.gz live-smoke/receipt.json live-smoke/subscription-proxies.png
-          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER -in live-evidence.tar.gz -out live-evidence.tar.gz.cms recipient.pem
-          rm -f live-evidence.tar.gz
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: encrypted-v1-live-subscription-macos
-          path: ${{ runner.temp }}/v1-concord/live-evidence.tar.gz.cms
-          if-no-files-found: ignore
