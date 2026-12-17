@@ -13,7 +13,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: a03b74b04536b1bf4ddec7e6eb481dd4ef1523d5
+      PATCH_SHA: eda162b97788d9d1e9ef1b24029febdd0923ab26
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Fetch exact source and setup script
@@ -56,7 +56,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: a03b74b04536b1bf4ddec7e6eb481dd4ef1523d5
+      PATCH_SHA: eda162b97788d9d1e9ef1b24029febdd0923ab26
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Fetch exact private source
@@ -94,7 +94,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: a03b74b04536b1bf4ddec7e6eb481dd4ef1523d5
+      PATCH_SHA: eda162b97788d9d1e9ef1b24029febdd0923ab26
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Exact private commits
