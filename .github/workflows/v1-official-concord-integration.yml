@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-windows-native-r3-20261217]
+    branches: [review/v1-concord-frozen-windows-20261217]
 permissions:
   contents: read
 concurrency:
@@ -17,11 +17,9 @@ jobs:
       github.run_attempt == 1 &&
       github.sha == vars.V1_CONCORD_INTEGRATION_SHA
     environment: v1-public-encrypted-build
-    runs-on: windows-2022
-    timeout-minutes: 90
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     env:
-      PYTHONUTF8: '1'
-      PYTHONIOENCODING: utf-8
       V1_BASE: ffec41127ea4e73566417a64aaa202d45935b17f
       V1_UA_SOURCE: af1a8c327e5e8ac56409f2b5e441da0866a10c4c
       UPSTREAM_BASE: deba70d80d2af509171f9c6465de9d14719f0399
@@ -40,16 +38,14 @@ jobs:
           test "${RUNNER_DEBUG:-0}" != 1
           test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
           stage="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$stage"
+          mkdir -m 700 "$stage"
           printf '%s' "$RECIPIENT_PEM_B64" | base64 --decode >"$stage/recipient.pem"
           fingerprint=$(openssl x509 -in "$stage/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
           test "$fingerprint" = "$RECIPIENT_SHA"
           printf test | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out /dev/null "$stage/recipient.pem" 2>/dev/null
-          mkdir -p "$stage/source"
+          mkdir -m 700 "$stage/source"
           cd "$stage/source"
           git init --quiet
-          git config core.longpaths true
-          git config core.autocrlf false
           if ! git fetch --quiet --no-tags --depth=1 https://github.com/concord-net/FlClash.git \
             refs/tags/v0.9.5:refs/wonderx/upstream/095 refs/tags/v0.9.6:refs/wonderx/upstream/096 \
             >"$stage/public-fetch.log" 2>&1; then
@@ -72,25 +68,11 @@ jobs:
           fi
           test "$(git rev-parse refs/wonderx/private/base)" = "$V1_BASE"
           test "$(git rev-parse refs/wonderx/private/ua)" = "$V1_UA_SOURCE"
-      - name: Set up native Windows tools
-        shell: bash
-        run: |
-          git config --global core.longpaths true
-          choco install nasm --no-progress -y >"$RUNNER_TEMP/concord-nasm.log" 2>&1
-          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
-          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
-          rustup toolchain install 1.100.0 --profile minimal >"$RUNNER_TEMP/concord-rust-install.log" 2>&1
-          rustup toolchain install 1.99.0 --profile minimal >>"$RUNNER_TEMP/concord-rust-install.log" 2>&1
-          rustup default 1.100.0 >>"$RUNNER_TEMP/concord-rust-install.log" 2>&1
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
-        with:
-          go-version: '1.27.3'
-          cache: false
       - name: Set up the pinned Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
           flutter-version: '3.50.2'
-          channel: master
+          channel: stable
           cache: false
       - name: Integrate Concord layout and settle mechanical conflicts
         shell: bash
@@ -148,7 +130,7 @@ jobs:
             git restore -SW --source="$theirs" -- lib/database/migration.dart lib/database/migration_legacy.dart build_config.yaml windows/CMakeLists.txt
             git restore -SW --source="$ours" -- windows/packaging/exe/make_config.yaml
             git rm -q -f --ignore-unmatch -- lib/common/migration.dart
-            V1_OURS="$ours" python - <<'PY'
+            V1_OURS="$ours" python3 - <<'PY'
           import os
           from pathlib import Path
           import subprocess
@@ -219,7 +201,7 @@ jobs:
             echo '::error::CONCORD_NATIVE_UPSTREAM_RESTORE_FAILED'
             exit 1
           fi
-          if ! python - >"$RUNNER_TEMP/concord-native-overlay.log" 2>&1 <<'PY'
+          if ! python3 - >"$RUNNER_TEMP/concord-native-overlay.log" 2>&1 <<'PY'
           from pathlib import Path
           import plistlib
 
@@ -273,7 +255,7 @@ jobs:
             echo '::error::CONCORD_POLICY_BASE_RESTORE_FAILED'
             exit 1
           fi
-          if ! V1_OURS="$ours" python - >"$RUNNER_TEMP/concord-policy.log" 2>&1 <<'PY'
+          if ! V1_OURS="$ours" python3 - >"$RUNNER_TEMP/concord-policy.log" 2>&1 <<'PY'
           import os
           from pathlib import Path
           import re
@@ -325,11 +307,6 @@ jobs:
           proxy.write_text(text)
           PY
           then
-            if grep -qE 'Unicode(Decode|Encode)Error' "$RUNNER_TEMP/concord-policy.log"; then
-              echo CONCORD_WINDOWS_POLICY_UNICODE_FAILURE
-            elif grep -q 'unexpected pinned source layout' "$RUNNER_TEMP/concord-policy.log"; then
-              echo CONCORD_WINDOWS_POLICY_ANCHOR_FAILURE
-            fi
             echo '::error::CONCORD_POLICY_SOURCE_RECONCILIATION_FAILED'
             exit 1
           fi
@@ -350,7 +327,7 @@ jobs:
             echo '::error::CONCORD_HELPER_SOURCE_RESTORE_FAILED'
             exit 1
           fi
-          if ! python - >"$RUNNER_TEMP/concord-helper-policy.log" 2>&1 <<'PY'
+          if ! python3 - >"$RUNNER_TEMP/concord-helper-policy.log" 2>&1 <<'PY'
           from pathlib import Path
 
           old_name = "FlClashHelperService"
@@ -389,7 +366,7 @@ jobs:
             exit 1
           fi
           git restore --worktree --source="$theirs" -- lib/common/request.dart
-          if ! python - >"$RUNNER_TEMP/concord-import-policy.log" 2>&1 <<'PY'
+          if ! python3 - >"$RUNNER_TEMP/concord-import-policy.log" 2>&1 <<'PY'
           from pathlib import Path
 
           def update(name, choices):
@@ -459,7 +436,7 @@ jobs:
             echo '::error::CONCORD_UPDATE_INPUT_RESTORE_FAILED'
             exit 1
           fi
-          if ! V1_OURS="$ours" UPSTREAM_SIDE="$theirs" python - >"$RUNNER_TEMP/concord-update.log" 2>&1 <<'PY'
+          if ! V1_OURS="$ours" UPSTREAM_SIDE="$theirs" python3 - >"$RUNNER_TEMP/concord-update.log" 2>&1 <<'PY'
           import os
           from pathlib import Path
           import subprocess
@@ -521,7 +498,7 @@ jobs:
             echo '::error::CONCORD_BACKUP_UI_BASE_RESTORE_FAILED'
             exit 1
           fi
-          if ! python - >"$RUNNER_TEMP/concord-backup-ui.log" 2>&1 <<'PY'
+          if ! python3 - >"$RUNNER_TEMP/concord-backup-ui.log" 2>&1 <<'PY'
           from pathlib import Path
 
           def patch(path, replacements):
@@ -573,7 +550,7 @@ jobs:
             echo '::error::CONCORD_LIFECYCLE_SOURCE_RESTORE_FAILED'
             exit 1
           fi
-          if ! python - >"$RUNNER_TEMP/concord-lifecycle.log" 2>&1 <<'PY'
+          if ! python3 - >"$RUNNER_TEMP/concord-lifecycle.log" 2>&1 <<'PY'
           import json
           from pathlib import Path
 
@@ -631,7 +608,7 @@ jobs:
             echo '::error::CONCORD_DASHBOARD_SOURCE_RESTORE_FAILED'
             exit 1
           fi
-          if ! V1_OURS="$ours" python - >"$RUNNER_TEMP/concord-dashboard.log" 2>&1 <<'PY'
+          if ! V1_OURS="$ours" python3 - >"$RUNNER_TEMP/concord-dashboard.log" 2>&1 <<'PY'
           import os
           from pathlib import Path
           import subprocess
@@ -737,7 +714,7 @@ jobs:
             lib/views/dashboard/widgets/proxy_groups.dart lib/views/dashboard/widgets/traffic.dart
           echo CONCORD_DASHBOARD_NODE_VIEW_AND_SCHEMA_BASELINE_PREPARED
           # Reconcile the remaining consumers with the merged Flutter and Concord interfaces.
-          if ! python - >"$RUNNER_TEMP/concord-analyzer-fix.log" 2>&1 <<'PY'
+          if ! python3 - >"$RUNNER_TEMP/concord-analyzer-fix.log" 2>&1 <<'PY'
           from pathlib import Path
 
           def edits(path, replacements):
@@ -816,7 +793,7 @@ jobs:
             lib/views/dashboard/widgets/proxy_groups.dart
           echo CONCORD_REMAINING_INTERFACE_REFERENCES_RECONCILED
           # Merge translation source by key and keep unresolved key collisions gated.
-          python - <<'PY'
+          python3 - <<'PY'
           import json
           import subprocess
           from pathlib import Path
@@ -926,7 +903,7 @@ jobs:
           echo CONCORD_FLUTTER_DEPENDENCIES_RESOLVED
           result=0
           flutter analyze --no-fatal-infos --no-fatal-warnings >"$RUNNER_TEMP/concord-analyze.log" 2>&1 || result=$?
-          python - "$RUNNER_TEMP/concord-analyze.log" <<'PY'
+          python3 - "$RUNNER_TEMP/concord-analyze.log" <<'PY'
           import collections
           import os
           import re
@@ -968,6 +945,121 @@ jobs:
           PY
           test "$result" -eq 0
           echo CONCORD_FLUTTER_ANALYZE_PASSED
+      - name: Freeze and encrypt the validated source snapshot
+        shell: bash
+        env:
+          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/v1-concord"
+          printf '%s' "$TRANSFER_CERT" | base64 --decode >"$stage/windows-transfer.pem"
+          fingerprint=$(openssl x509 -in "$stage/windows-transfer.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$fingerprint" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
+          cd "$stage/source"
+          for repo_path in . concord plugins/prism_ui; do
+            if git -C "$repo_path" config --local --name-only --get-regexp '^(http\..*extraheader|credential\.|remote\.)' >/dev/null; then
+              echo '::error::SOURCE_SNAPSHOT_CREDENTIAL_SETTINGS_PRESENT'
+              exit 1
+            fi
+          done
+          test -z "$(git ls-files -u)"
+          git merge --quit
+          git add -u
+          tree=$(git write-tree)
+          commit=$(git commit-tree "$tree" -p HEAD -m 'Assembled WONDERX Concord Windows source')
+          git reset --soft "$commit"
+          printf '%s\n' "$commit" >"$stage/source.sha"
+          mkdir -p "$stage/frozen"
+          cd "$stage"
+          tar --exclude=source/.dart_tool --exclude=source/build --exclude=source/dist -czf - source source.sha |
+            openssl cms -encrypt -binary -aes-256-gcm -outform DER -out "$stage/frozen/windows-source.tar.gz.cms" "$stage/windows-transfer.pem"
+          test -s "$stage/frozen/windows-source.tar.gz.cms"
+          printf 'CONCORD_FROZEN_SOURCE_SHA %s\n' "$commit"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: sealed-concord-windows-source
+          path: ${{ runner.temp }}/v1-concord/frozen/windows-source.tar.gz.cms
+          if-no-files-found: error
+          retention-days: 1
+  windows:
+    needs: integrate
+    if: >-
+      needs.integrate.result == 'success' &&
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event.repository.private == false &&
+      github.actor == github.repository_owner &&
+      github.run_attempt == 1 &&
+      github.sha == vars.V1_CONCORD_INTEGRATION_SHA
+    environment: v1-public-encrypted-build
+    runs-on: windows-2022
+    timeout-minutes: 85
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sealed-concord-windows-source
+          path: ${{ runner.temp }}/v1-transfer
+      - name: Verify the recipients and decrypt the authenticated source snapshot
+        shell: bash
+        env:
+          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
+          TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
+          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
+          stage="$RUNNER_TEMP/v1-concord"
+          mkdir -p "$stage"
+          git config --global core.longpaths true
+          printf '%s' "$RECIPIENT_PEM_B64" | base64 --decode >"$stage/recipient.pem"
+          actual=$(openssl x509 -in "$stage/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$RECIPIENT_SHA"
+          printf '%s' "$TRANSFER_CERT" | base64 --decode >"$stage/windows-transfer.pem"
+          actual=$(openssl x509 -in "$stage/windows-transfer.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
+          trap 'rm -f "$stage/windows-key.pem" "$stage/transfer.tar.gz"' EXIT
+          printf '%s\n' "$TRANSFER_KEY" >"$stage/windows-key.pem"
+          unset TRANSFER_KEY
+          if ! openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/v1-transfer/windows-source.tar.gz.cms" \
+            -recip "$stage/windows-transfer.pem" -inkey "$stage/windows-key.pem" -out "$stage/transfer.tar.gz" \
+            >"$RUNNER_TEMP/concord-transfer-open.log" 2>&1; then
+            echo '::error::CONCORD_AUTHENTICATED_SOURCE_TRANSFER_FAILED'
+            exit 1
+          fi
+          rm -f "$stage/windows-key.pem"
+          if ! tar -xzf "$stage/transfer.tar.gz" -C "$stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
+            echo '::error::CONCORD_WINDOWS_SOURCE_UNPACK_FAILED'
+            exit 1
+          fi
+          cd "$stage/source"
+          git config core.autocrlf false
+          test "$(git rev-parse HEAD)" = "$(cat "$stage/source.sha")"
+          test "$(git -C concord rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+          test "$(git -C plugins/prism_ui rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
+          printf 'CONCORD_WINDOWS_FROZEN_SOURCE_VERIFIED %s\n' "$(cat "$stage/source.sha")"
+      - name: Set up native Windows tools
+        shell: bash
+        run: |
+          git config --global core.longpaths true
+          choco install nasm --no-progress -y >"$RUNNER_TEMP/concord-nasm.log" 2>&1
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+          rustup toolchain install 1.100.0 --profile minimal >"$RUNNER_TEMP/concord-rust-install.log" 2>&1
+          rustup toolchain install 1.99.0 --profile minimal >>"$RUNNER_TEMP/concord-rust-install.log" 2>&1
+          rustup default 1.100.0 >>"$RUNNER_TEMP/concord-rust-install.log" 2>&1
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Set up the pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: master
+          cache: false
       - name: Compile and package the Windows x64 integration
         shell: bash
         run: |
@@ -975,10 +1067,6 @@ jobs:
           ca=concord/assets/ca-certificates.crt
           curl -fsSL --retry 3 -o "$ca" https://curl.se/ca/cacert-2026-09-25.pem
           printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 "$ca" | sha256sum -c -
-          git add -u
-          tree=$(git write-tree)
-          commit=$(git commit-tree "$tree" -p HEAD -m 'Assembled WONDERX Concord runtime preview')
-          git reset --soft "$commit"
           result=0
           dart tool/package.dart windows --arch amd64 --targets exe,zip >"$RUNNER_TEMP/concord-windows-package.log" 2>&1 || result=$?
           if [ "$result" -ne 0 ]; then
