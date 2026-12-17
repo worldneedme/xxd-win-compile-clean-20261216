@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-frozen-windows-20261217]
+    branches: [review/v1-concord-frozen-windows-r2-20261217]
 permissions:
   contents: read
 concurrency:
@@ -1030,7 +1030,17 @@ jobs:
             exit 1
           fi
           rm -f "$stage/windows-key.pem"
-          if ! tar -xzf "$stage/transfer.tar.gz" -C "$stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
+          posix_stage=$(cygpath -u "$stage")
+          if ! tar --no-same-owner --no-same-permissions -xzf "$posix_stage/transfer.tar.gz" -C "$posix_stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
+            if grep -qiE 'symbolic link|symlink' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_SYMLINK_FAILURE
+            elif grep -qiE 'permission denied|access is denied' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_PERMISSIONS_FAILURE
+            elif grep -qiE 'file name too long|filename.*too long' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_LONG_PATH_FAILURE
+            elif grep -qiE 'resolve|rmt|remote host|connection refused' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_PATH_INTERPRETATION_FAILURE
+            fi
             echo '::error::CONCORD_WINDOWS_SOURCE_UNPACK_FAILED'
             exit 1
           fi
@@ -1168,7 +1178,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          root="$RUNNER_TEMP/v1-concord"
+          root=$(cygpath -u "$RUNNER_TEMP")/v1-concord
           test -f "$root/recipient.pem" || exit 0
           if ! compgen -G "$root/source/dist/*.exe" >/dev/null; then exit 0; fi
           mkdir -p "$root/sealed" "$root/x64-smoke"
