@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-frozen-windows-r4-20261217]
+    branches: [review/v1-concord-frozen-windows-r5-20261217]
 permissions:
   contents: read
 concurrency:
@@ -1117,8 +1117,19 @@ jobs:
           ca=concord/assets/ca-certificates.crt
           curl -fsSL --retry 3 -o "$ca" https://curl.se/ca/cacert-2026-09-25.pem
           printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 "$ca" | sha256sum -c -
+          args=(windows --arch amd64 --targets exe,zip --tag v0.9.6-pre.2)
+          if ! dart tool/package.dart "${args[@]}" --dry-run >"$RUNNER_TEMP/concord-windows-package-plan.log" 2>&1; then
+            if grep -qiE 'not a release version|neither.*pre' "$RUNNER_TEMP/concord-windows-package-plan.log"; then
+              echo CONCORD_WINDOWS_PACKAGE_PLAN_VERSION_CONTRACT
+            elif grep -qiE 'format(exception)?|option|argument' "$RUNNER_TEMP/concord-windows-package-plan.log"; then
+              echo CONCORD_WINDOWS_PACKAGE_PLAN_ARGUMENT_CONTRACT
+            fi
+            echo '::error::CONCORD_WINDOWS_PACKAGE_PLAN_FAILED'
+            exit 1
+          fi
+          echo CONCORD_WINDOWS_PACKAGE_PLAN_VERIFIED
           result=0
-          dart tool/package.dart windows --arch amd64 --targets exe,zip >"$RUNNER_TEMP/concord-windows-package.log" 2>&1 || result=$?
+          dart tool/package.dart "${args[@]}" >"$RUNNER_TEMP/concord-windows-package.log" 2>&1 || result=$?
           if [ "$result" -ne 0 ]; then
             python - "$RUNNER_TEMP/concord-windows-package.log" <<'PY'
           import collections
@@ -1126,6 +1137,8 @@ jobs:
           from pathlib import Path
 
           markers = {
+              "DART_EXCEPTION": ("unhandled exception", "formatexception", "argumenterror", "process exception", "packageerror"),
+              "VERSION": ("not a release version", "invalid version", "not a supported version", "build-name"),
               "RUSTUP": ("rustup", "toolchain"),
               "CARGO": ("cargo", "could not compile"),
               "LINKER": ("link.exe", "undefined symbol", "error lnk"),
