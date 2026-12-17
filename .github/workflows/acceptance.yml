@@ -11,12 +11,12 @@ jobs:
     permissions: {actions: read, contents: read}
     env:
       SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN || secrets.DANGERX_READ_KEY }}
     steps:
       - uses: actions/checkout@v4
       - uses: dawidd6/action-download-artifact@v6
         with:
-          github_token: ${{ secrets.PUBLISH_TOKEN }}
+          github_token: ${{ secrets.PUBLISH_TOKEN || secrets.DANGERX_READ_KEY }}
           workflow: v1-official-concord-integration.yml
           run_id: ${{ inputs.source_run }}
           name: wonderx-v1-096-win11-x64
