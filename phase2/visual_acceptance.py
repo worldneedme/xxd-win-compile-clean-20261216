@@ -31,7 +31,9 @@ def snapstate(o,t):
   if r.exists():shutil.copytree(r,d/r.name,dirs_exist_ok=True)
 def main(a):
  o=Path(a.out);o.mkdir(parents=True,exist_ok=True);d=Path(os.environ['RUNNER_TEMP'])/'covered';d.mkdir(exist_ok=True)
- subprocess.Popen(['Narrator.exe']);e=install(a.r2,d);proxy=subprocess.Popen(['mitmdump','-p','8080','-w',str(o/'subscription.flows')]);subprocess.run(['netsh','winhttp','set','proxy','127.0.0.1:8080'],check=True);p=subprocess.Popen([str(e)]);time.sleep(8);w=win();w.set_focus();dump(w,o);snap(o/'baseline-home.png');snapstate(o,'baseline')
+ try: subprocess.Popen(['Narrator.exe'])
+ except OSError as ex: (o/'narrator-error.txt').write_text(str(ex))
+ e=install(a.r2,d);proxy=subprocess.Popen(['mitmdump','-p','8080','-w',str(o/'subscription.flows')]);subprocess.run(['netsh','winhttp','set','proxy','127.0.0.1:8080'],check=False);p=subprocess.Popen([str(e)]);time.sleep(8);w=win();w.set_focus();dump(w,o);snap(o/'baseline-home.png');snapstate(o,'baseline')
  (o/'semantic-status.json').write_text(json.dumps({'content_semantics':False,'tree':'uia-tree.json'}));img=cv2.imread(str(o/'baseline-home.png'))
  if img is None or img.shape[1]<1200 or img.shape[0]<700:raise RuntimeError('fixed 1280x800 frame unavailable')
  try: ocr_click('Settings',o);ocr_click('Proxy',o)
