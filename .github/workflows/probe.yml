@@ -17,7 +17,7 @@ jobs:
         run: python -m pip install --disable-pip-version-check pywinauto pillow
       - shell: pwsh
         run: |
-          $ErrorActionPreference='Stop'; $rel=(gh api repos/worldneedme/xxd-build/releases/tags/wonderx-v1-0.9.5-nowhere-ui-20261127-r2|ConvertFrom-Json); $asset=$rel.assets|Where-Object name -like '*windows-amd64-setup.exe'|Select-Object -First 1; Invoke-WebRequest $asset.browser_download_url -OutFile (Join-Path $env:RUNNER_TEMP 'r2.exe')
+          $ErrorActionPreference='Stop'; Invoke-WebRequest 'https://github.com/worldneedme/xxd-build/releases/download/wonderx-v1-0.9.5-nowhere-ui-20261127-r2/fl_clash-0.9.5-windows-amd64-setup.exe' -OutFile (Join-Path $env:RUNNER_TEMP 'r2.exe')
           $i=(Join-Path $env:RUNNER_TEMP 'r2.exe'); $d=Join-Path $env:RUNNER_TEMP 'r2-probe'; New-Item -ItemType Directory -Force $d|Out-Null
           Start-Process $i -ArgumentList @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR='+$d)) -Wait
           $e=(Get-ChildItem $d -Recurse -Filter 'WONDERX-V1.exe'|Select-Object -First 1).FullName; if(-not $e){throw 'r2 exe missing'}; Start-Process $e
