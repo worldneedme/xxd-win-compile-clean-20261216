@@ -1,12 +1,12 @@
-name: WONDERX V1 guarded Concord integration
+name: V1 live subscription native macOS smoke
 on:
   push:
-    branches: [review/v1-concord-macos-arm-archive-20261217]
+    branches: [review/v1-live-subscription-macos-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: wonderx-v1-concord-macos-arm-recovery
+  group: v1-live-subscription-macos
   cancel-in-progress: true
 jobs:
   platform:
@@ -16,7 +16,7 @@ jobs:
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_MACOS_ARM_RECOVERY_SHA
+      github.sha == vars.V1_LIVE_SUBSCRIPTION_MACOS_SHA
     environment: v1-public-encrypted-build
     runs-on: ${{ matrix.os }}
     timeout-minutes: 85
@@ -35,25 +35,6 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     steps:
-      - name: Fetch and verify exact 0.9.5 r2 install base
-        shell: bash
-        env:
-          BASELINE_ASSET: ${{ secrets[matrix.baseline_secret] }}
-          BASELINE_SHA: ${{ matrix.baseline_sha }}
-          EXTENSION: ${{ matrix.extension }}
-        run: |
-          set -euo pipefail
-          test -n "$BASELINE_ASSET"
-          root="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$root"
-          if ! curl -fsS --retry 2 --max-time 180 --proto '=https' \
-              -o "$root/baseline.$EXTENSION" -- "$BASELINE_ASSET" >"$RUNNER_TEMP/concord-baseline-download.log" 2>&1; then
-            echo '::error::V1_BASELINE_DOWNLOAD_FAILED'
-            exit 1
-          fi
-          unset BASELINE_ASSET
-          printf '%s  %s\n' "$BASELINE_SHA" "$root/baseline.$EXTENSION" | shasum -a 256 -c - >/dev/null
-          echo V1_BASELINE_PACKAGE_VERIFIED
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: sealed-concord-windows-source
@@ -240,175 +221,231 @@ jobs:
           shasum -a 256 "${packages[0]}" >"$root/candidate.sha256"
           printf '%s\n' "$PWD/${packages[0]}" >"$root/candidate.path"
           echo V1_NATIVE_PACKAGE_READY
-      - name: Run three native macOS baseline and candidate upgrade checks
-        if: matrix.platform == 'macos'
+      - name: Seal the compiled DMG for smoke-only retries
         shell: bash
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/v1-concord"
-          script="$root/v1_macos_upgrade_smoke.py"
-          curl -fsSL --retry 2 -o "$script" https://raw.githubusercontent.com/worldneedme/xxd-win-compile-clean-20261216/d99b60db245bb0644a5c28304e938d49bf01052c/.github/scripts/v1_macos_upgrade_smoke.py
-          printf '%s  %s\n' 4c9f8c750331363920a60c222c8be07962d0ea33364492dbb423551008b338da "$script" | shasum -a 256 -c - >/dev/null
-          export FLCLASH_CI_SMOKE=1 FLCLASH_ACCEPT_DISCLAIMER=1
-          if ! python3 "$script" "$root/baseline.dmg" "$(cat "$root/candidate.path")" "$root/upgrade-smoke" >"$RUNNER_TEMP/concord-macos-upgrade.log" 2>&1; then
-            grep -E '^SMOKE_[A-Z_]+(=-?[0-9]+)?$' "$RUNNER_TEMP/concord-macos-upgrade.log" | tail -10 || true
-            echo '::error::V1_MACOS_UPGRADE_SMOKE_FAILED'
-            exit 1
-          fi
-          test "$(find "$root/upgrade-smoke" -name receipt.json | wc -l | tr -d ' ')" = 3
-          test "$(find "$root/upgrade-smoke" -name '*.png' | wc -l | tr -d ' ')" = 6
-          echo 'V1_UPGRADE_SMOKE_COMPLETE rounds=3 screenshots=6 fixture=preferences_only'
-      - name: Verify Android artifact identity and prepare runtime signing
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          candidate=$(cat "$root/candidate.path")
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -print | sort -V | tail -1)
-          aapt=$(dirname "$signer")/aapt
-          test -x "$signer"
-          test -x "$aapt"
-          baseline_id=$("$aapt" dump badging "$root/baseline.apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          candidate_id=$("$aapt" dump badging "$candidate" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
-          test -n "$candidate_id"
-          test "$baseline_id" = "$candidate_id"
-          printf '%s\n' "$candidate_id" >"$root/app-id"
-          "$aapt" dump badging "$candidate" | grep -qE "^native-code: .*'arm64-v8a'"
-          if ! "$signer" verify "$candidate"; then
-            keytool -genkeypair -keystore "$root/qa-signing.jks" -storepass android -keypass android \
-              -alias v1-qa -dname 'CN=WONDERX V1 QA' -keyalg RSA -keysize 2048 -validity 30 >"$RUNNER_TEMP/concord-android-keytool.log" 2>&1
-            mv "$candidate" "$root/unsigned.apk"
-            "$signer" sign --ks "$root/qa-signing.jks" --ks-pass pass:android --key-pass pass:android \
-              --out "$candidate" "$root/unsigned.apk"
-            rm -f "$root/qa-signing.jks" "$root/unsigned.apk" "$candidate.idsig"
-          fi
-          signer_sha() {
-            "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
-          }
-          baseline_sha=$(signer_sha "$root/baseline.apk")
-          candidate_sha=$(signer_sha "$candidate")
-          test -n "$baseline_sha"
-          test -n "$candidate_sha"
-          if [ "$baseline_sha" = "$candidate_sha" ]; then
-            echo cover >"$root/android-mode"
-          else
-            echo clean >"$root/android-mode"
-          fi
-          shasum -a 256 "$candidate" >"$root/candidate.sha256"
-          echo "V1_ANDROID_INSTALL_MODE=$(cat "$root/android-mode")"
-      - name: Enable the hosted Android emulator accelerator
-        if: matrix.platform == 'android'
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | \
-            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          test -r /dev/kvm && test -w /dev/kvm
-      - name: Exercise the ARM64 APK in the hosted Android emulator
-        if: matrix.platform == 'android'
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+          cd "$root"
+          tar -czf live-installer.tar.gz source/dist
+          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in live-installer.tar.gz -out live-installer.tar.gz.cms recipient.pem transfer.pem
+          rm -f live-installer.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
-          script: |
-            set -euo pipefail
-            root="$RUNNER_TEMP/v1-concord"
-            candidate=$(cat "$root/candidate.path")
-            app=$(cat "$root/app-id")
-            mode=$(cat "$root/android-mode")
-            adb shell getprop ro.product.cpu.abilist | tr -d '\r' | grep -q 'arm64-v8a'
-            mkdir -p "$root/upgrade-smoke"
-            for round in 1 2 3; do
-              result="$root/upgrade-smoke/round-$round"
-              mkdir -p "$result"
-              adb uninstall "$app" >/dev/null 2>&1 || true
-              adb logcat -c
-              if [ "$mode" = cover ]; then
-                adb install "$root/baseline.apk" >/dev/null
-                adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
-                sleep 9
-                adb shell pidof "$app" >/dev/null
-                adb exec-out screencap -p >"$result/baseline.png"
-                adb shell am force-stop "$app"
-                adb install -r "$candidate" >/dev/null
-              else
-                adb install "$candidate" >/dev/null
-              fi
-              adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
-              sleep 9
-              adb shell pidof "$app" >/dev/null
-              adb exec-out screencap -p >"$result/preview.png"
-              test -s "$result/preview.png"
-              if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $app," > /dev/null; then
-                echo '::error::V1_ANDROID_RUNTIME_CRASH'
-                exit 1
-              fi
-              printf '{"round":%s,"mode":"%s","appStarted":true}\n' "$round" "$mode" >"$result/receipt.json"
-              adb shell am force-stop "$app"
-            done
-            adb uninstall "$app" >/dev/null
-            echo "V1_ANDROID_SMOKE_COMPLETE rounds=3 mode=$mode"
-      - name: Seal tested packages and the available verification evidence
-        if: always()
+          name: sealed-v1-live-subscription-test-installer-macos
+          path: ${{ runner.temp }}/v1-concord/live-installer.tar.gz.cms
+          if-no-files-found: error
+          retention-days: 2
+      - name: Import, refresh, and test the actual subscription in macOS
         shell: bash
         env:
-          LANE: ${{ matrix.lane }}
+          V1_SUBSCRIPTION_CMS: ${{ secrets.V1_LIVE_SUBSCRIPTION_CMS }}
+          V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
         run: |
           set -euo pipefail
           root="$RUNNER_TEMP/v1-concord"
-          test -f "$root/recipient.pem" || exit 0
-          mkdir -p "$root/evidence" "$root/sealed"
-          entries=(evidence)
-          if [ -s "$root/candidate.path" ] && [ -d "$root/source/dist" ]; then
-            entries+=(source/dist)
-            cp "$root/candidate.sha256" "$root/evidence/"
-          fi
-          if [ -d "$root/upgrade-smoke" ]; then
-            entries+=(upgrade-smoke)
-          fi
-          if [ -s "$root/android-mode" ]; then
-            cp "$root/android-mode" "$root/evidence/"
-          fi
-          for log in "$RUNNER_TEMP/concord-posix-package.log" "$RUNNER_TEMP/concord-macos-upgrade.log"; do
-            if [ -s "$log" ]; then
-              python3 - "$log" >>"$root/evidence/status.txt" <<'PY'
-          import re
-          import sys
+          cat >"$root/live-ax.swift" <<'SWIFT'
+          import AppKit
+          import ApplicationServices
+
+          guard CommandLine.arguments.count == 4,
+                let pid = Int32(CommandLine.arguments[1]) else { exit(2) }
+          let mode = CommandLine.arguments[2]
+          let matcher = CommandLine.arguments[3]
+          let app = AXUIElementCreateApplication(pid)
+          func property(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+              var result: CFTypeRef?
+              return AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success ? result : nil
+          }
+          if mode == "window" {
+              let items = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+              if let window = items.first(where: { ($0[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value == pid && ($0[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 }),
+                 let id = window[kCGWindowNumber as String] as? NSNumber {
+                  print(id)
+                  exit(0)
+              }
+              exit(1)
+          }
+          let regex = try NSRegularExpression(pattern: matcher, options: [.caseInsensitive])
+          var queue = [app], index = 0, count = 0
+          while index < queue.count && index < 1800 {
+              let element = queue[index]
+              index += 1
+              let labels = [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { property(element, $0) as? String }
+              let matches = labels.contains { regex.firstMatch(in: $0, range: NSRange($0.startIndex..., in: $0)) != nil }
+              if matches {
+                  count += 1
+                  if mode == "click" {
+                      if AXUIElementPerformAction(element, kAXPressAction as CFString) == .success { exit(0) }
+                      if let position = property(element, kAXPositionAttribute), let size = property(element, kAXSizeAttribute),
+                         CFGetTypeID(position) == AXValueGetTypeID(), CFGetTypeID(size) == AXValueGetTypeID() {
+                          var point = CGPoint.zero, extent = CGSize.zero
+                          let p = unsafeBitCast(position, to: AXValue.self)
+                          let s = unsafeBitCast(size, to: AXValue.self)
+                          if AXValueGetValue(p, .cgPoint, &point), AXValueGetValue(s, .cgSize, &extent), extent.width > 0, extent.height > 0 {
+                              point.x += extent.width/2; point.y += extent.height/2
+                              CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                              usleep(80000)
+                              CGEvent(mouseEventSource: nil, mouseType: .leftMouseUp, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+                              exit(0)
+                          }
+                      }
+                  }
+              }
+              if let children = property(element, kAXChildrenAttribute) as? [AXUIElement] { queue.append(contentsOf: children) }
+          }
+          if mode == "count" { print(count); exit(0) }
+          exit(1)
+          SWIFT
+          swiftc "$root/live-ax.swift" -o "$root/live-ax"
+          export FLCLASH_ACCEPT_DISCLAIMER=1 FLCLASH_CI_SMOKE=1
+          python3 - <<'PY'
+          import base64, hashlib, json, os, plistlib, sqlite3, subprocess, tempfile, time, urllib.parse
           from pathlib import Path
 
-          markers = [
-              ("FLUTTER_AOT", r"kernel_snapshot_program|Target .* failed"),
-              ("CARGO", r"cargo build|could not compile"),
-              ("LINK", r"error: ld|ld: .*not found|ld: Undefined symbols"),
-              ("ANDROID_GRADLE", r"Gradle task .* failed|Execution failed for task"),
-              ("MACOS_XCODE", r"Xcode build failed|Command PhaseScriptExecution failed"),
-              ("SMOKE", r"^SMOKE_[A-Z_]+(?:=-?[0-9]+)?$"),
-          ]
-          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
-          for name, pattern in markers:
-              matches = [line for line in lines if re.search(pattern, line)]
-              if matches:
-                  print(name, len(matches))
-                  if name == "SMOKE":
-                      for line in matches[-12:]:
-                          print(line)
+          root = Path(os.environ["RUNNER_TEMP"]) / "v1-concord"
+          openssl = os.environ["V1_OPENSSL"]
+          evidence = root / "live-smoke"
+          evidence.mkdir()
+          env = {k:v for k,v in os.environ.items() if k not in {"V1_SUBSCRIPTION_CMS","V1_TRANSFER_KEY"}}
+
+          def invoke(*args):
+              return subprocess.run(args, env=env, capture_output=True, check=False, timeout=60)
+
+          with tempfile.TemporaryDirectory() as tmp:
+              key = Path(tmp) / "key"
+              key.touch(mode=0o600)
+              key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
+              der = subprocess.check_output([openssl,"x509","-in",str(root/"transfer.pem"),"-outform","DER"], stderr=subprocess.DEVNULL)
+              if hashlib.sha256(der).hexdigest() != "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121":
+                  raise SystemExit("V1_MAC_RECIPIENT_CERT_MISMATCH")
+              p = subprocess.run(
+                  [openssl,"cms","-decrypt","-binary","-inform","DER","-recip",str(root/"transfer.pem"),"-inkey",str(key)],
+                  input=base64.b64decode(os.environ.pop("V1_SUBSCRIPTION_CMS"), validate=True), capture_output=True,
+              )
+              if p.returncode != 0:
+                  raise SystemExit("V1_MAC_SUBSCRIPTION_DECRYPT_FAILED")
+              url = p.stdout.decode("ascii")
+          if not url.startswith("https://xv2a.wonderx.link/api/v1/client/subscribe?"):
+              raise SystemExit("V1_MAC_SUBSCRIPTION_TARGET_FAILED")
+
+          mount = root / "live-mounted"
+          mount.mkdir()
+          dmg = (root / "candidate.path").read_text().strip()
+          if invoke("hdiutil","attach","-nobrowse","-readonly","-mountpoint",str(mount),dmg).returncode:
+              raise SystemExit("V1_MAC_DMG_MOUNT_FAILED")
+          app_dir = root / "live-install"
+          app_dir.mkdir()
+          try:
+              apps = list(mount.glob("*.app"))
+              if len(apps) != 1:
+                  raise SystemExit("V1_MAC_APP_COUNT")
+              app = app_dir / apps[0].name
+              if invoke("ditto",str(apps[0]),str(app)).returncode:
+                  raise SystemExit("V1_MAC_APP_COPY_FAILED")
+          finally:
+              invoke("hdiutil","detach",str(mount))
+          info = plistlib.loads((app/"Contents"/"Info.plist").read_bytes())
+          domain = info["CFBundleIdentifier"]
+          if domain != "com.follow.clash":
+              raise SystemExit("V1_MAC_APP_ID_MISMATCH")
+          prefs = {"appSettingProps":{"acceptedDisclaimerVersion":1,"autoCheckUpdate":False,"locale":"en_US"}}
+          if invoke("defaults","write",domain,"flutter.config","-string",json.dumps(prefs)).returncode:
+              raise SystemExit("V1_MAC_PREFERENCES_SEED_FAILED")
+          link = "flclash://install-config?name=V1-CI-Subscription&url="+urllib.parse.quote(url, safe="")
+          try:
+              opened = invoke("open","-a",str(app),link)
+          except subprocess.TimeoutExpired:
+              raise SystemExit("V1_MAC_APP_OPEN_TIMEOUT") from None
+          finally:
+              del link
+          if opened.returncode:
+              raise SystemExit("V1_MAC_APP_OPEN_FAILED")
+          executable = str(app/"Contents"/"MacOS"/info["CFBundleExecutable"])
+
+          def pid():
+              output = invoke("ps","-axo","pid=,comm=").stdout.decode(errors="replace")
+              for line in output.splitlines():
+                  parts = line.strip().split(maxsplit=1)
+                  if len(parts)==2 and parts[1] == executable:
+                      return parts[0]
+              return ""
+
+          def wait_for(fn, timeout):
+              deadline = time.monotonic() + timeout
+              while time.monotonic() < deadline:
+                  value = fn()
+                  if value:
+                      return value
+                  time.sleep(1)
+              return None
+
+          process = wait_for(pid, 25)
+          if not process:
+              raise SystemExit("V1_MAC_APP_PID_NOT_FOUND")
+          def ax(mode, label):
+              return invoke(str(root/"live-ax"),process,mode,label)
+          def stamp():
+              parent = Path.home()/"Library"/"Application Support"
+              guesses = [parent/domain, parent/"WONDERX V1", parent/"FlClash"]
+              for home in guesses:
+                  if not home.is_dir():
+                      continue
+                  for file in home.rglob("database.sqlite"):
+                      try:
+                          with sqlite3.connect(f"{file.as_uri()}?mode=ro", uri=True, timeout=1) as db:
+                              row = db.execute("select last_update_date from profiles where url=?", (url,)).fetchone()
+                              if row and row[0] is not None:
+                                  return row[0]
+                      except sqlite3.Error:
+                          continue
+              return None
+
+          wait_for(lambda: ax("click","^(Confirm|OK|Add|确定|确认|添加)$").returncode == 0, 22)
+          previous = wait_for(stamp, 42)
+          if previous is None:
+              raise SystemExit("V1_MAC_LIVE_PROFILE_IMPORT_NOT_OBSERVED")
+          print("V1_LIVE_PROFILE_IMPORTED", flush=True)
+          if not wait_for(lambda: ax("click","^(Profiles|配置|配置文件)$").returncode == 0, 10):
+              raise SystemExit("V1_MAC_LIVE_PROFILES_NAVIGATION_NOT_FOUND")
+          time.sleep(2)
+          if not wait_for(lambda: ax("click","^(Update|Refresh|Update all|更新|刷新|全部更新)$").returncode == 0, 12):
+              raise SystemExit("V1_MAC_LIVE_UPDATE_BUTTON_NOT_FOUND")
+          def refreshed():
+              current = stamp()
+              return current is not None and current != previous
+          if not wait_for(refreshed, 45):
+              raise SystemExit("V1_MAC_LIVE_PROFILE_REFRESH_NOT_OBSERVED")
+          print("V1_LIVE_PROFILE_REFRESHED", flush=True)
+          if not wait_for(lambda: ax("click","^(Proxies|代理|代理组)$").returncode == 0, 12):
+              raise SystemExit("V1_MAC_LIVE_PROXIES_NAVIGATION_NOT_FOUND")
+          ax("click","^(Show more|展开|显示更多)$")
+          if not wait_for(lambda: ax("click","^(Delay test|Test all delays|延迟测试|测试延迟|测延迟|测速)$").returncode == 0, 16):
+              raise SystemExit("V1_MAC_LIVE_DELAY_BUTTON_NOT_FOUND")
+          count = wait_for(lambda: int(ax("count",r"(^|\s)[1-9][0-9]*\s*ms\b").stdout or b"0"), 50)
+          if not count:
+              raise SystemExit("V1_MAC_LIVE_NODE_DELAY_NOT_OBSERVED")
+          window = ax("window",".").stdout.decode().strip()
+          if not window.isdigit() or invoke("screencapture","-x","-l",window,str(evidence/"subscription-proxies.png")).returncode:
+              raise SystemExit("V1_MAC_LIVE_SCREENSHOT_FAILED")
+          print(f"V1_LIVE_NODE_DELAY_VISIBLE count={count}", flush=True)
+          (evidence/"receipt.json").write_text(json.dumps({"import":True,"refresh":True,"visibleDelayResults":count,"screenshot":True}))
           PY
-            fi
-          done
-          tar -czf "$root/verification.tar.gz" -C "$root" "${entries[@]}"
-          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER \
-            -in "$root/verification.tar.gz" -out "$root/sealed/$LANE.tar.gz.cms" "$root/recipient.pem"
-          rm -f "$root/verification.tar.gz"
+      - name: Seal native macOS subscription evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          test -f "$root/live-smoke/receipt.json" || exit 0
+          cd "$root"
+          tar -czf live-evidence.tar.gz live-smoke/receipt.json live-smoke/subscription-proxies.png
+          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER -in live-evidence.tar.gz -out live-evidence.tar.gz.cms recipient.pem
+          rm -f live-evidence.tar.gz
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: encrypted-v1-concord-${{ matrix.lane }}
-          path: ${{ runner.temp }}/v1-concord/sealed/${{ matrix.lane }}.tar.gz.cms
+          name: encrypted-v1-live-subscription-macos
+          path: ${{ runner.temp }}/v1-concord/live-evidence.tar.gz.cms
           if-no-files-found: ignore
-          retention-days: 2
