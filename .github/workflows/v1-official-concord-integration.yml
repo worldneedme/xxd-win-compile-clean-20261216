@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-exact-hook-diagnostic-20261217]
+    branches: [review/v1-concord-provider-codegen-20261217]
 permissions:
   contents: read
   actions: read
@@ -23,6 +23,28 @@ jobs:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
     steps:
+      - name: Fetch and verify the installed 0.9.5 r2 baseline
+        shell: bash
+        env:
+          BASELINE_ASSET: ${{ secrets.V1_BASELINE_WINDOWS_AMD64_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$BASELINE_ASSET"
+          mkdir -p "$RUNNER_TEMP/v1-concord"
+          baseline="$RUNNER_TEMP/v1-concord/baseline.exe"
+          if ! curl --fail --silent --show-error --retry 2 --max-time 180 \
+              --proto '=https' -o "$baseline" -- "$BASELINE_ASSET" >"$RUNNER_TEMP/baseline-download.log" 2>&1; then
+            echo '::error::V1_BASELINE_DOWNLOAD_FAILED'
+            exit 1
+          fi
+          unset BASELINE_ASSET
+          printf '%s  %s\n' '9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d' "$baseline" | sha256sum -c - >/dev/null
+          curl --fail --silent --show-error --retry 2 \
+            -o "$RUNNER_TEMP/v1-concord/v1_windows_upgrade_smoke.ps1" \
+            https://raw.githubusercontent.com/worldneedme/xxd-win-compile-clean-20261216/9857ef676b2b161fc56328a9bc7a259ab78bf65e/.github/scripts/v1_windows_upgrade_smoke.ps1
+          printf '%s  %s\n' eff2ab54ae03d851a6fa66416a61b784ef7312807b1f1aced394bfefc0a48ccd \
+            "$RUNNER_TEMP/v1-concord/v1_windows_upgrade_smoke.ps1" | sha256sum -c - >/dev/null
+          echo V1_095_R2_BASELINE_AND_SMOKE_VERIFIED
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: sealed-concord-windows-source
@@ -108,6 +130,36 @@ jobs:
             exit 1
           fi
           echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
+      - name: Regenerate Dart providers and models before AOT compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/v1-concord/source"
+          original="$RUNNER_TEMP/concord-pubspec-before-codegen.yaml"
+          cp pubspec.yaml "$original"
+          trap 'cp "$original" pubspec.yaml' EXIT
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          manifest = Path("pubspec.yaml")
+          content = manifest.read_text(encoding="utf-8")
+          codegen, replaced = re.subn(r"(?m)^(\s+build_assets:\s*)true\s*$", r"\1false", content)
+          if replaced != 2:
+              raise SystemExit("CONCORD_CODEGEN_ASSET_HOOK_SWITCH_MISMATCH")
+          manifest.write_text(codegen, encoding="utf-8")
+          PY
+          if ! dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/concord-codegen.log" 2>&1; then
+            echo '::error::CONCORD_DART_CODEGEN_FAILED'
+            exit 1
+          fi
+          cp "$original" pubspec.yaml
+          test -s lib/providers/generated/app.g.dart
+          if grep -q 'PendingRun' lib/providers/generated/app.g.dart && ! grep -q 'class PendingRun' lib/providers/app.dart; then
+            echo '::error::CONCORD_DART_PROVIDER_OUTPUT_STALE'
+            exit 1
+          fi
+          echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
       - name: Compile and package the Windows x64 integration
         shell: bash
         run: |
@@ -256,69 +308,22 @@ jobs:
           path: ${{ runner.temp }}/v1-concord/scoped-diagnostic/failure.json.cms
           if-no-files-found: ignore
           retention-days: 2
-      - name: Run three Windows x64 clean-install launch checks
+      - name: Run three native 0.9.5 r2 to 0.9.6 Windows x64 upgrade checks
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'v1-concord'
-          $dist = Join-Path $root 'source\dist'
-          $installers = @(Get-ChildItem -Path $dist -File -Filter '*.exe')
+          $installers = @(Get-ChildItem -LiteralPath (Join-Path $root 'source\dist') -File -Filter '*.exe')
           if ($installers.Count -ne 1) { throw 'CONCORD_WINDOWS_SMOKE_INSTALLER_COUNT' }
-          $state = Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'com.follow\WONDERX V1'
-          if (Test-Path -LiteralPath $state) { throw 'CONCORD_WINDOWS_SMOKE_PREEXISTING_STATE' }
-          $env:FLCLASH_ACCEPT_DISCLAIMER = '1'
-          $env:FLCLASH_CI_SMOKE = '1'
-          $receiptRoot = New-Item -ItemType Directory -Path (Join-Path $root 'x64-smoke')
-          Add-Type -AssemblyName System.Windows.Forms
-          Add-Type -AssemblyName System.Drawing
-          for ($round = 1; $round -le 3; $round++) {
-            $work = Join-Path $root ("x64-runtime-" + $round)
-            $args = @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR="{0}"' -f $work))
-            $install = Start-Process -FilePath $installers[0].FullName -ArgumentList $args -Wait -PassThru
-            if ($install.ExitCode -ne 0) { throw "CONCORD_WINDOWS_SMOKE_INSTALL_EXIT rc=$($install.ExitCode)" }
-            $exe = Join-Path $work 'WONDERX-V1.exe'
-            if (!(Test-Path -LiteralPath $exe)) { throw 'CONCORD_WINDOWS_SMOKE_APP_MISSING' }
-            New-Item -ItemType Directory -Path $state | Out-Null
-            $config = '{"appSettingProps":{"acceptedDisclaimerVersion":1,"autoCheckUpdate":false}}'
-            @{ 'flutter.config' = $config } | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $state 'shared_preferences.json') -Encoding utf8NoBOM
-            $prefix = $work + '\'
-            $proc = Start-Process -FilePath $exe -WorkingDirectory $work -PassThru
-            try {
-              $deadline = (Get-Date).AddSeconds(60)
-              $core = $null
-              do {
-                $proc.Refresh()
-                if ($proc.HasExited) { throw "CONCORD_WINDOWS_SMOKE_EARLY_EXIT rc=$($proc.ExitCode)" }
-                $core = Get-CimInstance Win32_Process -Filter "Name = 'FlClashCore.exe'" |
-                  Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) } |
-                  Select-Object -First 1
-                if ($null -eq $core) { Start-Sleep -Seconds 1 }
-              } while ($null -eq $core -and (Get-Date) -lt $deadline)
-              if ($null -eq $core) { throw 'CONCORD_WINDOWS_SMOKE_CORE_NOT_READY' }
-              Start-Sleep -Seconds 5
-              $proc.Refresh()
-              if ($proc.HasExited -or -not (Get-Process -Id $core.ProcessId -ErrorAction SilentlyContinue)) { throw 'CONCORD_WINDOWS_SMOKE_PROCESS_EXIT' }
-              $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-              $bitmap = [System.Drawing.Bitmap]::new($bounds.Width, $bounds.Height)
-              try {
-                $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-                try { $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size) }
-                finally { $graphics.Dispose() }
-                $bitmap.Save((Join-Path $receiptRoot.FullName "round-$round.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-              } finally { $bitmap.Dispose() }
-              Write-Output "CONCORD_WINDOWS_COLD_LAUNCH round=$round passed=true"
-            } finally {
-              Get-CimInstance Win32_Process | Where-Object {
-                $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase)
-              } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-              $uninstaller = Get-ChildItem -LiteralPath $work -Filter 'unins*.exe' | Select-Object -First 1
-              if ($uninstaller) {
-                $cleanup = Start-Process -FilePath $uninstaller.FullName -WorkingDirectory $root -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
-                if ($cleanup.ExitCode -ne 0) { Write-Output "CONCORD_WINDOWS_SMOKE_CLEANUP rc=$($cleanup.ExitCode)" }
-              }
-              if (Test-Path -LiteralPath $state) { Remove-Item -LiteralPath $state -Recurse -Force }
-            }
-          }
+          & (Join-Path $root 'v1_windows_upgrade_smoke.ps1') `
+            -Baseline (Join-Path $root 'baseline.exe') `
+            -Candidate $installers[0].FullName `
+            -Results (Join-Path $root 'x64-smoke')
+          $results = Join-Path $root 'x64-smoke'
+          $receipts = @(Get-ChildItem -LiteralPath $results -Recurse -Filter receipt.json)
+          $screenshots = @(Get-ChildItem -LiteralPath $results -Recurse -Filter '*.png')
+          if ($receipts.Count -ne 3 -or $screenshots.Count -ne 6) { throw 'CONCORD_WINDOWS_SMOKE_EVIDENCE_COUNT' }
+          Write-Output 'V1_UPGRADE_SMOKE_COMPLETE rounds=3 screenshots=6 fixture=preferences_only'
       - name: Seal Windows x64 packages and available screenshots
         if: always()
         shell: bash
@@ -375,12 +380,12 @@ jobs:
           printf '::add-mask::%s\n' "$auth"
           if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$work/private" fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git 07f3bbb8d6f7b02bdd55eac48754e723e7e204ff >"$work/private.log" 2>&1; then
+            git -C "$work/private" fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git 78821facc64da3a38a5787dfc661fe97f71a518a >"$work/private.log" 2>&1; then
             echo '::error::NOWHERE_PRIVATE_FETCH_FAILED'
             exit 1
           fi
           unset PARENT_TOKEN auth
-          test "$(git -C "$work/private" rev-parse FETCH_HEAD)" = 07f3bbb8d6f7b02bdd55eac48754e723e7e204ff
+          test "$(git -C "$work/private" rev-parse FETCH_HEAD)" = 78821facc64da3a38a5787dfc661fe97f71a518a
           git -C "$work/private" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$work"
           if ! bash "$work/tools/concord-v1/apply-nowhere.sh" "$work/concord" >"$work/apply.log" 2>&1; then
             echo '::error::NOWHERE_PATCH_FAILED'
@@ -436,3 +441,20 @@ jobs:
           fi
           grep -E '^test result: ok\. [0-9]+ passed;' "$work/test.log"
           echo NOWHERE_PROTOCOL_TEST_PASSED
+          if ! bash "$work/tools/concord-v1/apply-juicity.sh" "$work/concord" >"$work/juicity-apply.log" 2>&1; then
+            echo '::error::JUICITY_PATCH_FAILED'
+            exit 1
+          fi
+          if ! cargo +1.100.0 check -p concord-proxy --locked --message-format=json >"$work/juicity-check.log" 2>&1; then
+            report_rust "$work/juicity-check.log"
+            echo '::error::JUICITY_OUTBOUND_CHECK_FAILED'
+            exit 1
+          fi
+          echo JUICITY_OUTBOUND_CHECK_PASSED
+          if ! cargo +1.100.0 test -p concord-proxy --locked juicity::tests >"$work/juicity-test.log" 2>&1; then
+            report_rust "$work/juicity-test.log"
+            echo '::error::JUICITY_PROTOCOL_TEST_FAILED'
+            exit 1
+          fi
+          grep -E '^test result: ok\. 2 passed;' "$work/juicity-test.log"
+          echo JUICITY_PROTOCOL_TEST_PASSED
