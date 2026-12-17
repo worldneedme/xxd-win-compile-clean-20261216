@@ -41,7 +41,7 @@ def main(a):
  p.terminate();e=install(a.new,d);p=subprocess.Popen([str(e)]);time.sleep(8);w=win();w.set_focus();snap(o/'covered-home.png');snapstate(o,'covered');proxy.terminate();subprocess.run(['netsh','winhttp','reset','proxy'],check=False)
  x=np.array(Image.open(o/'baseline-home.png').convert('RGB'));y=np.array(Image.open(o/'covered-home.png').convert('RGB'));diff=1-float(structural_similarity(x,y,channel_axis=2,data_range=255));(o/'visual-summary.json').write_text(json.dumps({'home_ssim_difference':diff,'threshold':.005,'pass':diff<=.005},indent=2))
  import requests,yaml
- cfg=requests.get(a.subscription,timeout=20).text; (o/'subscription-redacted.yaml').write_text(re.sub(r'https?://[^\s]+','URL_REDACTED',cfg))
+ cfg=requests.get(a.subscription,timeout=20).text; (o/'subscription-redacted.yaml').write_text(re.sub(r'https?://[^\s]+','URL_REDACTED',cfg),encoding='utf-8')
  doc=yaml.safe_load(cfg) or {};nodes=doc.get('proxies',[]);probe=[]
  for n in nodes:
   host=n.get('server');port=n.get('port')
