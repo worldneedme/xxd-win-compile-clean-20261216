@@ -4,7 +4,50 @@ on:
     branches: [review/v1-win11-parity-assembly-20261218]
 permissions: {}
 jobs:
+  preflight:
+    if: github.repository == 'worldneedme/xxd-win-compile-clean-20261216' && github.event.repository.private == false && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == 1 && github.sha == vars.V1_WIN11_PARITY_ASSEMBLY_SHA
+    environment: v1-public-encrypted-build
+    runs-on: windows-2025
+    timeout-minutes: 25
+    defaults:
+      run:
+        shell: bash
+    env:
+      PATCH_SHA: a03b74b04536b1bf4ddec7e6eb481dd4ef1523d5
+      BASE: ffec41127ea4e73566417a64aaa202d45935b17f
+    steps:
+      - name: Fetch exact source and setup script
+        env:
+          TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --global core.longpaths true
+          git config --global core.autocrlf false
+          git init -q
+          auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git "$BASE" "$PATCH_SHA"
+          git archive "$PATCH_SHA" tools/concord-v1 | tar xf -
+          git show "$PATCH_SHA:tools/concord-v1/legacy/prepare.sh" >prepare.sh
+          bash prepare.sh >prepare.log 2>&1
+      - name: Set up r2 Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: false
+      - name: Fast source and packaging preflight
+        run: |
+          set -euo pipefail
+          flutter --version
+          flutter pub get
+          flutter analyze --no-fatal-infos --no-fatal-warnings
+          bash tools/concord-v1/legacy/check.sh
+          WONDERX_DRY_RUN=1 bash tools/concord-v1/legacy/package.sh
+          echo PREFLIGHT_PASSED
+
   golden:
+    needs: preflight
     if: github.repository == 'worldneedme/xxd-win-compile-clean-20261216' && github.event.repository.private == false && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == 1 && github.sha == vars.V1_WIN11_PARITY_ASSEMBLY_SHA
     environment: v1-public-encrypted-build
     runs-on: windows-2025
@@ -13,7 +56,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: 91e43e63a0ce5a8764e93550d2069ef0c1681809
+      PATCH_SHA: a03b74b04536b1bf4ddec7e6eb481dd4ef1523d5
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Fetch exact private source
@@ -42,6 +85,7 @@ jobs:
           path: golden.jsonl
 
   contract:
+    needs: preflight
     if: github.repository == 'worldneedme/xxd-win-compile-clean-20261216' && github.event.repository.private == false && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == 1 && github.sha == vars.V1_WIN11_PARITY_ASSEMBLY_SHA
     environment: v1-public-encrypted-build
     runs-on: windows-2025
@@ -50,7 +94,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: 91e43e63a0ce5a8764e93550d2069ef0c1681809
+      PATCH_SHA: a03b74b04536b1bf4ddec7e6eb481dd4ef1523d5
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Exact private commits
@@ -89,7 +133,7 @@ jobs:
       - name: Set up pinned Flutter SDK
         uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
         with:
-          flutter-version: '3.50.2'
+          flutter-version: '3.50.1'
           channel: stable
           cache: false
       - name: Windows native protocol and legacy contract tests
