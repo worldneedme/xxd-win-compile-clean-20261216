@@ -1,162 +1,99 @@
-name: WONDERX V1 guarded Concord integration
+name: Verify the supplied V1 subscription on GitHub Hosted
 on:
   push:
-    branches: [review/v1-concord-android-native-launch-20261217]
+    branches: [review/v1-live-subscription-fetch-20261217]
 permissions:
   contents: read
-  actions: read
 concurrency:
-  group: wonderx-v1-concord-android-launch
+  group: v1-live-subscription-verification
   cancel-in-progress: true
 jobs:
-  android:
+  subscription:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_ANDROID_LAUNCH_SHA
+      github.sha == vars.V1_CONCORD_INTEGRATION_SHA
     environment: v1-public-encrypted-build
     runs-on: ubuntu-24.04
-    timeout-minutes: 22
+    timeout-minutes: 4
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        with:
-          name: encrypted-v1-concord-android-arm64-v8a
-          run-id: 50036192976
-          github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v1-qa-artifact
-      - name: Authenticate the previously compiled APK without rebuilding
+      - name: Fetch and refresh the exact profile with the V1 Windows user agent
         shell: bash
         env:
+          SUBSCRIPTION_CMS: ${{ secrets.V1_LIVE_SUBSCRIPTION_CMS }}
           TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
           TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
-          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
         run: |
           set -euo pipefail
-          umask 077
-          root="$RUNNER_TEMP/v1-concord"
-          mkdir -p "$root"
-          trap 'rm -f "$root/key.pem" "$root/package.tar.gz"' EXIT
-          printf '%s' "$TRANSFER_CERT" | base64 -d >"$root/transfer.pem"
-          printf '%s' "$RECIPIENT_PEM_B64" | base64 -d >"$root/recipient.pem"
-          cert_hash() {
-            openssl x509 -in "$1" -outform DER | sha256sum | cut -d' ' -f1
-          }
-          test "$(cert_hash "$root/transfer.pem")" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
-          test "$(cert_hash "$root/recipient.pem")" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
-          printf '%s\n' "$TRANSFER_KEY" >"$root/key.pem"
-          unset TRANSFER_KEY
-          openssl cms -decrypt -binary -inform DER \
-            -in "$RUNNER_TEMP/v1-qa-artifact/android-arm64-v8a.tar.gz.cms" \
-            -recip "$root/transfer.pem" -inkey "$root/key.pem" -out "$root/package.tar.gz"
-          rm -f "$root/key.pem"
-          tar -xzf "$root/package.tar.gz" -C "$root"
-          shopt -s nullglob
-          candidates=("$root"/source/dist/*.apk)
-          test "${#candidates[@]}" = 1
-          candidate="${candidates[0]}"
-          expected=$(cut -d' ' -f1 "$root/evidence/candidate.sha256")
-          actual=$(sha256sum "$candidate" | cut -d' ' -f1)
-          test "$actual" = "$expected"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -print | sort -V | tail -1)
-          test -x "$signer"
-          "$signer" verify --verbose "$candidate"
-          "$(dirname "$signer")/aapt" dump badging "$candidate" >"$root/candidate.badging"
-          app=$(sed -n "s/^package: name='\([^']*\)'.*/\1/p" "$root/candidate.badging")
-          test "$app" = com.follow.clash
-          grep -qE "^native-code: .*'arm64-v8a'" "$root/candidate.badging"
-          printf '%s\n' "$app" >"$root/app-id"
-          printf '%s\n' "$candidate" >"$root/candidate.path"
-          printf 'clean\n' >"$root/android-mode"
-          echo "V1_ANDROID_EXISTING_APK_VERIFIED sha256=$actual"
-      - name: Check hosted emulator acceleration
-        id: kvm
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [ -c /dev/kvm ]; then
-            sudo chmod go+rw /dev/kvm
-          else
-            sudo modprobe kvm_intel >/dev/null 2>&1 || true
-            if [ -c /dev/kvm ]; then sudo chmod go+rw /dev/kvm; fi
-          fi
-          if [ -r /dev/kvm ] && [ -w /dev/kvm ]; then
-            echo 'options=-accel on' >>"$GITHUB_OUTPUT"
-            echo V1_ANDROID_KVM_READY
-          else
-            echo 'options=-accel off' >>"$GITHUB_OUTPUT"
-            echo V1_ANDROID_SOFTWARE_EMULATOR
-          fi
-      - name: Prepare a bash script for the three emulator rounds
-        shell: bash
-        run: |
-          cat >"$RUNNER_TEMP/v1-android-smoke.sh" <<'V1_ANDROID_SMOKE'
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          candidate=$(cat "$root/candidate.path")
-          app=$(cat "$root/app-id")
-          adb shell getprop ro.product.cpu.abilist | tr -d '\r' | grep -q 'arm64-v8a'
-          mkdir -p "$root/upgrade-smoke"
-          for round in 1 2 3; do
-            result="$root/upgrade-smoke/round-$round"
-            mkdir -p "$result"
-            adb uninstall "$app" >/dev/null 2>&1 || true
-            adb logcat -c
-            adb install "$candidate" >"$result/install.txt"
-            component=$(adb shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p "$app" | tr -d '\r' | tail -1)
-            if [[ "$component" != "$app/"* ]]; then
-              echo '::error::V1_ANDROID_LAUNCHER_ACTIVITY_MISSING'
-              exit 1
-            fi
-            if ! adb shell am start -W -n "$component" >"$result/start.txt"; then
-              echo '::error::V1_ANDROID_ACTIVITY_START_FAILED'
-              exit 1
-            fi
-            sleep 8
-            if ! adb shell pidof "$app" >/dev/null; then
-              adb logcat -d -s AndroidRuntime:E libc:F flutter:W ActivityManager:I >"$result/runtime.log"
-              grep -Eo 'FATAL EXCEPTION: [a-zA-Z0-9_-]+|java\.[a-zA-Z.]+(Exception|Error)|android\.[a-zA-Z.]+Exception|UnsatisfiedLinkError|SIGSEGV|SIGABRT|Permission Denial|ClassNotFoundException|INSTALL_FAILED_[A-Z_]+|CERTIFICATE_[A-Z_]+' "$result/runtime.log" | sort -u | head -18 || true
-              echo '::error::V1_ANDROID_APP_EXIT_BEFORE_SCREENSHOT'
-              exit 1
-            fi
-            adb exec-out screencap -p >"$result/preview.png"
-            test -s "$result/preview.png"
-            if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $app," >/dev/null; then
-              echo '::error::V1_ANDROID_RUNTIME_CRASH'
-              exit 1
-            fi
-            printf '{"round":%s,"mode":"clean","appStarted":true}\n' "$round" >"$result/receipt.json"
-            adb shell am force-stop "$app"
-            echo "V1_ANDROID_RUNTIME_ROUND_PASSED round=$round"
-          done
-          adb uninstall "$app" >/dev/null
-          echo 'V1_ANDROID_SMOKE_COMPLETE rounds=3 mode=clean'
-          V1_ANDROID_SMOKE
-      - name: Exercise the ARM64 APK in the hosted Android emulator
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim ${{ steps.kvm.outputs.options }}
-          script: bash "$RUNNER_TEMP/v1-android-smoke.sh"
-      - name: Seal clean-install receipts and screenshots
-        shell: bash
-        if: always()
-        run: |
-          set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
-          test -d "$root/upgrade-smoke" || exit 0
-          tar -czf "$root/smoke.tar.gz" -C "$root" upgrade-smoke
-          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
-            -in "$root/smoke.tar.gz" -out "$root/smoke.tar.gz.cms" "$root/recipient.pem"
-          rm -f "$root/smoke.tar.gz"
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: encrypted-v1-android-qa-runtime
-          path: ${{ runner.temp }}/v1-concord/smoke.tar.gz.cms
-          if-no-files-found: ignore
-          retention-days: 2
+          python3 - <<'PY'
+          import base64
+          import http.client
+          import os
+          import subprocess
+          import tempfile
+          import urllib.parse
+          from pathlib import Path
+
+          fingerprint = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
+          try:
+              import hashlib
+              with tempfile.TemporaryDirectory() as temp:
+                  cert, key = Path(temp) / "recipient.pem", Path(temp) / "key.pem"
+                  cert.write_bytes(base64.b64decode(os.environ.pop("TRANSFER_CERT"), validate=True))
+                  cert_der = subprocess.check_output(["openssl", "x509", "-in", str(cert), "-outform", "DER"], stderr=subprocess.DEVNULL)
+                  if hashlib.sha256(cert_der).hexdigest() != fingerprint:
+                      raise ValueError("certificate fingerprint")
+                  key.touch(mode=0o600)
+                  key.write_text(os.environ.pop("TRANSFER_KEY"))
+                  raw = subprocess.check_output(
+                      ["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-recip", str(cert), "-inkey", str(key)],
+                      input=base64.b64decode(os.environ.pop("SUBSCRIPTION_CMS"), validate=True),
+                      stderr=subprocess.DEVNULL,
+                  ).decode("utf-8")
+              url = urllib.parse.urlsplit(raw)
+              if (url.scheme, url.netloc, url.path) != ("https", "xv2a.wonderx.link", "/api/v1/client/subscribe"):
+                  raise ValueError("subscription target")
+          except Exception:
+              raise SystemExit("V1_SUBSCRIPTION_INPUT_VERIFICATION_FAILED") from None
+
+          yaml_parser = """
+          begin
+            d = YAML.safe_load(STDIN.read, aliases: true)
+            raise ArgumentError unless d.is_a?(Hash)
+            counts = {'nodes' => 0, 'groups' => 0, 'providers' => 0}
+            counts['nodes'] = d['proxies'].size if d['proxies'].is_a?(Array)
+            counts['groups'] = d['proxy-groups'].size if d['proxy-groups'].is_a?(Array)
+            counts['providers'] = d['proxy-providers'].size if d['proxy-providers'].is_a?(Hash)
+            raise ArgumentError if counts['nodes'] + counts['providers'] == 0
+            print counts.map { |name, n| "#{name}=#{n}" }.join(' ')
+          rescue StandardError
+            exit 1
+          end
+          """
+          request_path = url.path + "?" + url.query
+          for phase in ("import_preflight", "refresh_preflight"):
+              conn = http.client.HTTPSConnection(url.hostname, timeout=25)
+              try:
+                  conn.request("GET", request_path, headers={
+                      "User-Agent": "WONDERX-V1/0.9.5 (20261217; windows) flclash-x nowhere/1",
+                      "Cache-Control": "no-cache",
+                  })
+                  reply = conn.getresponse()
+                  print(f"V1_SUBSCRIPTION_HTTP phase={phase} status={reply.status}", flush=True)
+                  if reply.status != 200:
+                      raise SystemExit("V1_SUBSCRIPTION_FETCH_REJECTED")
+                  data = reply.read(8_000_001)
+              except (OSError, http.client.HTTPException):
+                  raise SystemExit("V1_SUBSCRIPTION_NETWORK_FAILED") from None
+              finally:
+                  conn.close()
+              if len(data) > 8_000_000:
+                  raise SystemExit("V1_SUBSCRIPTION_RESPONSE_TOO_LARGE")
+              result = subprocess.run(["ruby", "-ryaml", "-e", yaml_parser], input=data, capture_output=True, check=False)
+              if result.returncode != 0:
+                  raise SystemExit("V1_SUBSCRIPTION_YAML_PROFILE_INVALID")
+              counts = result.stdout.decode("ascii")
+              print(f"V1_SUBSCRIPTION_CONFIG phase={phase} bytes={len(data)} {counts}", flush=True)
+          PY
