@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-windows-native-20261217]
+    branches: [review/v1-concord-windows-native-r2-20261217]
 permissions:
   contents: read
 concurrency:
@@ -38,12 +38,12 @@ jobs:
           test "${RUNNER_DEBUG:-0}" != 1
           test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
           stage="$RUNNER_TEMP/v1-concord"
-          mkdir -m 700 "$stage"
+          mkdir -p "$stage"
           printf '%s' "$RECIPIENT_PEM_B64" | base64 --decode >"$stage/recipient.pem"
           fingerprint=$(openssl x509 -in "$stage/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
           test "$fingerprint" = "$RECIPIENT_SHA"
           printf test | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out /dev/null "$stage/recipient.pem" 2>/dev/null
-          mkdir -m 700 "$stage/source"
+          mkdir -p "$stage/source"
           cd "$stage/source"
           git init --quiet
           git config core.longpaths true
