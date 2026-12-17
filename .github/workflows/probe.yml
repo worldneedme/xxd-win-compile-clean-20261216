@@ -1,12 +1,16 @@
 name: Win11 r2 UIA acceptance probe
 on:
+  push:
+    branches: [review/v1-win11-parity-assembly-20261218]
   workflow_dispatch: {}
 jobs:
   probe:
     runs-on: windows-2025
     timeout-minutes: 30
-    permissions: {contents: read}
-    env: {GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }} }
+    permissions:
+      contents: read
+    env:
+      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
@@ -20,4 +24,7 @@ jobs:
           python phase2/probe_runner.py --out $env:RUNNER_TEMP\probe-evidence
       - if: always()
         uses: actions/upload-artifact@v4
-        with: {name: win11-r2-uia-probe, retention-days: 14, path: ${{ runner.temp }}/probe-evidence}
+        with:
+          name: win11-r2-uia-probe
+          retention-days: 14
+          path: ${{ runner.temp }}/probe-evidence
