@@ -1,4 +1,4 @@
-import argparse,json,os,shutil,subprocess,time,socket
+import argparse,json,os,shutil,subprocess,time,socket,re
 from pathlib import Path
 import cv2,numpy as np,pytesseract
 from PIL import Image,ImageGrab
