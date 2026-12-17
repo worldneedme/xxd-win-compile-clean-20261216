@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-dashboard-schema-20261217]
+    branches: [review/v1-concord-pinned-https-20261217]
 permissions:
   contents: read
 concurrency:
@@ -794,12 +794,29 @@ jobs:
         shell: bash
         run: |
           cd "$RUNNER_TEMP/v1-concord/source"
-          git config url.https://github.com/.insteadOf git@github.com:
-          git submodule sync --recursive >"$RUNNER_TEMP/concord-submodules.log" 2>&1
-          if ! git submodule update --init --recursive --depth 1 >>"$RUNNER_TEMP/concord-submodules.log" 2>&1; then
-            echo '::error::CONCORD_EXACT_SUBMODULE_FETCH_FAILED'
+          git restore --source="$UPSTREAM_RELEASE" --staged --worktree -- .gitmodules
+          prism_sha=be311026e8951345a39a9152559aa924fd9dc021
+          git update-index --cacheinfo "160000,$prism_sha,plugins/prism_ui"
+          if [ "$(git ls-files --stage concord | cut -d' ' -f2)" != "$CONCORD_RELEASE" ]; then
+            echo '::error::CONCORD_GITLINK_MISMATCH'
             exit 1
           fi
+          fetch_public_dependency() {
+            local path="$1" url="$2" sha="$3" label="$4"
+            mkdir -p "$path"
+            if ! {
+              git -C "$path" init --quiet &&
+              git -C "$path" fetch --quiet --no-tags --depth=1 "$url" "$sha" &&
+              git -C "$path" switch --quiet --detach FETCH_HEAD &&
+              test "$(git -C "$path" rev-parse HEAD)" = "$sha"
+            } >"$RUNNER_TEMP/concord-dependency-$label.log" 2>&1; then
+              echo "::error::PINNED_PUBLIC_DEPENDENCY_FETCH_FAILED: $label"
+              return 1
+            fi
+          }
+          fetch_public_dependency plugins/prism_ui https://github.com/chen08209/prism_ui.git "$prism_sha" prism
+          fetch_public_dependency concord https://github.com/concord-net/concord.git "$CONCORD_RELEASE" concord
+          echo CONCORD_AND_PRISM_PINS_VERIFIED
           if ! flutter pub get >"$RUNNER_TEMP/concord-pub.log" 2>&1; then
             echo '::error::CONCORD_DEPENDENCY_RESOLUTION_FAILED'
             exit 1
