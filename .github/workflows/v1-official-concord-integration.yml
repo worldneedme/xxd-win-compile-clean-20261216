@@ -13,7 +13,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: da85e0fa8415c7e6e2237f5eb6374e702b167f99
+      PATCH_SHA: 2cf9a230d9e3962b5b16d4a68f5f499e899da049
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Exact private commits
@@ -38,6 +38,19 @@ jobs:
         run: |
           bash tools/concord-v1/legacy/record.sh >record.log 2>&1 || { grep -Eo 'record failed [a-zA-Z.]+|[a-zA-Z0-9_]+\.go:[0-9]+:[0-9]+|^go: (downloading|requires) go[.0-9]+' record.log | head -20; exit 1; }
           echo GOLDEN_RECORDED
+      - name: Windows native protocol and legacy contract tests
+        env:
+          CARGO_PROFILE_TEST_DEBUG: '0'
+          CARGO_INCREMENTAL: '0'
+          LIBCLANG_PATH: 'C:\Program Files\LLVM\bin'
+        run: |
+          choco install nasm --no-progress -y >nasm.log 2>&1
+          export PATH="/c/Program Files/NASM:$PATH"
+          rustup toolchain install 1.100.0 --profile minimal
+          bash tools/concord-v1/legacy/install.sh >rust.log 2>&1
+          grep -x V1_GOLDEN_OK rust.log
+          echo MIERU_NAIVE_TESTS_PASSED
+          bash tools/concord-v1/legacy/check.sh
       - name: Seal failure details
         if: failure()
         run: |
@@ -45,7 +58,7 @@ jobs:
           for file in prepare.log record.log mieru.log naive.log rust.log; do
             if test -s "$file"; then
               echo "LOG $file"
-              tail -c 14000 "$file" | gzip | openssl cms -encrypt -binary -aes-256-gcm -outform DER diag.crt | base64 -w0 | sed 's/^/SEALED /'
+              tail -c 24000 "$file" | gzip | openssl cms -encrypt -binary -aes-256-gcm -outform DER diag.crt | base64 -w0 | sed 's/^/SEALED /'
               echo
             fi
           done
