@@ -1,7 +1,7 @@
 name: Verify the actual subscription against the packaged V1 core
 on:
   push:
-    branches: [review/v1-live-subscription-macos-core-20261217]
+    branches: [review/v1-live-subscription-macos26-core-20261217]
 permissions:
   contents: read
   actions: read
@@ -23,7 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             os: macos
             run: 50077855985
             artifact: sealed-v1-live-subscription-test-installer-macos
