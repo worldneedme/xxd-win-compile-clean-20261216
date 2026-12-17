@@ -13,7 +13,7 @@ jobs:
       run:
         shell: bash
     env:
-      PATCH_SHA: 02afee48ffaa5e56e574d56cd17ca54b68fa2ca7
+      PATCH_SHA: 0429c86884d7e85946801f718233dc510443c6ad
       BASE: ffec41127ea4e73566417a64aaa202d45935b17f
     steps:
       - name: Exact private commits
@@ -24,6 +24,7 @@ jobs:
           test -n "$TOKEN"
           test "${RUNNER_DEBUG:-0}" != 1
           git config --global core.longpaths true
+          git config --global core.autocrlf false
           git init -q
           auth=$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
@@ -31,7 +32,7 @@ jobs:
           git show "$PATCH_SHA:tools/concord-v1/legacy/prepare.sh" >prepare.sh
       - name: Assemble and check unchanged Dart
         run: |
-          bash prepare.sh >prepare.log 2>&1 || { grep '^LIB_DIFF_COUNT ' prepare.log || true; exit 1; }
+          bash prepare.sh >prepare.log 2>&1 || { grep -E '^(LIB_DIFF_COUNT |STAGE [a-z0-9_]+$|FAILED_LINE [0-9]+$)' prepare.log || true; exit 1; }
           grep '^LIB_DIFF_COUNT ' prepare.log
       - name: Record r2 Go contracts
         run: |
