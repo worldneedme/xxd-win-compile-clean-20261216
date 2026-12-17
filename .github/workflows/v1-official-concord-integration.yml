@@ -1,12 +1,12 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-windows-archive-path-20261217]
+    branches: [review/v1-concord-windows-portable-overlay-20261217]
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: wonderx-v1-concord-windows-recovery
+  group: wonderx-v1-concord-windows-portable
   cancel-in-progress: true
 jobs:
   windows:
@@ -15,7 +15,7 @@ jobs:
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_WINDOWS_RECOVERY_SHA
+      github.sha == vars.V1_CONCORD_WINDOWS_PORTABLE_SHA
     environment: v1-public-encrypted-build
     runs-on: windows-2022
     timeout-minutes: 85
@@ -166,7 +166,7 @@ jobs:
           PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
+          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
           cd "$root/source"
           upstream=https://raw.githubusercontent.com/concord-net/FlClash/dc3f620159197a3bfeb99f6d70185266d314de42
           curl -fsSL --retry 3 -o "$root/main.cpp" "$upstream/windows/runner/main.cpp"
@@ -193,19 +193,29 @@ jobs:
           fi
           unset auth PARENT_TOKEN
           test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          if ! (cd "$root/protocols" && git archive FETCH_HEAD tools/concord-v1 | tar -xf -); then
+          if ! (cd "$root/protocols" && git -c core.autocrlf=false -c core.eol=lf archive --format=tar --output=overlays.tar FETCH_HEAD tools/concord-v1 && tar -xf overlays.tar && rm -f overlays.tar); then
             echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
             exit 1
           fi
           git -C concord config core.autocrlf false
           python - <<'PY'
           from pathlib import Path
-          for script in (Path("..") / "protocols" / "tools" / "concord-v1").glob("apply-*.sh"):
-              if b"\r" in script.read_bytes():
+          overlay = Path("..") / "protocols" / "tools" / "concord-v1"
+          scripts = sorted(overlay.glob("apply-*.sh"))
+          if len(scripts) != 3:
+              raise SystemExit("V1_PROTOCOL_OVERLAY_FILE_COUNT")
+          for path in overlay.rglob("*"):
+              if not path.is_file():
+                  continue
+              data = path.read_bytes()
+              normalized = data.replace(b"\r\n", b"\n")
+              if b"\r" in normalized:
                   raise SystemExit("V1_PROTOCOL_OVERLAY_LINE_ENDINGS_INVALID")
+              if data != normalized:
+                  path.write_bytes(normalized)
           PY
           for protocol in nowhere juicity trusttunnel; do
-            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
+            if ! bash "../protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
               echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
               exit 1
             fi
@@ -407,7 +417,7 @@ jobs:
       github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.run_attempt == 1 &&
-      github.sha == vars.V1_CONCORD_WINDOWS_RECOVERY_SHA
+      github.sha == vars.V1_CONCORD_WINDOWS_PORTABLE_SHA
     environment: v1-public-encrypted-build
     runs-on: windows-11-arm
     timeout-minutes: 85
@@ -578,7 +588,7 @@ jobs:
           PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
         run: |
           set -euo pipefail
-          root="$RUNNER_TEMP/v1-concord"
+          root=$(cygpath -u "$RUNNER_TEMP/v1-concord")
           cd "$root/source"
           upstream=https://raw.githubusercontent.com/concord-net/FlClash/dc3f620159197a3bfeb99f6d70185266d314de42
           curl -fsSL --retry 3 -o "$root/main.cpp" "$upstream/windows/runner/main.cpp"
@@ -605,19 +615,29 @@ jobs:
           fi
           unset auth PARENT_TOKEN
           test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          if ! (cd "$root/protocols" && git archive FETCH_HEAD tools/concord-v1 | tar -xf -); then
+          if ! (cd "$root/protocols" && git -c core.autocrlf=false -c core.eol=lf archive --format=tar --output=overlays.tar FETCH_HEAD tools/concord-v1 && tar -xf overlays.tar && rm -f overlays.tar); then
             echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
             exit 1
           fi
           git -C concord config core.autocrlf false
           python - <<'PY'
           from pathlib import Path
-          for script in (Path("..") / "protocols" / "tools" / "concord-v1").glob("apply-*.sh"):
-              if b"\r" in script.read_bytes():
+          overlay = Path("..") / "protocols" / "tools" / "concord-v1"
+          scripts = sorted(overlay.glob("apply-*.sh"))
+          if len(scripts) != 3:
+              raise SystemExit("V1_PROTOCOL_OVERLAY_FILE_COUNT")
+          for path in overlay.rglob("*"):
+              if not path.is_file():
+                  continue
+              data = path.read_bytes()
+              normalized = data.replace(b"\r\n", b"\n")
+              if b"\r" in normalized:
                   raise SystemExit("V1_PROTOCOL_OVERLAY_LINE_ENDINGS_INVALID")
+              if data != normalized:
+                  path.write_bytes(normalized)
           PY
           for protocol in nowhere juicity trusttunnel; do
-            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
+            if ! bash "../protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
               echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
               exit 1
             fi
