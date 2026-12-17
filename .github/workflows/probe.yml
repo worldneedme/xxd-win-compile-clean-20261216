@@ -10,7 +10,7 @@ jobs:
     permissions:
       contents: read
     env:
-      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN }}
+      GH_TOKEN: ${{ secrets.PUBLISH_TOKEN || secrets.DANGERX_READ_KEY }}
     steps:
       - uses: actions/checkout@v4
       - shell: pwsh
