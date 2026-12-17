@@ -1,7 +1,7 @@
 name: V1 live subscription native macOS smoke
 on:
   push:
-    branches: [review/v1-live-subscription-macos-link-form-20261217]
+    branches: [review/v1-live-subscription-macos26-link-form-20261217]
 permissions:
   contents: read
   actions: read
@@ -27,7 +27,7 @@ jobs:
           - lane: macos-arm64
             platform: macos
             arch: arm64
-            os: macos-15
+            os: macos-26
             baseline_secret: V1_BASELINE_MACOS_ARM64_URL
             baseline_sha: 1fcddc380644391f808e6c21fbacc96d127ca4aef617dff4fa08de182999fa6e
             extension: dmg
