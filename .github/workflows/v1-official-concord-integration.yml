@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-helper-identity-20261217]
+    branches: [review/v1-concord-profile-import-20261217]
 permissions:
   contents: read
 concurrency:
@@ -358,6 +358,75 @@ jobs:
           git add -- lib/common/constant.dart plugins/setup/setup_hooks/lib/src/artifact_set.dart \
             services/helper/names.txt windows/packaging/exe/inno_setup.iss
           echo CONCORD_EXISTING_WINDOWS_HELPER_NAME_AND_INSTALLER_MATCH
+          # Restore the install-time subscription checks in the new data import pipeline.
+          if ! git restore -SW --source="$theirs" -- \
+            lib/models/profile.dart lib/providers/actions/profiles.dart \
+            >"$RUNNER_TEMP/concord-import-base.log" 2>&1; then
+            echo '::error::CONCORD_IMPORT_BASE_RESTORE_FAILED'
+            exit 1
+          fi
+          git restore --worktree --source="$theirs" -- lib/common/request.dart
+          if ! python3 - >"$RUNNER_TEMP/concord-import-policy.log" 2>&1 <<'PY'
+          from pathlib import Path
+
+          def update(name, choices):
+              path = Path(name)
+              source = path.read_text()
+              for old, new in choices:
+                  if source.count(old) != 1:
+                      raise ValueError("unexpected pinned import source")
+                  source = source.replace(old, new, 1)
+              path.write_text(source)
+
+          update("lib/common/request.dart", (
+              ("_download<T>(String url, ResponseType responseType) {",
+               "_download<T>(String url, ResponseType responseType, {bool followRedirects = true}) {"),
+              ("options: Options(responseType: responseType, headers: target.headers),",
+               "options: Options(responseType: responseType, headers: target.headers, followRedirects: followRedirects),"),
+              ("Future<Response<Uint8List>> getFileResponseForUrl(String url) async =>\n      _download<Uint8List>(url, ResponseType.bytes);",
+               "Future<Response<Uint8List>> getFileResponseForUrl(String url) async {\n"
+               "    final normalized = url.trim();\n"
+               "    if (!isAllowedSubscriptionUrl(normalized)) {\n"
+               "      throw MessageException(allowedSubscriptionTip);\n"
+               "    }\n"
+               "    return _download<Uint8List>(normalized, ResponseType.bytes, followRedirects: false);\n"
+               "  }"),
+          ))
+          update("lib/models/profile.dart", (
+              ("    final response = await request.getFileResponseForUrl(url);",
+               "    if (!isAllowedSubscriptionUrl(url)) {\n"
+               "      throw MessageException(allowedSubscriptionTip);\n"
+               "    }\n"
+               "    final response = await request.getFileResponseForUrl(url);"),
+          ))
+          update("lib/providers/actions/profiles.dart", (
+              ("        in config.proxyProviders) {",
+               "        in config.proxyProviders) {\n"
+               "      if (!customNodeEditingAllowed && (url.isEmpty || !isAllowedSubscriptionUrl(url))) continue;"),
+              ("      for (final definition in config.proxies)\n        CustomProxy.fromDefinition(definition),",
+               "      if (customNodeEditingAllowed)\n"
+               "        for (final definition in config.proxies)\n"
+               "          CustomProxy.fromDefinition(definition),"),
+              ("String ageSecretKey = '',\n  }) async {\n    _showProfiles();",
+               "String ageSecretKey = '',\n  }) async {\n"
+               "    if (!isAllowedSubscriptionUrl(link)) {\n"
+               "      throw MessageException(allowedSubscriptionTip);\n"
+               "    }\n"
+               "    _showProfiles();"),
+          ))
+          PY
+          then
+            echo '::error::CONCORD_IMPORTED_PROFILE_POLICY_FAILED'
+            exit 1
+          fi
+          if ! dart format lib/common/request.dart lib/models/profile.dart lib/providers/actions/profiles.dart >"$RUNNER_TEMP/concord-import-format.log" 2>&1; then
+            echo '::error::CONCORD_IMPORTED_PROFILE_FORMAT_FAILED'
+            exit 1
+          fi
+          # The release metadata port still requires its own check. Leave request.dart in the
+          # conflict gate by counting this independently from the paths still in the index.
+          git add -- lib/models/profile.dart lib/providers/actions/profiles.dart
+          echo CONCORD_IMPORTED_PROFILE_POLICY_PRESERVED
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
@@ -413,6 +482,7 @@ jobs:
           fi
           test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
           after=$(git diff --name-only --diff-filter=U | wc -l)
+          echo CONCORD_RELEASE_METADATA_REVIEW_PENDING
           {
             printf '## WONDERX Concord integration\n\n'
             printf 'WONDERX: `%s` · Official: `%s` · Concord: `%s`\n\n' "$V1_BASE" "$UPSTREAM_RELEASE" "$CONCORD_RELEASE"
