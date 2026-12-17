@@ -21,6 +21,7 @@ jobs:
     timeout-minutes: 15
     env:
       V1_BASE: ffec41127ea4e73566417a64aaa202d45935b17f
+      V1_UA_SOURCE: af1a8c327e5e8ac56409f2b5e441da0866a10c4c
       UPSTREAM_BASE: deba70d80d2af509171f9c6465de9d14719f0399
       UPSTREAM_RELEASE: dc3f620159197a3bfeb99f6d70185266d314de42
       CONCORD_RELEASE: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
@@ -59,12 +60,14 @@ jobs:
           printf '::add-mask::%s\n' "$auth"
           if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git "$V1_BASE" \
+            git fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git \
+              "$V1_BASE:refs/wonderx/private/base" "$V1_UA_SOURCE:refs/wonderx/private/ua" \
             >"$stage/private-fetch.log" 2>&1; then
             echo '::error::EXACT_PRIVATE_SNAPSHOT_READ_FAILED'
             exit 1
           fi
-          test "$(git rev-parse FETCH_HEAD)" = "$V1_BASE"
+          test "$(git rev-parse refs/wonderx/private/base)" = "$V1_BASE"
+          test "$(git rev-parse refs/wonderx/private/ua)" = "$V1_UA_SOURCE"
       - name: Integrate Concord layout and settle mechanical conflicts
         shell: bash
         run: |
@@ -96,6 +99,26 @@ jobs:
                 ;;
             esac
           done <"$RUNNER_TEMP/concord-conflicts.zlist"
+          # Apply the reviewed platform choices without printing the private files.
+          if ! {
+            git restore -SW --source="$V1_UA_SOURCE" -- lib/common/package.dart
+            git restore -SW --source="$ours" -- macos/Runner/Configs/AppInfo.xcconfig windows/runner/Runner.rc
+            git restore -SW --source="$theirs" -- android/core/build.gradle.kts android/gradle.properties pubspec.yaml
+            sed -i 's/^version: 0\.9\.6+2026110401$/version: 0.9.6-v1.preview.1+2026121702/' pubspec.yaml
+            git add -- pubspec.yaml
+          } >"$RUNNER_TEMP/concord-identity.log" 2>&1; then
+            echo '::error::IDENTITY_RESOLUTION_FAILED'
+            exit 1
+          fi
+          if ! grep -qxF 'version: 0.9.6-v1.preview.1+2026121702' pubspec.yaml ||
+             ! grep -q 'flclash-x nowhere/1' lib/common/package.dart ||
+             ! grep -qxF 'PRODUCT_BUNDLE_IDENTIFIER = com.follow.clash' macos/Runner/Configs/AppInfo.xcconfig ||
+             ! grep -q 'applicationId = "com.follow.clash"' android/app/build.gradle.kts ||
+             ! grep -qxF 'android.newDsl=true' android/gradle.properties; then
+            echo '::error::INSTALL_OR_SUBSCRIPTION_IDENTITY_MISMATCH'
+            exit 1
+          fi
+          printf 'CONCORD_IDENTITY_EXISTING_BUNDLE_AND_BUILD_NUMBER_CONFIRMED\n'
           test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
           after=$(git diff --name-only --diff-filter=U | wc -l)
           {
