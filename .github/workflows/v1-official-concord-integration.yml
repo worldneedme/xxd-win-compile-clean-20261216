@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-lifecycle-icon-20261217]
+    branches: [review/v1-concord-dashboard-schema-20261217]
 permissions:
   contents: read
 concurrency:
@@ -597,6 +597,122 @@ jobs:
           fi
           git add -- lib/providers/actions/setup.dart macos/Runner.xcodeproj/project.pbxproj
           echo CONCORD_LIFECYCLE_PROFILE_CONSTRAINT_AND_WONDERX_MACOS_ICON_PRESERVED
+          # Restore a coherent Concord schema and carry over the visible V1 dashboard controls.
+          if ! git restore -SW --source="$theirs" -- \
+            lib/enum/enum.dart lib/features/editor/clash_schema.dart lib/models/clash_config.dart \
+            lib/models/generated/clash_config.g.dart lib/views/dashboard/dashboard.dart \
+            lib/views/dashboard/widgets/current_outbound.dart lib/views/dashboard/widgets/proxy_groups.dart \
+            lib/views/dashboard/widgets/traffic.dart test/views/dashboard/layout_test.dart \
+            test/views/dashboard/network_speed_test.dart test/widgets/uncovered_views_test.dart \
+            >"$RUNNER_TEMP/concord-dashboard-restore.log" 2>&1; then
+            echo '::error::CONCORD_DASHBOARD_SOURCE_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! V1_OURS="$ours" python3 - >"$RUNNER_TEMP/concord-dashboard.log" 2>&1 <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          def one(text, old, new):
+              if text.count(old) != 1:
+                  raise ValueError("unexpected pinned dashboard source")
+              return text.replace(old, new, 1)
+
+          proxy = Path("lib/views/dashboard/widgets/proxy_groups.dart")
+          text = proxy.read_text()
+          text = one(text, "    ? ref.watch(visibleGroupsStateProvider).value\n    : null;",
+              "    ? switch (ref.watch(visibleGroupsStateProvider).value) {\n"
+              "        final groups? => primarySelectorGroups(groups),\n"
+              "        null => null,\n"
+              "      }\n"
+              "    : null;")
+          proxy.write_text(text)
+
+          dashboard = Path("lib/views/dashboard/dashboard.dart")
+          text = dashboard.read_text()
+          if text.count("if (widget.platforms.contains(platform)) widget,") != 2:
+              raise ValueError("unexpected dashboard flow layouts")
+          text = text.replace("if (widget.platforms.contains(platform)) widget,",
+              "if (widget != DashboardWidget.intranetIp && widget.platforms.contains(platform)) widget,")
+          text = one(text, "appSettingProvider.select((state) => state.dashboardSlots),",
+              "appSettingProvider.select((state) => state.dashboardSlots),")
+          dashboard.write_text(text)
+
+          registry = Path("lib/views/dashboard/widget_registry.dart")
+          text = registry.read_text()
+          registry.write_text(one(text, "DashboardWidget.intranetIp => const IntranetIpCard(),",
+                                        "DashboardWidget.intranetIp => const SizedBox.shrink(),"))
+
+          outbound = Path("lib/views/dashboard/widgets/current_outbound.dart")
+          text = outbound.read_text()
+          a = text.index("class ExitStatusContent")
+          b = text.index("// An address reserved", a)
+          live_widget = """class ExitStatusContent extends StatelessWidget {
+            const ExitStatusContent({
+              super.key,
+              required this.header,
+              required this.running,
+              required this.suspended,
+            });
+
+            final Widget header;
+            final bool running;
+            final bool suspended;
+
+            @override
+            Widget build(BuildContext context) => Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                header,
+                Opacity(
+                  opacity: running && !suspended ? 1 : 0.65,
+                  child: CurrentNodeName(style: DefaultTextStyle.of(context).style),
+                ),
+              ],
+            );
+          }
+
+          """
+          text = text[:a] + live_widget + text[b:]
+          text = one(text, "import 'current_outbound_exit.dart';", "import 'current_node_name.dart';\nimport 'current_outbound_exit.dart';")
+          for name in ("service_probe", "ip_quality", "outbound_ip", "routed_probe"):
+              text = "\n".join(line for line in text.split("\n") if not line.startswith("import ") or not line.endswith(f"/{name}.dart';"))
+          outbound.write_text(text)
+
+          traffic = Path("lib/views/dashboard/widgets/traffic.dart")
+          text = traffic.read_text()
+          text = one(text, "style: DashboardText.figure(context, style),",
+              "style: system.isDesktop\n"
+              "    ? AppTextStyle.custom(context, size: style.size * 1.28, leading: style.size * 1.28, weight: FontWeight.w700)\n"
+              "    : DashboardText.figure(context, style),")
+          traffic.write_text(text)
+
+          config = Path("lib/models/clash_config.dart")
+          text = config.read_text()
+          old = subprocess.check_output(["git", "show", os.environ["V1_OURS"] + ":" + str(config)], text=True)
+          text = one(text, "const defaultTunMtu = 9000;", "const defaultTunMtu = 1500;")
+          if "const defaultGeneralOverrideKeys" not in text and "const defaultGeneralOverrideKeys" in old:
+              first = old.index("const defaultGeneralOverrideKeys")
+              last = old.index("};", first) + 2
+              text += "\n" + old[first:last] + "\n"
+          config.write_text(text)
+          PY
+          then
+            echo '::error::CONCORD_DASHBOARD_SCHEMA_RECONCILIATION_FAILED'
+            exit 1
+          fi
+          if ! dart format lib/models/clash_config.dart lib/views/dashboard/dashboard.dart \
+            lib/views/dashboard/widget_registry.dart lib/views/dashboard/widgets/current_outbound.dart \
+            lib/views/dashboard/widgets/proxy_groups.dart lib/views/dashboard/widgets/traffic.dart \
+            >"$RUNNER_TEMP/concord-dashboard-format.log" 2>&1; then
+            echo '::error::CONCORD_DASHBOARD_FORMAT_FAILED'
+            exit 1
+          fi
+          git add -- lib/models/clash_config.dart lib/views/dashboard/dashboard.dart \
+            lib/views/dashboard/widget_registry.dart lib/views/dashboard/widgets/current_outbound.dart \
+            lib/views/dashboard/widgets/proxy_groups.dart lib/views/dashboard/widgets/traffic.dart
+          echo CONCORD_DASHBOARD_NODE_VIEW_AND_SCHEMA_BASELINE_PREPARED
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
@@ -674,3 +790,36 @@ jobs:
             echo '::error::Unresolved integration paths require review before any build'
             exit 1
           fi
+      - name: Resolve exact upstream dependencies and analyze the V1 integration
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/v1-concord/source"
+          git config url.https://github.com/.insteadOf git@github.com:
+          git submodule sync --recursive >"$RUNNER_TEMP/concord-submodules.log" 2>&1
+          if ! git submodule update --init --recursive --depth 1 >>"$RUNNER_TEMP/concord-submodules.log" 2>&1; then
+            echo '::error::CONCORD_EXACT_SUBMODULE_FETCH_FAILED'
+            exit 1
+          fi
+          if ! flutter pub get >"$RUNNER_TEMP/concord-pub.log" 2>&1; then
+            echo '::error::CONCORD_DEPENDENCY_RESOLUTION_FAILED'
+            exit 1
+          fi
+          echo CONCORD_FLUTTER_DEPENDENCIES_RESOLVED
+          result=0
+          flutter analyze --no-fatal-infos >"$RUNNER_TEMP/concord-analyze.log" 2>&1 || result=$?
+          python3 - "$RUNNER_TEMP/concord-analyze.log" <<'PY'
+          import collections
+          import re
+          import sys
+
+          counts = collections.Counter()
+          with open(sys.argv[1], encoding="utf-8", errors="replace") as lines:
+              for line in lines:
+                  row = re.search(r"^\s*(error|warning|info)\s*[•-].*[•-]\s*([a-z][a-z_0-9]+)\s*$", line)
+                  if row:
+                      counts[row.groups()] += 1
+          for (level, code), occurrences in counts.most_common(16):
+              print(f"CONCORD_ANALYZE {level} {code} {occurrences}")
+          PY
+          test "$result" -eq 0
+          echo CONCORD_FLUTTER_ANALYZE_PASSED
