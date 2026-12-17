@@ -34,7 +34,7 @@ jobs:
           printf '::add-mask::%s\n' "$auth"
           if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$parent" fetch -q --no-tags --depth=1 --filter=blob:none \
+            git -C "$parent" fetch -q --no-tags --depth=1 \
             https://github.com/worldneedme/xxdmanfl0609.git \
             "$V1_BASELINE:refs/v1/base" "$V1_CANDIDATE:refs/v1/candidate" \
             >"$RUNNER_TEMP/v1-parent-fetch.log" 2>&1; then
