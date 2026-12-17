@@ -4,7 +4,7 @@ import cv2,numpy as np,pytesseract
 from PIL import Image,ImageGrab
 from pywinauto import Desktop
 from skimage.metrics import structural_similarity
-def snap(p): ImageGrab.grab().save(p)
+def snap(p): ImageGrab.grab(bbox=(0,0,1280,800)).save(p)
 def ocr_click(text,out):
  im=np.array(ImageGrab.grab());data=pytesseract.image_to_data(im,output_type=pytesseract.Output.DICT)
  for i,t in enumerate(data['text']):
