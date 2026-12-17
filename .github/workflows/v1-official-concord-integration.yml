@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-native-runner-20261217]
+    branches: [review/v1-concord-hosted-matrix-20261217]
 permissions:
   contents: read
   actions: read
@@ -193,10 +193,17 @@ jobs:
           fi
           unset auth PARENT_TOKEN
           test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          if ! git -C "$root/protocols" restore --source=FETCH_HEAD --staged --worktree -- tools/concord-v1 >"$RUNNER_TEMP/concord-windows-overlays.log" 2>&1; then
+          if ! git -C "$root/protocols" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$root/protocols"; then
             echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
             exit 1
           fi
+          git -C concord config core.autocrlf false
+          python - <<'PY'
+          from pathlib import Path
+          for script in (Path("..") / "protocols" / "tools" / "concord-v1").glob("apply-*.sh"):
+              if b"\r" in script.read_bytes():
+                  raise SystemExit("V1_PROTOCOL_OVERLAY_LINE_ENDINGS_INVALID")
+          PY
           for protocol in nowhere juicity trusttunnel; do
             if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
               echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
@@ -390,11 +397,11 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: encrypted-windows-x64-concord-preflight
+          name: encrypted-windows-x64-concord
           path: ${{ runner.temp }}/v1-concord/sealed/x64-test-package.tar.gz.cms
           if-no-files-found: ignore
           retention-days: 1
-  nowhere:
+  windows_arm64:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
       github.event.repository.private == false &&
@@ -402,139 +409,824 @@ jobs:
       github.run_attempt == 1 &&
       github.sha == vars.V1_CONCORD_INTEGRATION_SHA
     environment: v1-public-encrypted-build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
+    runs-on: windows-11-arm
+    timeout-minutes: 85
     env:
-      CARGO_TERM_COLOR: never
-      CARGO_INCREMENTAL: '0'
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
     steps:
-      - name: Check pinned Concord and private Nowhere source
+      - name: Fetch and verify the installed 0.9.5 r2 baseline
+        shell: bash
+        env:
+          BASELINE_ASSET: ${{ secrets.V1_BASELINE_WINDOWS_ARM64_URL }}
+        run: |
+          set -euo pipefail
+          test -n "$BASELINE_ASSET"
+          mkdir -p "$RUNNER_TEMP/v1-concord"
+          baseline="$RUNNER_TEMP/v1-concord/baseline.exe"
+          if ! curl --fail --silent --show-error --retry 2 --max-time 180 \
+              --proto '=https' -o "$baseline" -- "$BASELINE_ASSET" >"$RUNNER_TEMP/baseline-download.log" 2>&1; then
+            echo '::error::V1_BASELINE_DOWNLOAD_FAILED'
+            exit 1
+          fi
+          unset BASELINE_ASSET
+          printf '%s  %s\n' 'bf4a9996561de0c97b4b1dcaf0a60b88f1a0f729413a1468ce728195602f3f3f' "$baseline" | sha256sum -c - >/dev/null
+          curl --fail --silent --show-error --retry 2 \
+            -o "$RUNNER_TEMP/v1-concord/v1_windows_upgrade_smoke.ps1" \
+            https://raw.githubusercontent.com/worldneedme/xxd-win-compile-clean-20261216/9857ef676b2b161fc56328a9bc7a259ab78bf65e/.github/scripts/v1_windows_upgrade_smoke.ps1
+          printf '%s  %s\n' eff2ab54ae03d851a6fa66416a61b784ef7312807b1f1aced394bfefc0a48ccd \
+            "$RUNNER_TEMP/v1-concord/v1_windows_upgrade_smoke.ps1" | sha256sum -c - >/dev/null
+          echo V1_095_R2_BASELINE_AND_SMOKE_VERIFIED
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sealed-concord-windows-source
+          run-id: 50004737285
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/v1-transfer
+      - name: Verify the recipients and decrypt the authenticated source snapshot
+        shell: bash
+        env:
+          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
+          TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
+          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
+          stage="$RUNNER_TEMP/v1-concord"
+          mkdir -p "$stage"
+          git config --global core.longpaths true
+          printf '%s' "$RECIPIENT_PEM_B64" | base64 --decode >"$stage/recipient.pem"
+          actual=$(openssl x509 -in "$stage/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = "$RECIPIENT_SHA"
+          printf '%s' "$TRANSFER_CERT" | base64 --decode >"$stage/windows-transfer.pem"
+          actual=$(openssl x509 -in "$stage/windows-transfer.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
+          trap 'rm -f "$stage/windows-key.pem" "$stage/transfer.tar.gz"' EXIT
+          printf '%s\n' "$TRANSFER_KEY" >"$stage/windows-key.pem"
+          unset TRANSFER_KEY
+          if ! openssl cms -decrypt -binary -inform DER -in "$RUNNER_TEMP/v1-transfer/windows-source.tar.gz.cms" \
+            -recip "$stage/windows-transfer.pem" -inkey "$stage/windows-key.pem" -out "$stage/transfer.tar.gz" \
+            >"$RUNNER_TEMP/concord-transfer-open.log" 2>&1; then
+            echo '::error::CONCORD_AUTHENTICATED_SOURCE_TRANSFER_FAILED'
+            exit 1
+          fi
+          rm -f "$stage/windows-key.pem"
+          posix_stage=$(cygpath -u "$stage")
+          if ! tar --exclude=source/.claude --no-same-owner --no-same-permissions -xzf "$posix_stage/transfer.tar.gz" -C "$posix_stage" >"$RUNNER_TEMP/concord-transfer-unpack.log" 2>&1; then
+            if grep -qiE 'symbolic link|symlink' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_SYMLINK_FAILURE
+            elif grep -qiE 'permission denied|access is denied' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_PERMISSIONS_FAILURE
+            elif grep -qiE 'file name too long|filename.*too long' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_LONG_PATH_FAILURE
+            elif grep -qiE 'resolve|rmt|remote host|connection refused' "$RUNNER_TEMP/concord-transfer-unpack.log"; then
+              echo CONCORD_WINDOWS_UNPACK_PATH_INTERPRETATION_FAILURE
+            fi
+            echo '::error::CONCORD_WINDOWS_SOURCE_UNPACK_FAILED'
+            exit 1
+          fi
+          cd "$stage/source"
+          git config core.autocrlf false
+          test "$(cat "$stage/source.sha")" = 21c259bb03950abb83cd85d32018b4037e48faac
+          test "$(git rev-parse HEAD)" = "$(cat "$stage/source.sha")"
+          test "$(git -C concord rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+          test "$(git -C plugins/prism_ui rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
+          printf 'CONCORD_WINDOWS_FROZEN_SOURCE_VERIFIED %s\n' "$(cat "$stage/source.sha")"
+      - name: Set up native Windows ARM64 Rust and LLVM
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $hostLine = (rustup show 2>$null | Select-String 'Default host:').Line
+          if ($hostLine -notmatch 'aarch64-pc-windows-msvc') {
+            $installer = Join-Path $env:RUNNER_TEMP 'rustup-arm64.exe'
+            Invoke-WebRequest -Uri 'https://win.rustup.rs/aarch64' -OutFile $installer
+            & $installer -y --default-toolchain none --default-host aarch64-pc-windows-msvc
+            if ($LASTEXITCODE -ne 0) { throw 'ARM64_RUSTUP_INSTALL_FAILED' }
+          }
+          $cargo = Join-Path $env:USERPROFILE '.cargo\bin'
+          Add-Content -LiteralPath $env:GITHUB_PATH $cargo
+          $env:PATH = "$cargo;$env:PATH"
+          rustup toolchain install 1.100.0-aarch64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64_RUST_100_INSTALL_FAILED' }
+          rustup toolchain install 1.99.0-aarch64-pc-windows-msvc --profile minimal
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64_RUST_99_INSTALL_FAILED' }
+          rustup default 1.100.0-aarch64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64_RUST_HOST_FAILED' }
+          $archive = 'llvm-mingw-20261104-ucrt-aarch64'
+          $zip = Join-Path $env:RUNNER_TEMP "$archive.zip"
+          Invoke-WebRequest -Uri "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/$archive.zip" -OutFile $zip
+          $expected = '7d7f8387a8706639b0b47a629d6e23f8b3ef9acce67e9832b8cd4c5bb2816eab'
+          if ((Get-FileHash -Algorithm SHA256 $zip).Hash -ne $expected) { throw 'ARM64_LLVM_DIGEST_MISMATCH' }
+          tar -xf $zip -C $env:RUNNER_TEMP
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64_LLVM_UNPACK_FAILED' }
+          Add-Content -LiteralPath $env:GITHUB_PATH (Join-Path $env:RUNNER_TEMP "$archive\bin")
+          Add-Content -LiteralPath $env:GITHUB_PATH 'C:\Program Files\LLVM\bin'
+          Add-Content -LiteralPath $env:GITHUB_ENV 'LIBCLANG_PATH=C:\Program Files\LLVM\bin'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Set up the pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: master
+          cache: false
+      - name: Resolve Flutter dependencies on Windows
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/v1-concord/source"
+          if ! flutter pub get >"$RUNNER_TEMP/concord-windows-pub.log" 2>&1; then
+            echo '::error::CONCORD_WINDOWS_DEPENDENCY_RESOLUTION_FAILED'
+            exit 1
+          fi
+          echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
+      - name: Regenerate Dart providers and models before AOT compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/v1-concord/source"
+          original="$RUNNER_TEMP/concord-pubspec-before-codegen.yaml"
+          cp pubspec.yaml "$original"
+          trap 'cp "$original" pubspec.yaml' EXIT
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          manifest = Path("pubspec.yaml")
+          content = manifest.read_text(encoding="utf-8")
+          codegen, replaced = re.subn(r"(?m)^(\s+build_assets:\s*)true\s*$", r"\1false", content)
+          if replaced != 2:
+              raise SystemExit("CONCORD_CODEGEN_ASSET_HOOK_SWITCH_MISMATCH")
+          manifest.write_text(codegen, encoding="utf-8")
+          PY
+          if ! dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/concord-codegen.log" 2>&1; then
+            echo '::error::CONCORD_DART_CODEGEN_FAILED'
+            exit 1
+          fi
+          cp "$original" pubspec.yaml
+          test -s lib/providers/generated/app.g.dart
+          if grep -q 'PendingRun' lib/providers/generated/app.g.dart && ! grep -q 'class PendingRun' lib/providers/app.dart; then
+            echo '::error::CONCORD_DART_PROVIDER_OUTPUT_STALE'
+            exit 1
+          fi
+          echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
+      - name: Apply the official Windows native runner and V1 protocol overlays
         shell: bash
         env:
           PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
         run: |
           set -euo pipefail
-          work="$RUNNER_TEMP/nowhere"
-          mkdir -p "$work/concord" "$work/private"
-          git -C "$work/concord" init --quiet
-          git -C "$work/private" init --quiet
-          if ! git -C "$work/concord" fetch --quiet --no-tags --depth=1 https://github.com/concord-net/Concord.git 1a5fa60285bc2a864a5cd539c55a81f13b31eba0 >"$work/pin.log" 2>&1; then
-            echo '::error::CONCORD_PIN_FETCH_FAILED'
-            exit 1
-          fi
-          git -C "$work/concord" checkout --quiet --detach FETCH_HEAD
+          root="$RUNNER_TEMP/v1-concord"
+          cd "$root/source"
+          upstream=https://raw.githubusercontent.com/concord-net/FlClash/dc3f620159197a3bfeb99f6d70185266d314de42
+          curl -fsSL --retry 3 -o "$root/main.cpp" "$upstream/windows/runner/main.cpp"
+          curl -fsSL --retry 3 -o "$root/rust_api.h" "$upstream/windows/runner/rust_api.h"
+          printf '%s  %s\n' c0843c5a92908466d3f7a287a6853e5014a8720ccd297a0532f0a29cc2c56480 "$root/main.cpp" \
+            595f58718d55dbd92aa104f28a2f12fff516d0717e5d8be905fb7af0c757da5d "$root/rust_api.h" | sha256sum -c - >/dev/null
+          sed 's/window.Create(L"FlClash",/window.Create(L"WONDERX V1",/' "$root/main.cpp" > windows/runner/main.cpp
+          cp "$root/rust_api.h" windows/runner/rust_api.h
+          grep -qF 'window.Create(L"WONDERX V1",' windows/runner/main.cpp
+          grep -qF 'flclash_forward_links' windows/runner/main.cpp
+          grep -qF 'flclash_clear_stale_proxy' windows/runner/main.cpp
+          echo V1_OFFICIAL_WINDOWS_RUNNER_VERIFIED
           test -n "$PARENT_TOKEN"
+          mkdir -p "$root/protocols"
+          git -C "$root/protocols" init --quiet
           auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 -w0)
           printf '::add-mask::%s\n' "$auth"
           if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
-            git -C "$work/private" fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$work/private.log" 2>&1; then
-            echo '::error::NOWHERE_PRIVATE_FETCH_FAILED'
+            git -C "$root/protocols" fetch --quiet --no-tags --depth=1 \
+            https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$RUNNER_TEMP/concord-windows-overlays.log" 2>&1; then
+            echo '::error::V1_PROTOCOLS_PRIVATE_FETCH_FAILED'
             exit 1
           fi
-          unset PARENT_TOKEN auth
-          test "$(git -C "$work/private" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
-          git -C "$work/private" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$work"
-          if ! bash "$work/tools/concord-v1/apply-nowhere.sh" "$work/concord" >"$work/apply.log" 2>&1; then
-            echo '::error::NOWHERE_PATCH_FAILED'
+          unset auth PARENT_TOKEN
+          test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
+          if ! git -C "$root/protocols" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$root/protocols"; then
+            echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
             exit 1
           fi
-          echo NOWHERE_PRIVATE_PATCH_VERIFIED
-      - name: Compile protocol tests and verify Concord outbound integration
+          git -C concord config core.autocrlf false
+          python - <<'PY'
+          from pathlib import Path
+          for script in (Path("..") / "protocols" / "tools" / "concord-v1").glob("apply-*.sh"):
+              if b"\r" in script.read_bytes():
+                  raise SystemExit("V1_PROTOCOL_OVERLAY_LINE_ENDINGS_INVALID")
+          PY
+          for protocol in nowhere juicity trusttunnel; do
+            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-windows-apply-$protocol.log" 2>&1; then
+              echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
+              exit 1
+            fi
+          done
+          if ! cargo +1.100.0 update --workspace --manifest-path concord/Cargo.toml >"$RUNNER_TEMP/concord-windows-cargo-lock.log" 2>&1; then
+            echo '::error::V1_NATIVE_CARGO_LOCK_UPDATE_FAILED'
+            exit 1
+          fi
+          echo V1_WINDOWS_CONCORD_PROTOCOL_OVERLAYS_VERIFIED
+      - name: Compile and package the Windows ARM64 integration
         shell: bash
         run: |
-          set -euo pipefail
-          work="$RUNNER_TEMP/nowhere"
-          cd "$work/concord"
-          rustup toolchain install 1.100.0 --profile minimal
-          report_rust() {
-            python3 - "$1" <<'PY'
-          import json
+          cd "$RUNNER_TEMP/v1-concord/source"
+          ca=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$ca" https://curl.se/ca/cacert-2026-09-25.pem
+          printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 "$ca" | sha256sum -c -
+          args=(windows --arch arm64 --targets exe,zip --tag v0.9.6-pre.2)
+          if ! dart tool/package.dart "${args[@]}" --dry-run >"$RUNNER_TEMP/concord-windows-package-plan.log" 2>&1; then
+            if grep -qiE 'not a release version|neither.*pre' "$RUNNER_TEMP/concord-windows-package-plan.log"; then
+              echo CONCORD_WINDOWS_PACKAGE_PLAN_VERSION_CONTRACT
+            elif grep -qiE 'format(exception)?|option|argument' "$RUNNER_TEMP/concord-windows-package-plan.log"; then
+              echo CONCORD_WINDOWS_PACKAGE_PLAN_ARGUMENT_CONTRACT
+            fi
+            echo '::error::CONCORD_WINDOWS_PACKAGE_PLAN_FAILED'
+            exit 1
+          fi
+          echo CONCORD_WINDOWS_PACKAGE_PLAN_VERIFIED
+          result=0
+          dart tool/package.dart "${args[@]}" -v >"$RUNNER_TEMP/concord-windows-package.log" 2>&1 || result=$?
+          if [ "$result" -ne 0 ]; then
+            mkdir -p "$RUNNER_TEMP/v1-concord/arm64-smoke"
+            python - "$RUNNER_TEMP/concord-windows-package.log" "$RUNNER_TEMP/v1-concord/arm64-smoke/compile-status.txt" <<'PY'
           import re
           import sys
           from pathlib import Path
 
-          log_path = Path(sys.argv[1])
-          seen = set()
           markers = {
-              "UNRESOLVED_DEPENDENCY": r"failed to (select a version|get |download)",
-              "LINK": r"linking with .* failed|undefined reference",
-              "NATIVE_BUILD": r"failed to run custom build command",
-              "LOCK": r"lock file.*needs to be updated",
-              "PANIC": r"panicked at|test result: FAILED",
+              "RUSTUP": r"rustup|toolchain .*not installed",
+              "CARGO": r"cargo build|could not compile|rustc",
+              "LINKER": r"link\.exe|undefined symbol|error lnk",
+              "FLUTTER": r"flutter assemble|flutter build|build windows",
+              "INNO_SETUP": r"inno setup|iscc",
+              "PATH": r"path too long|filename or extension is too long",
+              "DEPENDENCY": r"failed to download|failed to fetch|could not resolve",
+              "DART_EXCEPTION": r"unhandled exception|formatexception|argumenterror|processexception|packageerror",
+              "COMMAND_EXIT": r"exited with|exit code|returned nonzero|exit status",
+              "PERMISSION": r"permission denied|access is denied|access denied",
+              "CMAKE": r"cmake|msbuild",
           }
-          for line in log_path.read_text(errors="replace").splitlines():
-              match = re.search(r'"code":\{"code":"(E[0-9]{4})"', line)
-              if match:
-                  marker = match[1]
-                  if marker not in seen:
-                      print(f"V1_RUST_DIAGNOSTIC {marker}")
-                      seen.add(marker)
-                  parsed = json.loads(line)
-                  if parsed.get("reason") != "compiler-message":
-                      continue
-                  message = parsed.get("message", {})
-                  for span in message.get("spans", []):
-                      if not span.get("is_primary"):
-                          continue
-                      name = Path(span.get("file_name", "")).name
-                      row = span.get("line_start")
-                      if name in {"nowhere.rs", "juicity.rs", "trusttunnel.rs", "types.rs", "parse.rs", "build.rs", "outbound.rs"} and isinstance(row, int):
-                          print(f"V1_RUST_LOCATION {name}:{row} {marker}")
-                      label = span.get("label") or ""
-                      if re.fullmatch(r"(expected|found|requires|missing) [A-Za-z0-9 _:(),<>./&'\x60+-]{1,120}", label):
-                          print(f"V1_RUST_TYPE {label}")
-                  continue
-              for marker, expression in markers.items():
-                  if marker not in seen and re.search(expression, line):
-                      print(f"NOWHERE_RUST_DIAGNOSTIC {marker}")
-                      seen.add(marker)
+          stage = "package"
+          statuses = []
+          for line in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+              lowered = line.lower()
+              if "flutter build" in lowered:
+                  stage = "flutter-build"
+              if "cargo build" in lowered:
+                  stage = "native-cargo"
+              if "iscc" in lowered or "inno setup" in lowered:
+                  stage = "inno-setup"
+              codes = re.findall(r"\b(?:MSB\d{4}|LNK\d{4}|C\d{4}|E\d{4})\b", line)
+              reported = [code for code, pattern in markers.items() if re.search(pattern, lowered)]
+              if reported or codes:
+                  statuses.append(f"{stage}: {','.join(reported + codes[:4])}")
+          # Publish only fixed phase identifiers and compiler diagnostic numbers.
+          unique = list(dict.fromkeys(statuses))
+          Path(sys.argv[2]).write_text("\n".join(unique[-30:]) + "\n", encoding="utf-8")
+          for line in unique[-14:]:
+              print(f"CONCORD_WINDOWS_DIAGNOSTIC {line}")
           PY
+            echo "::error::CONCORD_WINDOWS_NATIVE_PACKAGE_FAILED exit=$result"
+            exit 1
+          fi
+          python - <<'PY'
+          from pathlib import Path
+
+          files = [path for path in Path("dist").iterdir() if path.is_file() and path.suffix.lower() in {".exe", ".zip"}]
+          if tuple(sorted(path.suffix.lower() for path in files)) != (".exe", ".zip"):
+              raise SystemExit("CONCORD_WINDOWS_PACKAGE_COUNT_MISMATCH")
+          if any(path.stat().st_size < 1024 * 1024 for path in files):
+              raise SystemExit("CONCORD_WINDOWS_EMPTY_PACKAGE")
+          print("CONCORD_WINDOWS_NATIVE_PACKAGE_READY types=exe,zip")
+          PY
+      - name: Seal scoped Flutter and native hook failure details
+        if: failure()
+        shell: bash
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/v1-concord"
+          mkdir -p "$stage/scoped-diagnostic"
+          test -f "$RUNNER_TEMP/concord-windows-package.log" || exit 0
+          python - "$stage/source" "$RUNNER_TEMP/concord-windows-package.log" "$stage/scoped-diagnostic/failure.json" <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+
+          source, build_log, report = map(Path, sys.argv[1:])
+          sources = [("flutter", build_log)]
+          native_cache = source / ".dart_tool" / "setup_build_cache"
+          hooks_runner = source / ".dart_tool" / "hooks_runner"
+          sources.extend(("setup-native", p) for p in native_cache.rglob("hook.log") if p.is_file())
+          for name in ("stderr.txt", "stdout.txt", "stderr", "*.log"):
+              sources.extend(("flutter-hook", p) for p in hooks_runner.rglob(name) if p.is_file())
+
+          prefix = re.compile(r"^\s*(?:\[\s*\+?[^\]]{1,24}\]|[0-9]+>)\s*")
+          interesting = re.compile(r"error|failed|exception|terminated|panic|unsupported|cannot|not found|unknown argument|denied|invalid", re.I)
+          forbidden = re.compile(r"authorization|bearer\s|password|session[-_ ]?token|private[_ -]?key|BEGIN .* KEY|secret|cookie|subscription", re.I)
+          wrappers = re.compile(r"MSB8066|Exception: Build process failed|Command failed \(exit|Process completed with exit code", re.I)
+          urls = re.compile(r"(?i)(?:[a-z][a-z0-9+.-]*://|www\.)[^\s\]\)<>]+")
+          winpaths = re.compile(r"""(?i)(?:[a-z]:[\\/]|\\\\)[^\s"'<>%|]+""")
+          posixpaths = re.compile(r"""(?<!\w)/(?:[\w.%-]+/)+[\w.%+-]*""")
+          high_entropy = re.compile(r"(?<![\w-])[A-Za-z0-9_+=/-]{35,}(?![\w-])")
+          emails = re.compile(r"\b[\w.+-]+@[\w.-]+\.[a-z]{2,}\b", re.I)
+          ips = re.compile(r"(?<!\d)(?:\d{1,3}\.){3}\d{1,3}(?!\d)")
+          ansi = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          evidence = []
+          used = set()
+          for name, path in sources:
+              if path in used or path.stat().st_size > 24_000_000:
+                  continue
+              used.add(path)
+              lines = []
+              for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
+                  line = prefix.sub("", ansi.sub("", raw)).strip()
+                  if not interesting.search(line) or forbidden.search(line):
+                      continue
+                  if re.match(r"^(?:[0-9]+\s+\||\(|\$\s|at\s|#\d+\s)", line):
+                      continue
+                  line = ips.sub("[ip]", emails.sub("[email]", urls.sub("[url]", line)))
+                  line = high_entropy.sub("[identifier]", posixpaths.sub("[path]", winpaths.sub("[path]", line)))
+                  line = "".join(c if c.isprintable() else " " for c in line)
+                  if len(line) > 700:
+                      line = line[:700]
+                  if line not in lines:
+                      lines.append(line)
+              if lines:
+                  native = [line for line in lines if not wrappers.search(line)]
+                  evidence.append({"stage": name, "first_native": native[:6], "tail": lines[-10:]})
+              if len(evidence) >= 10:
+                  break
+          report.write_text(json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
+          PY
+          printf '%s' 'LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSURRekNDQWl1Z0F3SUJBZ0lVQmNYc0ZRZ3BIangyMUxGZEd0cHRMTWs3QTR3d0RRWUpLb1pJaHZjTkFRRUwKQlFBd01URXZNQzBHQTFVRUF3d21WMDlPUkVWU1dDQldNU0J6WTI5d1pXUWdZMjl0Y0dsc1pYSWdaR2xoWjI1dgpjM1JwWTNNd0hoY05Nall4TWpFM01EZzFOakl4V2hjTk1qWXhNakU1TURnMU5qSXhXakF4TVM4d0xRWURWUVFECkRDWlhUMDVFUlZKWUlGWXhJSE5qYjNCbFpDQmpiMjF3YVd4bGNpQmthV0ZuYm05emRHbGpjekNDQVNJd0RRWUoKS29aSWh2Y05BUUVCQlFBRGdnRVBBRENDQVFvQ2dnRUJBSWtpaFR1WFFNWVd4dFg4RjBtYVIrbTlKNExvN2RJago5cUlUSUhqdjJDdm1pTEg0eE0rRTJuYUlWb0Q1MnJhK0tXa1ovWWJBZjJoWHlmQ3I1OGdsNDNUejBKSFliTlpoClhOc1MrL2x5MTZldXRwSkRSZFFocldPRXlyVndPWDZKdEZwRFMvYVY5QnpCdUtQSGg5cWk0LzBxcjNHd1RYdTEKSU9VbXdVYU5KbWcwL0kxR1BSUDNMV2srdUMvMUZITEEySGRCWERJeUgxbHBVeEZGZ09PbS9uOEwxemRzUWl6RApTZjNKYjNjaXJITjF5RVdJOVp5N3Yrc09GSkQzWDBmNjNpWTZXenBRRFg3NUJ2Rm5RdWp2N1VZRXhDRlNva1A1CnRXSlhjVm0rNnlYVVVkZmlMQllpSU1xK0JRZ3VHbERwSVVxYW1uQmNvbEZocFcrM1JVYm14N0VDQXdFQUFhTlQKTUZFd0hRWURWUjBPQkJZRUZJM3JtNHFVRTh2eWpUaldxZHowcWVTclNLYk5NQjhHQTFVZEl3UVlNQmFBRkkzcgptNHFVRTh2eWpUaldxZHowcWVTclNLYk5NQThHQTFVZEV3RUIvd1FGTUFNQkFmOHdEUVlKS29aSWh2Y05BUUVMCkJRQURnZ0VCQUZ0OHY1RVAwMjBQM2l5VENHS3htVEh0cXRUaGQrUmVzSkRpOFBNeXR3VERGSHlUUE9QellXL1YKaGdRcGE4VzV4TnhqVEdiT0JCZlMrQ2VFL1NvNUlhSW1LYU4vRzU3eGN0QWJ5bUVabnd1OFpjS0pEbEF2WjdMOQpEVkNqUno1OUwzVnM0dTZzQ0NLYmRxMEorTmdTakNQK0NEbUxTTnQrTXYwVVNXRmlNOWtkWExBa3FNRXA1aG92CjdIeVE0bzRJb3M5NEFSY1BxMzlKMjJRdjVoWDJHcFFqdk5LR3l2YkdMd1BpTmJsQkVTMnVpTUc4c25hdzhNWGoKUXBXTUJTT2tuN09ZU1RnbEpUZVc4WGkrdDVMTWRvVWVwMFZXeUU5V3FlYWFqVEhDdmJMeXJVYTF0bmdFdWhPWQo2Mm1DK2hKQXJQUkUrRlYybStFRm40aWkzMHFEY09zPQotLS0tLUVORCBDRVJUSUZJQ0FURS0tLS0tCg==' | base64 --decode >"$stage/scoped-diagnostic/recipient.pem"
+          actual=$(openssl x509 -in "$stage/scoped-diagnostic/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$actual" = '89d0b5c4ffb234b0bf5aaccf1b63a3f0fd2a148b2b04d1deb46b3fa37ad82940'
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$stage/scoped-diagnostic/failure.json" -out "$stage/scoped-diagnostic/failure.json.cms" \
+            "$stage/scoped-diagnostic/recipient.pem"
+          rm -f "$stage/scoped-diagnostic/failure.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: failure()
+        with:
+          name: concord-windows-arm64-exact-hook-diagnostic
+          path: ${{ runner.temp }}/v1-concord/scoped-diagnostic/failure.json.cms
+          if-no-files-found: ignore
+          retention-days: 2
+      - name: Run three native 0.9.5 r2 to 0.9.6 Windows ARM64 upgrade checks
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP 'v1-concord'
+          $installers = @(Get-ChildItem -LiteralPath (Join-Path $root 'source\dist') -File -Filter '*.exe')
+          if ($installers.Count -ne 1) { throw 'CONCORD_WINDOWS_SMOKE_INSTALLER_COUNT' }
+          & (Join-Path $root 'v1_windows_upgrade_smoke.ps1') `
+            -Baseline (Join-Path $root 'baseline.exe') `
+            -Candidate $installers[0].FullName `
+            -Results (Join-Path $root 'arm64-smoke')
+          $results = Join-Path $root 'arm64-smoke'
+          $receipts = @(Get-ChildItem -LiteralPath $results -Recurse -Filter receipt.json)
+          $screenshots = @(Get-ChildItem -LiteralPath $results -Recurse -Filter '*.png')
+          if ($receipts.Count -ne 3 -or $screenshots.Count -ne 6) { throw 'CONCORD_WINDOWS_SMOKE_EVIDENCE_COUNT' }
+          Write-Output 'V1_UPGRADE_SMOKE_COMPLETE rounds=3 screenshots=6 fixture=preferences_only'
+      - name: Seal Windows ARM64 packages and available screenshots
+        if: always()
+        shell: bash
+        run: |
+          root=$(cygpath -u "$RUNNER_TEMP")/v1-concord
+          test -f "$root/recipient.pem" || exit 0
+          if ! compgen -G "$root/source/dist/*.exe" >/dev/null && ! test -s "$root/arm64-smoke/compile-status.txt"; then exit 0; fi
+          mkdir -p "$root/sealed" "$root/arm64-smoke"
+          entries=(arm64-smoke)
+          if compgen -G "$root/source/dist/*.exe" >/dev/null; then entries+=(source/dist); fi
+          tar -czf "$root/arm64-test-package.tar.gz" -C "$root" "${entries[@]}"
+          openssl cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$root/arm64-test-package.tar.gz" -out "$root/sealed/arm64-test-package.tar.gz.cms" \
+            "$root/recipient.pem"
+          rm -f "$root/arm64-test-package.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: encrypted-windows-arm64-concord
+          path: ${{ runner.temp }}/v1-concord/sealed/arm64-test-package.tar.gz.cms
+          if-no-files-found: ignore
+          retention-days: 1
+  platform:
+    name: Compile and exercise ${{ matrix.lane }}
+    if: >-
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event.repository.private == false &&
+      github.actor == github.repository_owner &&
+      github.run_attempt == 1 &&
+      github.sha == vars.V1_CONCORD_INTEGRATION_SHA
+    environment: v1-public-encrypted-build
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - lane: macos-x86_64
+            platform: macos
+            arch: amd64
+            os: macos-15-intel
+            baseline_secret: V1_BASELINE_MACOS_INTEL_URL
+            baseline_sha: 7b9ef258a0aa2c6872de3d9192604bd4a521113e5e89e792860c9b43d7403fa7
+            extension: dmg
+          - lane: macos-arm64
+            platform: macos
+            arch: arm64
+            os: macos-15
+            baseline_secret: V1_BASELINE_MACOS_ARM64_URL
+            baseline_sha: 1fcddc380644391f808e6c21fbacc96d127ca4aef617dff4fa08de182999fa6e
+            extension: dmg
+          - lane: android-arm64-v8a
+            platform: android
+            arch: arm64
+            os: ubuntu-24.04
+            baseline_secret: V1_BASELINE_ANDROID_ARM64_URL
+            baseline_sha: d50f5cae50d4f0527f67a7da40d8c5a185d02599f195a1faccb1bde3fd681356
+            extension: apk
+    env:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - name: Fetch and verify exact 0.9.5 r2 install base
+        shell: bash
+        env:
+          BASELINE_ASSET: ${{ secrets[matrix.baseline_secret] }}
+          BASELINE_SHA: ${{ matrix.baseline_sha }}
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          set -euo pipefail
+          test -n "$BASELINE_ASSET"
+          root="$RUNNER_TEMP/v1-concord"
+          mkdir -p "$root"
+          if ! curl -fsS --retry 2 --max-time 180 --proto '=https' \
+              -o "$root/baseline.$EXTENSION" -- "$BASELINE_ASSET" >"$RUNNER_TEMP/concord-baseline-download.log" 2>&1; then
+            echo '::error::V1_BASELINE_DOWNLOAD_FAILED'
+            exit 1
+          fi
+          unset BASELINE_ASSET
+          printf '%s  %s\n' "$BASELINE_SHA" "$root/baseline.$EXTENSION" | shasum -a 256 -c - >/dev/null
+          echo V1_BASELINE_PACKAGE_VERIFIED
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: sealed-concord-windows-source
+          run-id: 50004737285
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/v1-transfer
+      - name: Authenticate and extract the private source snapshot
+        shell: bash
+        env:
+          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
+          TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
+          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
+          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          root="$RUNNER_TEMP/v1-concord"
+          mkdir -p "$root"
+          openssl_bin=$(command -v openssl)
+          if [ "$RUNNER_OS" = macOS ] && [ -x /opt/homebrew/opt/openssl@3/bin/openssl ]; then
+            openssl_bin=/opt/homebrew/opt/openssl@3/bin/openssl
+          elif [ "$RUNNER_OS" = macOS ] && [ -x /usr/local/opt/openssl@3/bin/openssl ]; then
+            openssl_bin=/usr/local/opt/openssl@3/bin/openssl
+          fi
+          printf 'V1_OPENSSL=%s\n' "$openssl_bin" >>"$GITHUB_ENV"
+          printf '%s' "$TRANSFER_CERT" | openssl base64 -A -d >"$root/transfer.pem"
+          printf '%s' "$RECIPIENT_PEM_B64" | openssl base64 -A -d >"$root/recipient.pem"
+          fingerprint() {
+            "$openssl_bin" x509 -in "$1" -outform DER | shasum -a 256 | cut -d' ' -f1
           }
-          if ! cargo +1.100.0 check -p concord-proxy --message-format=json >"$work/check.log" 2>&1; then
-            report_rust "$work/check.log"
-            echo '::error::NOWHERE_CONCORD_OUTBOUND_CHECK_FAILED'
+          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
+          test "$(fingerprint "$root/recipient.pem")" = "$RECIPIENT_SHA"
+          test "$(fingerprint "$root/transfer.pem")" = b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121
+          trap 'rm -f "$root/key.pem" "$root/snapshot.tar.gz"' EXIT
+          printf '%s\n' "$TRANSFER_KEY" >"$root/key.pem"
+          unset TRANSFER_KEY
+          "$openssl_bin" cms -decrypt -binary -inform DER \
+            -in "$RUNNER_TEMP/v1-transfer/windows-source.tar.gz.cms" \
+            -recip "$root/transfer.pem" -inkey "$root/key.pem" -out "$root/snapshot.tar.gz"
+          rm -f "$root/key.pem"
+          tar -xzf "$root/snapshot.tar.gz" -C "$root"
+          test "$(git -C "$root/source" rev-parse HEAD)" = 21c259bb03950abb83cd85d32018b4037e48faac
+          test "$(git -C "$root/source/concord" rev-parse HEAD)" = 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+          test "$(git -C "$root/source/plugins/prism_ui" rev-parse HEAD)" = be311026e8951345a39a9152559aa924fd9dc021
+          echo V1_AUTHENTICATED_CONCORD_SOURCE
+      - name: Set up Rust and the platform SDK
+        shell: bash
+        env:
+          V1_ARCH: ${{ matrix.arch }}
+          V1_PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal
+          rustup toolchain install 1.99.0 --profile minimal
+          rustup default 1.100.0
+          if [ "$V1_PLATFORM" = macos ]; then
+            test "$(uname -m)" = "$(if [ "$V1_ARCH" = arm64 ]; then printf arm64; else printf x86_64; fi)"
+            sudo xcode-select -s /Applications/Xcode_26.3.app || sudo xcode-select -s /Applications/Xcode_26.2.app
+            xcodebuild -version
+            if [ "$V1_ARCH" = amd64 ]; then
+              plist="$RUNNER_TEMP/v1-concord/source/macos/Runner/Info.plist"
+              plutil -replace FLTEnableImpeller -bool NO "$plist"
+            fi
+          fi
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        if: matrix.platform == 'android'
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: nttld/setup-ndk@ed92fe6cadad69be94a966a7ee3271275e62f779
+        id: build-ndk
+        if: matrix.platform == 'android'
+        with:
+          ndk-version: r28c
+          add-to-path: true
+          link-to-sdk: true
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version: '1.27.3'
+          cache: false
+      - name: Set up the pinned Flutter SDK
+        uses: subosito/flutter-action@65e5822761c45b7f5db6a348c78e39e77e3ff2dc
+        with:
+          flutter-version: '3.50.2'
+          channel: master
+          cache: false
+      - name: Resolve Flutter dependencies on the host
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/v1-concord/source"
+          if ! flutter pub get >"$RUNNER_TEMP/concord-windows-pub.log" 2>&1; then
+            echo '::error::CONCORD_WINDOWS_DEPENDENCY_RESOLUTION_FAILED'
             exit 1
           fi
-          echo NOWHERE_CONCORD_OUTBOUND_CHECK_PASSED
-          if ! cargo +1.100.0 test -p wonderx-nowhere --locked >"$work/test.log" 2>&1; then
-            report_rust "$work/test.log"
-            echo '::error::NOWHERE_PROTOCOL_TEST_FAILED'
+          echo CONCORD_WINDOWS_FLUTTER_DEPENDENCIES_RESOLVED
+      - name: Regenerate Dart providers and models before AOT compilation
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/v1-concord/source"
+          original="$RUNNER_TEMP/concord-pubspec-before-codegen.yaml"
+          cp pubspec.yaml "$original"
+          trap 'cp "$original" pubspec.yaml' EXIT
+          python - <<'PY'
+          import re
+          from pathlib import Path
+
+          manifest = Path("pubspec.yaml")
+          content = manifest.read_text(encoding="utf-8")
+          codegen, replaced = re.subn(r"(?m)^(\s+build_assets:\s*)true\s*$", r"\1false", content)
+          if replaced != 2:
+              raise SystemExit("CONCORD_CODEGEN_ASSET_HOOK_SWITCH_MISMATCH")
+          manifest.write_text(codegen, encoding="utf-8")
+          PY
+          if ! dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/concord-codegen.log" 2>&1; then
+            echo '::error::CONCORD_DART_CODEGEN_FAILED'
             exit 1
           fi
-          grep -E '^test result: ok\. [0-9]+ passed;' "$work/test.log"
-          echo NOWHERE_PROTOCOL_TEST_PASSED
-          if ! bash "$work/tools/concord-v1/apply-juicity.sh" "$work/concord" >"$work/juicity-apply.log" 2>&1; then
-            echo '::error::JUICITY_PATCH_FAILED'
+          cp "$original" pubspec.yaml
+          test -s lib/providers/generated/app.g.dart
+          if grep -q 'PendingRun' lib/providers/generated/app.g.dart && ! grep -q 'class PendingRun' lib/providers/app.dart; then
+            echo '::error::CONCORD_DART_PROVIDER_OUTPUT_STALE'
             exit 1
           fi
-          if ! cargo +1.100.0 check -p concord-proxy --locked --message-format=json >"$work/juicity-check.log" 2>&1; then
-            report_rust "$work/juicity-check.log"
-            echo '::error::JUICITY_OUTBOUND_CHECK_FAILED'
+          echo CONCORD_DART_PROVIDER_REGENERATION_VERIFIED
+      - name: Apply the private protocol overlays and lock Cargo dependencies
+        shell: bash
+        env:
+          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          cd "$root/source"
+          test -n "$PARENT_TOKEN"
+          mkdir -p "$root/protocols"
+          git -C "$root/protocols" init --quiet
+          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 | tr -d '\r\n')
+          printf '::add-mask::%s\n' "$auth"
+          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git -C "$root/protocols" fetch --quiet --no-tags --depth=1 \
+            https://github.com/worldneedme/xxdmanfl0609.git ed579704859bf5d4932308ba8c6cf49a792964e3 >"$RUNNER_TEMP/concord-posix-overlays.log" 2>&1; then
+            echo '::error::V1_PROTOCOLS_PRIVATE_FETCH_FAILED'
             exit 1
           fi
-          echo JUICITY_OUTBOUND_CHECK_PASSED
-          if ! cargo +1.100.0 test -p concord-proxy --locked juicity::tests >"$work/juicity-test.log" 2>&1; then
-            report_rust "$work/juicity-test.log"
-            echo '::error::JUICITY_PROTOCOL_TEST_FAILED'
+          unset auth PARENT_TOKEN
+          test "$(git -C "$root/protocols" rev-parse FETCH_HEAD)" = ed579704859bf5d4932308ba8c6cf49a792964e3
+          if ! git -C "$root/protocols" archive FETCH_HEAD tools/concord-v1 | tar -xf - -C "$root/protocols"; then
+            echo '::error::V1_PROTOCOL_OVERLAY_CHECKOUT_FAILED'
             exit 1
           fi
-          grep -E '^test result: ok\. 2 passed;' "$work/juicity-test.log"
-          echo JUICITY_PROTOCOL_TEST_PASSED
-          if ! bash "$work/tools/concord-v1/apply-trusttunnel.sh" "$work/concord" >"$work/trusttunnel-apply.log" 2>&1; then
-            echo '::error::TRUSTTUNNEL_PATCH_FAILED'
+          git -C concord config core.autocrlf false
+          for protocol in nowhere juicity trusttunnel; do
+            if ! bash "$root/protocols/tools/concord-v1/apply-$protocol.sh" concord >"$RUNNER_TEMP/concord-posix-apply-$protocol.log" 2>&1; then
+              echo "::error::V1_PROTOCOL_OVERLAY_FAILED protocol=$protocol"
+              exit 1
+            fi
+          done
+          if ! cargo +1.100.0 update --workspace --manifest-path concord/Cargo.toml >"$RUNNER_TEMP/concord-posix-cargo-lock.log" 2>&1; then
+            echo '::error::V1_NATIVE_CARGO_LOCK_UPDATE_FAILED'
             exit 1
           fi
-          if ! cargo +1.100.0 check -p concord-proxy --locked --message-format=json >"$work/trusttunnel-check.log" 2>&1; then
-            report_rust "$work/trusttunnel-check.log"
-            echo '::error::TRUSTTUNNEL_OUTBOUND_CHECK_FAILED'
+          echo V1_CONCORD_PROTOCOL_OVERLAYS_VERIFIED
+      - name: Compile the platform installer with the official packager
+        shell: bash
+        env:
+          V1_ARCH: ${{ matrix.arch }}
+          V1_PLATFORM: ${{ matrix.platform }}
+          ANDROID_NDK_HOME: ${{ steps.build-ndk.outputs.ndk-path }}
+          EXTENSION: ${{ matrix.extension }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          cd "$root/source"
+          curl -fsSL --retry 3 -o concord/assets/ca-certificates.crt https://curl.se/ca/cacert-2026-09-25.pem
+          printf '%s  %s\n' a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505 concord/assets/ca-certificates.crt | shasum -a 256 -c - >/dev/null
+          if ! dart tool/package.dart "$V1_PLATFORM" --arch "$V1_ARCH" --targets "$EXTENSION" --tag v0.9.6-pre.2 -v >"$RUNNER_TEMP/concord-posix-package.log" 2>&1; then
+            echo '::error::V1_NATIVE_PACKAGE_FAILED'
             exit 1
           fi
-          echo TRUSTTUNNEL_OUTBOUND_CHECK_PASSED
-          if ! cargo +1.100.0 test -p concord-proxy --locked trusttunnel::tests --message-format=json >"$work/trusttunnel-test.log" 2>&1; then
-            report_rust "$work/trusttunnel-test.log"
-            echo '::error::TRUSTTUNNEL_PROTOCOL_TEST_FAILED'
+          shopt -s nullglob
+          packages=(dist/*."$EXTENSION")
+          test "${#packages[@]}" -eq 1
+          shasum -a 256 "${packages[0]}" >"$root/candidate.sha256"
+          printf '%s\n' "$PWD/${packages[0]}" >"$root/candidate.path"
+          echo V1_NATIVE_PACKAGE_READY
+      - name: Run three native macOS baseline and candidate upgrade checks
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          script="$root/v1_macos_upgrade_smoke.py"
+          curl -fsSL --retry 2 -o "$script" https://raw.githubusercontent.com/worldneedme/xxd-win-compile-clean-20261216/d99b60db245bb0644a5c28304e938d49bf01052c/.github/scripts/v1_macos_upgrade_smoke.py
+          printf '%s  %s\n' 4c9f8c750331363920a60c222c8be07962d0ea33364492dbb423551008b338da "$script" | shasum -a 256 -c - >/dev/null
+          export FLCLASH_CI_SMOKE=1 FLCLASH_ACCEPT_DISCLAIMER=1
+          if ! python3 "$script" "$root/baseline.dmg" "$(cat "$root/candidate.path")" "$root/upgrade-smoke" >"$RUNNER_TEMP/concord-macos-upgrade.log" 2>&1; then
+            grep -E '^SMOKE_[A-Z_]+(=-?[0-9]+)?$' "$RUNNER_TEMP/concord-macos-upgrade.log" | tail -10 || true
+            echo '::error::V1_MACOS_UPGRADE_SMOKE_FAILED'
             exit 1
           fi
-          grep -E '^test result: ok\. 2 passed;' "$work/trusttunnel-test.log"
-          echo TRUSTTUNNEL_PROTOCOL_TEST_PASSED
+          test "$(find "$root/upgrade-smoke" -name receipt.json | wc -l | tr -d ' ')" = 3
+          test "$(find "$root/upgrade-smoke" -name '*.png' | wc -l | tr -d ' ')" = 6
+          echo 'V1_UPGRADE_SMOKE_COMPLETE rounds=3 screenshots=6 fixture=preferences_only'
+      - name: Verify Android artifact identity and prepare runtime signing
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          candidate=$(cat "$root/candidate.path")
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -print | sort -V | tail -1)
+          aapt=$(dirname "$signer")/aapt
+          test -x "$signer"
+          test -x "$aapt"
+          baseline_id=$("$aapt" dump badging "$root/baseline.apk" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          candidate_id=$("$aapt" dump badging "$candidate" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          test -n "$candidate_id"
+          test "$baseline_id" = "$candidate_id"
+          printf '%s\n' "$candidate_id" >"$root/app-id"
+          "$aapt" dump badging "$candidate" | grep -qE "^native-code: .*'arm64-v8a'"
+          if ! "$signer" verify "$candidate"; then
+            keytool -genkeypair -keystore "$root/qa-signing.jks" -storepass android -keypass android \
+              -alias v1-qa -dname 'CN=WONDERX V1 QA' -keyalg RSA -keysize 2048 -validity 30 >"$RUNNER_TEMP/concord-android-keytool.log" 2>&1
+            mv "$candidate" "$root/unsigned.apk"
+            "$signer" sign --ks "$root/qa-signing.jks" --ks-pass pass:android --key-pass pass:android \
+              --out "$candidate" "$root/unsigned.apk"
+            rm -f "$root/qa-signing.jks" "$root/unsigned.apk" "$candidate.idsig"
+          fi
+          signer_sha() {
+            "$signer" verify --print-certs "$1" | sed -n 's/^Signer #1 certificate SHA-256 digest: //p'
+          }
+          baseline_sha=$(signer_sha "$root/baseline.apk")
+          candidate_sha=$(signer_sha "$candidate")
+          test -n "$baseline_sha"
+          test -n "$candidate_sha"
+          if [ "$baseline_sha" = "$candidate_sha" ]; then
+            echo cover >"$root/android-mode"
+          else
+            echo clean >"$root/android-mode"
+          fi
+          shasum -a 256 "$candidate" >"$root/candidate.sha256"
+          echo "V1_ANDROID_INSTALL_MODE=$(cat "$root/android-mode")"
+      - name: Enable the hosted Android emulator accelerator
+        if: matrix.platform == 'android'
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | \
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules >/dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          test -r /dev/kvm && test -w /dev/kvm
+      - name: Exercise the ARM64 APK in the hosted Android emulator
+        if: matrix.platform == 'android'
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -no-audio -no-boot-anim
+          script: |
+            set -euo pipefail
+            root="$RUNNER_TEMP/v1-concord"
+            candidate=$(cat "$root/candidate.path")
+            app=$(cat "$root/app-id")
+            mode=$(cat "$root/android-mode")
+            adb shell getprop ro.product.cpu.abilist | tr -d '\r' | grep -q 'arm64-v8a'
+            mkdir -p "$root/upgrade-smoke"
+            for round in 1 2 3; do
+              result="$root/upgrade-smoke/round-$round"
+              mkdir -p "$result"
+              adb uninstall "$app" >/dev/null 2>&1 || true
+              adb logcat -c
+              if [ "$mode" = cover ]; then
+                adb install "$root/baseline.apk" >/dev/null
+                adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
+                sleep 9
+                adb shell pidof "$app" >/dev/null
+                adb exec-out screencap -p >"$result/baseline.png"
+                adb shell am force-stop "$app"
+                adb install -r "$candidate" >/dev/null
+              else
+                adb install "$candidate" >/dev/null
+              fi
+              adb shell monkey -p "$app" -c android.intent.category.LAUNCHER 1 >/dev/null
+              sleep 9
+              adb shell pidof "$app" >/dev/null
+              adb exec-out screencap -p >"$result/preview.png"
+              test -s "$result/preview.png"
+              if adb logcat -d -s AndroidRuntime:E | grep -F "Process: $app," > /dev/null; then
+                echo '::error::V1_ANDROID_RUNTIME_CRASH'
+                exit 1
+              fi
+              printf '{"round":%s,"mode":"%s","appStarted":true}\n' "$round" "$mode" >"$result/receipt.json"
+              adb shell am force-stop "$app"
+            done
+            adb uninstall "$app" >/dev/null
+            echo "V1_ANDROID_SMOKE_COMPLETE rounds=3 mode=$mode"
+      - name: Seal tested packages and the available verification evidence
+        if: always()
+        shell: bash
+        env:
+          LANE: ${{ matrix.lane }}
+        run: |
+          set -euo pipefail
+          root="$RUNNER_TEMP/v1-concord"
+          test -f "$root/recipient.pem" || exit 0
+          mkdir -p "$root/evidence" "$root/sealed"
+          entries=(evidence)
+          if [ -s "$root/candidate.path" ] && [ -d "$root/source/dist" ]; then
+            entries+=(source/dist)
+            cp "$root/candidate.sha256" "$root/evidence/"
+          fi
+          if [ -d "$root/upgrade-smoke" ]; then
+            entries+=(upgrade-smoke)
+          fi
+          if [ -s "$root/android-mode" ]; then
+            cp "$root/android-mode" "$root/evidence/"
+          fi
+          for log in "$RUNNER_TEMP/concord-posix-package.log" "$RUNNER_TEMP/concord-macos-upgrade.log"; do
+            if [ -s "$log" ]; then
+              python3 - "$log" >>"$root/evidence/status.txt" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          markers = [
+              ("FLUTTER_AOT", r"kernel_snapshot_program|Target .* failed"),
+              ("CARGO", r"cargo build|could not compile"),
+              ("LINK", r"error: ld|ld: .*not found|ld: Undefined symbols"),
+              ("ANDROID_GRADLE", r"Gradle task .* failed|Execution failed for task"),
+              ("MACOS_XCODE", r"Xcode build failed|Command PhaseScriptExecution failed"),
+              ("SMOKE", r"^SMOKE_[A-Z_]+(?:=-?[0-9]+)?$"),
+          ]
+          lines = Path(sys.argv[1]).read_text(errors="replace").splitlines()
+          for name, pattern in markers:
+              matches = [line for line in lines if re.search(pattern, line)]
+              if matches:
+                  print(name, len(matches))
+                  if name == "SMOKE":
+                      for line in matches[-12:]:
+                          print(line)
+          PY
+            fi
+          done
+          tar -czf "$root/verification.tar.gz" -C "$root" "${entries[@]}"
+          "$V1_OPENSSL" cms -encrypt -binary -aes-256-gcm -outform DER \
+            -in "$root/verification.tar.gz" -out "$root/sealed/$LANE.tar.gz.cms" "$root/recipient.pem"
+          rm -f "$root/verification.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: encrypted-v1-concord-${{ matrix.lane }}
+          path: ${{ runner.temp }}/v1-concord/sealed/${{ matrix.lane }}.tar.gz.cms
+          if-no-files-found: ignore
+          retention-days: 2
