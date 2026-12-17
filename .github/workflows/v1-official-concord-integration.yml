@@ -1,0 +1,111 @@
+name: WONDERX V1 guarded Concord integration
+on:
+  push:
+    branches: [review/v1-official-concord-integration-20261217]
+permissions:
+  contents: read
+concurrency:
+  group: wonderx-v1-official-concord-integration
+  cancel-in-progress: false
+jobs:
+  integrate:
+    if: >-
+      github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
+      github.event.repository.private == false &&
+      github.actor == github.repository_owner &&
+      github.triggering_actor == github.repository_owner &&
+      github.run_attempt == 1 &&
+      github.sha == vars.V1_CONCORD_INTEGRATION_SHA
+    environment: v1-public-encrypted-build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      V1_BASE: ffec41127ea4e73566417a64aaa202d45935b17f
+      UPSTREAM_BASE: deba70d80d2af509171f9c6465de9d14719f0399
+      UPSTREAM_RELEASE: dc3f620159197a3bfeb99f6d70185266d314de42
+      CONCORD_RELEASE: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+    steps:
+      - name: Verify approval and recipient, then fetch exact snapshots
+        shell: bash
+        env:
+          RECIPIENT_PEM_B64: ${{ vars.V1_MUSE_CMS_CERT_B64 }}
+          RECIPIENT_SHA: ${{ vars.V1_MUSE_CMS_CERT_SHA256 }}
+          PARENT_TOKEN: ${{ secrets.V1_PARENT_READ_TOKEN }}
+          ACTIONS_STEP_DEBUG: 'false'
+          ACTIONS_RUNNER_DEBUG: 'false'
+        run: |
+          test "${RUNNER_DEBUG:-0}" != 1
+          test "$RECIPIENT_SHA" = 674eabf055a8b2f2332a106b7d6225bb66a45a25190093e108e86676f0ae0cb1
+          stage="$RUNNER_TEMP/v1-concord"
+          mkdir -m 700 "$stage"
+          printf '%s' "$RECIPIENT_PEM_B64" | base64 --decode >"$stage/recipient.pem"
+          fingerprint=$(openssl x509 -in "$stage/recipient.pem" -outform DER | sha256sum | cut -d' ' -f1)
+          test "$fingerprint" = "$RECIPIENT_SHA"
+          printf test | openssl cms -encrypt -binary -aes-256-gcm -outform DER -out /dev/null "$stage/recipient.pem" 2>/dev/null
+          mkdir -m 700 "$stage/source"
+          cd "$stage/source"
+          git init --quiet
+          if ! git fetch --quiet --no-tags --depth=1 https://github.com/concord-net/FlClash.git \
+            refs/tags/v0.9.5:refs/wonderx/upstream/095 refs/tags/v0.9.6:refs/wonderx/upstream/096 \
+            >"$stage/public-fetch.log" 2>&1; then
+            echo '::error::PUBLIC_UPSTREAM_FETCH_FAILED'
+            exit 1
+          fi
+          test "$(git rev-parse refs/wonderx/upstream/095)" = "$UPSTREAM_BASE"
+          test "$(git rev-parse refs/wonderx/upstream/096)" = "$UPSTREAM_RELEASE"
+          test "$(git rev-parse "$UPSTREAM_RELEASE:concord")" = "$CONCORD_RELEASE"
+          test -n "$PARENT_TOKEN"
+          auth=$(printf 'x-access-token:%s' "$PARENT_TOKEN" | base64 -w0)
+          printf '::add-mask::%s\n' "$auth"
+          if ! GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" \
+            git fetch --quiet --no-tags --depth=1 https://github.com/worldneedme/xxdmanfl0609.git "$V1_BASE" \
+            >"$stage/private-fetch.log" 2>&1; then
+            echo '::error::EXACT_PRIVATE_SNAPSHOT_READ_FAILED'
+            exit 1
+          fi
+          test "$(git rev-parse FETCH_HEAD)" = "$V1_BASE"
+      - name: Integrate Concord layout and settle mechanical conflicts
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP/v1-concord/source"
+          git config user.name 'WONDERX integration'
+          git config user.email 'ci@users.noreply.github.com'
+          # Shallow snapshots have no traversable shared parent. Use the exact upstream base tree.
+          ours=$(git commit-tree "$V1_BASE^{tree}" -p "$UPSTREAM_BASE" -m 'WONDERX 0.9.5 r2 input')
+          theirs=$(git commit-tree "$UPSTREAM_RELEASE^{tree}" -p "$UPSTREAM_BASE" -m 'Official FlClash 0.9.6 input')
+          if ! git switch --quiet --detach "$ours" >"$RUNNER_TEMP/v1-concord-switch.log" 2>&1; then
+            echo '::error::WONDERX_SNAPSHOT_CHECKOUT_FAILED'
+            exit 1
+          fi
+          result=0
+          git -c merge.renames=false merge --quiet --no-commit --no-ff "$theirs" >"$RUNNER_TEMP/concord-merge.log" 2>&1 || result=$?
+          test "$result" -le 1
+          git rev-parse --verify MERGE_HEAD >/dev/null
+          before=$(git diff --name-only --diff-filter=U | wc -l)
+          # The official release removed this tree. Old outbound logic is ported independently.
+          git rm -q -r -f --ignore-unmatch -- core
+          # Preserve existing brand artwork at paths shared by both versions.
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              assets/images/*.ico|assets/images/*.png|android/app/src/main/res/*.webp|android/app/src/main/ic_launcher-playstore.png|windows/runner/resources/*.ico|macos/Runner/Assets.xcassets/AppIcon.appiconset/*.png)
+                if git cat-file -e "$ours:$path" 2>/dev/null && git cat-file -e "$theirs:$path" 2>/dev/null; then
+                  git restore --source="$ours" --staged --worktree -- "$path"
+                fi
+                ;;
+            esac
+          done < <(git diff -z --name-only --diff-filter=U)
+          test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
+          after=$(git diff --name-only --diff-filter=U | wc -l)
+          {
+            printf '## WONDERX Concord integration\n\n'
+            printf 'WONDERX: `%s` · Official: `%s` · Concord: `%s`\n\n' "$V1_BASE" "$UPSTREAM_RELEASE" "$CONCORD_RELEASE"
+            printf 'Unmerged before mechanical resolution: %s\n\nUnmerged after mechanical resolution: %s\n\n' "$before" "$after"
+            printf '| Area | Unmerged paths |\n| --- | --- |\n'
+            git diff --name-only --diff-filter=U | awk -F/ '{area=$1; if (area !~ /^(android|lib|windows|macos|assets|arb|test|core|plugins|services)$/) area="other"; count[area]++} END {for (area in count) printf "| %s | %s |\n", area, count[area]}' | sort
+          } >>"$GITHUB_STEP_SUMMARY"
+          printf 'CONCORD_MERGE_CONFLICTS before=%s remaining=%s\n' "$before" "$after"
+          if [ "$after" -ne 0 ]; then
+            echo '::error::Unresolved integration paths require review before any build'
+            exit 1
+          fi
