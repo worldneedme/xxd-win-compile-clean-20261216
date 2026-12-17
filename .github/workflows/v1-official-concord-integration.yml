@@ -119,6 +119,48 @@ jobs:
             exit 1
           fi
           printf 'CONCORD_IDENTITY_EXISTING_BUNDLE_AND_BUILD_NUMBER_CONFIRMED\n'
+          # Merge translation source by key and keep unresolved key collisions gated.
+          python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+
+          missing = object()
+          merged_count = 0
+          disputed_count = 0
+          paths = git("diff", "--name-only", "--diff-filter=U", "-z").decode().split("\0")
+          for path in paths:
+              if not path.startswith("arb/intl_") or not path.endswith(".arb"):
+                  continue
+              base, custom, release = (
+                  json.loads(git("show", f":{stage}:{path}")) for stage in (1, 2, 3)
+              )
+              merged = {}
+              disputed = 0
+              for key in dict.fromkeys([*release, *custom]):
+                  original = base.get(key, missing)
+                  local = custom.get(key, missing)
+                  upstream = release.get(key, missing)
+                  if local == upstream or upstream == original:
+                      selected = local
+                  elif local == original:
+                      selected = upstream
+                  else:
+                      disputed += 1
+                      continue
+                  if selected is not missing:
+                      merged[key] = selected
+              if disputed:
+                  disputed_count += disputed
+                  continue
+              Path(path).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              git("add", "--", path)
+              merged_count += 1
+          print(f"CONCORD_L10N_MERGE completed_locales={merged_count} unresolved_keys={disputed_count}")
+          PY
           test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
           after=$(git diff --name-only --diff-filter=U | wc -l)
           {
