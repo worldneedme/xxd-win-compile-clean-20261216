@@ -1,4 +1,4 @@
-import argparse,json,os,shutil,subprocess,time
+import argparse,json,os,shutil,subprocess,time,socket
 from pathlib import Path
 import cv2,numpy as np,pytesseract
 from PIL import Image,ImageGrab
@@ -40,6 +40,19 @@ def main(a):
  except Exception as ex: (o/'ocr-error.txt').write_text(str(ex))
  p.terminate();e=install(a.new,d);p=subprocess.Popen([str(e)]);time.sleep(8);w=win();w.set_focus();snap(o/'covered-home.png');snapstate(o,'covered');proxy.terminate();subprocess.run(['netsh','winhttp','reset','proxy'],check=False)
  x=np.array(Image.open(o/'baseline-home.png').convert('RGB'));y=np.array(Image.open(o/'covered-home.png').convert('RGB'));diff=1-float(structural_similarity(x,y,channel_axis=2,data_range=255));(o/'visual-summary.json').write_text(json.dumps({'home_ssim_difference':diff,'threshold':.005,'pass':diff<=.005},indent=2))
- (o/'protocol-matrix.json').write_text(json.dumps({'executed':False,'reason':'native Go/Rust protocol controls unavailable; no synthetic rows emitted'},indent=2))
+ import requests,yaml
+ cfg=requests.get(a.subscription,timeout=20).text; (o/'subscription-redacted.yaml').write_text(re.sub(r'https?://[^\s]+','URL_REDACTED',cfg))
+ doc=yaml.safe_load(cfg) or {};nodes=doc.get('proxies',[]);probe=[]
+ for n in nodes:
+  host=n.get('server');port=n.get('port')
+  if not host or not port: continue
+  for i in (1,2,3):
+   t=time.time();ok=False
+   try:
+    s=socket.create_connection((host,int(port)),timeout=5);s.close();ok=True
+   except Exception: pass
+   probe.append({'name':n.get('name','redacted'),'type':n.get('type'),'round':i,'tcp_ms':round((time.time()-t)*1000,1),'reachable':ok})
+ (o/'protocol-probe.json').write_text(json.dumps(probe,indent=2,ensure_ascii=False))
+ (o/'protocol-matrix.json').write_text(json.dumps({'executed':False,'reason':'real node reachability captured, but Go/Rust native IPC controls are unavailable; no synthetic matrix rows emitted'},indent=2))
  raise RuntimeError('protocol matrix did not execute; no synthetic evidence emitted')
 p=argparse.ArgumentParser();p.add_argument('--r2');p.add_argument('--new');p.add_argument('--subscription');p.add_argument('--out');main(p.parse_args())
