@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-update-contract-20261217]
+    branches: [review/v1-concord-backup-ui-20261217]
 permissions:
   contents: read
 concurrency:
@@ -489,6 +489,58 @@ jobs:
           fi
           git add -- lib/common/request.dart lib/views/about.dart
           echo CONCORD_UPDATE_ACCEPTS_ONLY_V1_TAGS_AND_RETAINS_ABOUT_UI
+          # Keep subscription-only entry points and atomic restore in the Concord application.
+          if ! (
+            git restore -SW --source="$ours" -- lib/views/profiles/add.dart &&
+            git restore -SW --source="$theirs" -- lib/providers/actions/backup.dart lib/views/profiles/custom/custom_proxies.dart &&
+            git rm -q -f --ignore-unmatch -- plugins/setup/setup_hooks/lib/src/go_builder.dart
+          ) >"$RUNNER_TEMP/concord-backup-ui-restore.log" 2>&1; then
+            echo '::error::CONCORD_BACKUP_UI_BASE_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! python3 - >"$RUNNER_TEMP/concord-backup-ui.log" 2>&1 <<'PY'
+          from pathlib import Path
+
+          def patch(path, replacements):
+              file = Path(path)
+              source = file.read_text()
+              for old, new in replacements:
+                  if source.count(old) != 1:
+                      raise ValueError("unexpected pinned UI or backup source")
+                  source = source.replace(old, new, 1)
+              file.write_text(source)
+
+          patch("lib/views/profiles/add.dart", (
+              ("    case [final single]:", "    case final NamedUrl single:"),
+              ("    default:\n", "    case UrlBatch(:final urls):\n"),
+              ("[for (final item in res) item.url]", "urls"),
+          ))
+          patch("lib/providers/actions/backup.dart", (
+              ("    if (data.snapshot case final snapshot?) {\n",
+               "    if (data.snapshot case final snapshot?) {\n"
+               "      if (!customNodeEditingAllowed &&\n"
+               "          (snapshot.customProxies.isNotEmpty ||\n"
+               "           snapshot.profiles.any((profile) => profile.url.isNotEmpty && !isAllowedSubscriptionUrl(profile.url)))) {\n"
+               "        throw MessageException(allowedSubscriptionTip);\n"
+               "      }\n"),
+          ))
+          patch("lib/views/profiles/custom/custom_proxies.dart", (
+              ("  Future<void> _handleQuickEdit() async {\n",
+               "  Future<void> _handleQuickEdit() async {\n    if (!customNodeEditingAllowed) return;\n"),
+              ("  void _handleAddOrUpdate({CustomProxy? proxy}) {\n",
+               "  void _handleAddOrUpdate({CustomProxy? proxy}) {\n    if (!customNodeEditingAllowed) return;\n"),
+          ))
+          PY
+          then
+            echo '::error::CONCORD_BACKUP_UI_SOURCE_RECONCILIATION_FAILED'
+            exit 1
+          fi
+          if ! dart format lib/views/profiles/add.dart lib/providers/actions/backup.dart lib/views/profiles/custom/custom_proxies.dart >"$RUNNER_TEMP/concord-backup-ui-format.log" 2>&1; then
+            echo '::error::CONCORD_BACKUP_UI_FORMAT_CHECK_FAILED'
+            exit 1
+          fi
+          git add -- lib/views/profiles/add.dart lib/providers/actions/backup.dart lib/views/profiles/custom/custom_proxies.dart
+          echo CONCORD_PROFILE_ONLY_ENTRY_POINTS_AND_BACKUP_GUARD_PRESERVED
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
@@ -556,7 +608,7 @@ jobs:
           git diff --name-only --diff-filter=U -z | while IFS= read -r -d '' file; do
             case "$file" in
               lib/*|android/*|macos/*|windows/*|services/helper/*|plugins/setup/*|test/*)
-                if git cat-file -e "$theirs:$file" 2>/dev/null; then
+                if git cat-file -e "$theirs:$file" 2>/dev/null || git cat-file -e "$UPSTREAM_BASE:$file" 2>/dev/null; then
                   printf 'PUBLIC_PATH_REVIEW %s\n' "$file"
                 fi
                 ;;
