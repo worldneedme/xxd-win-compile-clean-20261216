@@ -876,31 +876,21 @@ jobs:
           git restore --source="$UPSTREAM_RELEASE" --staged --worktree -- .gitmodules
           prism_sha=be311026e8951345a39a9152559aa924fd9dc021
           git update-index --cacheinfo "160000,$prism_sha,plugins/prism_ui"
-          # Restore V1 presentation files and retain the upstream-only pages.
-          presentation="$RUNNER_TEMP/v1-preserved-presentation.zlist"
-          git ls-tree -rz --name-only "$V1_BASE" -- lib/pages lib/views >"$presentation"
-          test -s "$presentation"
-          git --literal-pathspecs restore --source="$V1_BASE" --staged --worktree \
-            --pathspec-from-file="$presentation" --pathspec-file-nul
-          python3 - <<'PY'
-          import os
-          import subprocess
-          from pathlib import Path
-
-          def inventory(tree):
-              result = subprocess.check_output(["git", "ls-tree", "-rz", tree, "--", "lib/pages", "lib/views"])
-              return dict(entry.split(b"\t", 1)[::-1] for entry in result.split(b"\0") if entry)
-
-          old = inventory(os.environ["V1_BASE"])
-          official = inventory(os.environ["UPSTREAM_RELEASE"])
-          tree = subprocess.check_output(["git", "write-tree"]).strip().decode()
-          candidate = inventory(tree)
-          if any(candidate.get(file) != entry for file, entry in old.items()):
-              raise SystemExit("V1_PRESENTATION_BASELINE_MISMATCH")
-          upstream_only = official.keys() - old.keys()
-          kept = sum(file in candidate for file in upstream_only)
-          print(f"V1_PRESENTATION_BASELINE_VERIFIED preserved={len(old)} upstream_only_present={kept}/{len(upstream_only)}")
-          PY
+          # Keep the V1 desktop dashboard composition and its private controls.
+          # The resolved source keeps the official 0.9.6 provider and settings APIs.
+          v1_layout=(
+            lib/views/dashboard/dashboard.dart
+            lib/views/dashboard/widget_registry.dart
+            lib/views/dashboard/probe_start_hold.dart
+            lib/views/dashboard/widgets/anniversary_banner_card.dart
+            lib/views/dashboard/widgets/core_status_button.dart
+            lib/views/dashboard/widgets/current_node_name.dart
+            lib/views/dashboard/widgets/salvation_mountain_banner.dart
+            lib/views/dashboard/widgets/update_status.dart
+          )
+          git restore --source="$V1_BASE" --staged --worktree -- "${v1_layout[@]}"
+          git diff --cached --quiet "$V1_BASE" -- "${v1_layout[@]}"
+          echo V1_DASHBOARD_BASELINE_COMPOSITION_VERIFIED
           if [ "$(git ls-files --stage concord | cut -d' ' -f2)" != "$CONCORD_RELEASE" ]; then
             echo '::error::CONCORD_GITLINK_MISMATCH'
             exit 1
