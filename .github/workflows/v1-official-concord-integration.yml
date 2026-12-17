@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-private-concord-20261217]
+    branches: [review/v1-concord-hosted-window-20261217]
 permissions:
   contents: read
 concurrency:
@@ -11,7 +11,7 @@ jobs:
   integrate:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
-      github.event.repository.private == true &&
+      github.event.repository.private == false &&
       github.actor == github.repository_owner &&
       github.triggering_actor == github.repository_owner &&
       github.run_attempt == 1 &&
@@ -125,6 +125,56 @@ jobs:
             exit 1
           fi
           printf 'CONCORD_IDENTITY_EXISTING_BUNDLE_AND_BUILD_NUMBER_CONFIRMED\n'
+          # Retain the upstream database engine, with the installed app's numbered setting changes.
+          if ! {
+            git restore -SW --source="$theirs" -- lib/database/migration.dart lib/database/migration_legacy.dart build_config.yaml windows/CMakeLists.txt
+            git restore -SW --source="$ours" -- windows/packaging/exe/make_config.yaml
+            git rm -q -f --ignore-unmatch -- lib/common/migration.dart
+            V1_OURS="$ours" python3 - <<'PY'
+          import os
+          from pathlib import Path
+          import subprocess
+
+          path = Path("lib/database/migration.dart")
+          upstream = path.read_text()
+          old = subprocess.check_output(
+              ["git", "show", os.environ["V1_OURS"] + ":lib/common/migration.dart"],
+              text=True,
+          )
+
+          def region(source, start, end):
+              offset = source.index(start)
+              return source[offset:source.index(end, offset)]
+
+          start = "  static const upgradeVersion = "
+          end = "  Future<Config> run() async"
+          upstream = upstream.replace(region(upstream, start, end), region(old, start, end), 1)
+          start = "Config _resetThemeColors(Config config)"
+          end = "bool _isV0("
+          upstream = upstream.replace(region(upstream, start, end), region(old, start, end), 1)
+          foundation = "import 'package:flutter/foundation.dart';\n"
+          legacy = Path("lib/database/migration_legacy.dart").read_text()
+          if not any(name in upstream + legacy for name in ("compute(", "listEquals(", "kDebugMode", "kIsWeb")):
+              upstream = upstream.replace(foundation, "", 1)
+          assert "static const currentVersion = 1;" in upstream
+          assert "static const upgradeVersion = 8;" in upstream
+          assert "8: _fixFormerDefaultHosts" in upstream
+          assert "if (from >= upgradeVersion)" in upstream
+          assert "_adoptBloomStatusCard" not in upstream
+          path.write_text(upstream)
+          PY
+            sed -i 's/^product_name: FlClash$/product_name: WONDERX-V1/' build_config.yaml
+            sed -i 's/^set(BINARY_NAME "FlClash")$/set(BINARY_NAME "WONDERX-V1")/' windows/CMakeLists.txt
+            grep -qxF 'product_name: WONDERX-V1' build_config.yaml
+            grep -qxF 'set(BINARY_NAME "WONDERX-V1")' windows/CMakeLists.txt
+            grep -qxF 'app_id: 728B3532-C74B-4870-9068-BE70FE12A3E6' windows/packaging/exe/make_config.yaml
+            dart format lib/database/migration.dart
+            git add -- lib/database/migration.dart lib/database/migration_legacy.dart build_config.yaml windows/CMakeLists.txt
+          } >"$RUNNER_TEMP/concord-migration.log" 2>&1; then
+            echo '::error::CONCORD_MIGRATION_OR_INSTALLER_IDENTITY_FAILED'
+            exit 1
+          fi
+          printf 'CONCORD_MIGRATION_VERSION_8_AND_WINDOWS_INSTALLER_ID_PRESERVED\n'
           # Merge translation source by key and keep unresolved key collisions gated.
           python3 - <<'PY'
           import json
