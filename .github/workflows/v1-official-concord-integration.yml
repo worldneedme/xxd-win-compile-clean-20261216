@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-native-overlay-r2-20261217]
+    branches: [review/v1-concord-native-overlay-r3-20261217]
 permissions:
   contents: read
 concurrency:
@@ -241,7 +241,8 @@ jobs:
               raise SystemExit("CONCORD_OVERLAY_MACOS_BUNDLE_INVALID")
           PY
           then
-            rg -m1 '^CONCORD_OVERLAY_(ANCHOR_COUNTS_DIVERGED|ANDROID_PLUGIN_MISSING|MACOS_METADATA_MISSING|MACOS_BUNDLE_INVALID)
+            grep -m1 -xE 'CONCORD_OVERLAY_(ANCHOR_COUNTS_DIVERGED|ANDROID_PLUGIN_MISSING|MACOS_METADATA_MISSING|MACOS_BUNDLE_INVALID)' "$RUNNER_TEMP/concord-native-overlay.log" || true
+            echo '::error::CONCORD_NATIVE_OVERLAY_FAILED'
             exit 1
           fi
           git add -- android/app/src/main/kotlin/com/follow/clash/MainActivity.kt \
