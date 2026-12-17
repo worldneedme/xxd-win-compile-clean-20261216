@@ -8,7 +8,7 @@ for _ in range(60):
  if w:break
  time.sleep(1)
 if not w: raise SystemExit('WONDERX window not found')
-win=w[0];win.move_window(0,0,1280,800);win.set_focus();ImageGrab.grab().save(o/'probe-home.png')
+win=w[0];win.set_focus();ImageGrab.grab().save(o/'probe-home.png')
 tree=[]
 for c in win.descendants():
  r=c.rectangle();tree.append({'name':c.window_text(),'control_type':c.element_info.control_type,'automation_id':c.element_info.automation_id,'rect':[r.left,r.top,r.right,r.bottom]})
