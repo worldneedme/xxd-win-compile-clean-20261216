@@ -1,7 +1,7 @@
 name: WONDERX V1 guarded Concord integration
 on:
   push:
-    branches: [review/v1-concord-native-overlay-20261217]
+    branches: [review/v1-concord-native-overlay-r2-20261217]
 permissions:
   contents: read
 concurrency:
@@ -175,19 +175,33 @@ jobs:
             exit 1
           fi
           printf 'CONCORD_MIGRATION_VERSION_8_AND_WINDOWS_INSTALLER_ID_PRESERVED\n'
-          # Keep WONDERX repository policy and artwork while retaining upstream native lifecycle changes.
-          if ! (
-            git restore -SW --source="$ours" -- .agents .github AGENTS.md \
-              android/app/src/main/res/drawable/ic_launcher_foreground.xml \
-              android/app/src/main/res/drawable/ic_launcher_foreground_tv.xml \
-              android/app/src/main/res/values/ic_launcher_background.xml \
-              android/service/src/main/res/drawable/ic_service.xml &&
-            git restore -SW --source="$theirs" -- \
-              android/app/src/main/kotlin/com/follow/clash/MainActivity.kt \
-              android/app/src/main/kotlin/com/follow/clash/models/State.kt \
-              android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt \
-              macos/Runner.xcodeproj/project.pbxproj macos/Runner/Info.plist &&
-            python3 - <<'PY'
+          # Copy only covered paths from each side and keep unresolved product changes gated.
+          paths="$RUNNER_TEMP/concord-native-paths"
+          git diff -z --name-only --diff-filter=U >"$paths"
+          while IFS= read -r -d '' file; do
+            case "$file" in
+              .agents/*|.github/*|AGENTS.md|android/app/src/main/res/drawable/ic_launcher_foreground.xml|android/app/src/main/res/drawable/ic_launcher_foreground_tv.xml|android/app/src/main/res/values/ic_launcher_background.xml|android/service/src/main/res/drawable/ic_service.xml)
+                if git cat-file -e "$ours:$file" 2>/dev/null; then
+                  if ! git restore -SW --source="$ours" -- "$file" >"$RUNNER_TEMP/concord-resource-resolution.log" 2>&1; then
+                    echo '::error::CONCORD_NATIVE_RESOURCE_RESTORE_FAILED'
+                    exit 1
+                  fi
+                else
+                  git rm -q -f --ignore-unmatch -- "$file" >"$RUNNER_TEMP/concord-resource-resolution.log" 2>&1
+                fi
+                ;;
+            esac
+          done <"$paths"
+          if ! git restore -SW --source="$theirs" -- \
+            android/app/src/main/kotlin/com/follow/clash/MainActivity.kt \
+            android/app/src/main/kotlin/com/follow/clash/models/State.kt \
+            android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt \
+            macos/Runner.xcodeproj/project.pbxproj macos/Runner/Info.plist \
+            >"$RUNNER_TEMP/concord-native-restore.log" 2>&1; then
+            echo '::error::CONCORD_NATIVE_UPSTREAM_RESTORE_FAILED'
+            exit 1
+          fi
+          if ! python3 - >"$RUNNER_TEMP/concord-native-overlay.log" 2>&1 <<'PY'
           from pathlib import Path
           import plistlib
 
@@ -196,13 +210,13 @@ jobs:
               text = path.read_text()
               for old, new, expected in edits:
                   if text.count(old) != expected:
-                      raise ValueError("native source anchor count changed")
+                      raise SystemExit("CONCORD_OVERLAY_ANCHOR_COUNTS_DIVERGED")
                   text = text.replace(old, new)
               path.write_text(text)
 
           app = Path("android/app/src/main/kotlin/com/follow/clash")
           if not (app / "plugins/IntegrityPlugin.kt").is_file():
-              raise ValueError("existing Android integrity plugin is missing")
+              raise SystemExit("CONCORD_OVERLAY_ANDROID_PLUGIN_MISSING")
           patch(app / "MainActivity.kt", (
               ("import com.follow.clash.plugins.LinkPlugin\n",
                "import com.follow.clash.plugins.IntegrityPlugin\nimport com.follow.clash.plugins.LinkPlugin\n", 1),
@@ -218,15 +232,101 @@ jobs:
           product_count = original.count("FlClash.app")
           display_count = original.count("INFOPLIST_KEY_CFBundleDisplayName = FlClash;")
           if product_count < 1 or display_count < 1:
-              raise ValueError("macOS metadata anchors are missing")
+              raise SystemExit("CONCORD_OVERLAY_MACOS_METADATA_MISSING")
           patch(project, (("FlClash.app", "WONDERX-V1.app", product_count),
                           ("INFOPLIST_KEY_CFBundleDisplayName = FlClash;",
                            'INFOPLIST_KEY_CFBundleDisplayName = "WONDERX V1";', display_count)))
           info = plistlib.loads(Path("macos/Runner/Info.plist").read_bytes())
           if info["CFBundleIdentifier"] != "$(PRODUCT_BUNDLE_IDENTIFIER)":
-              raise ValueError("unexpected macOS bundle ID expansion")
+              raise SystemExit("CONCORD_OVERLAY_MACOS_BUNDLE_INVALID")
           PY
-          ) >"$RUNNER_TEMP/concord-native-overlay.log" 2>&1; then
+          then
+            rg -m1 '^CONCORD_OVERLAY_(ANCHOR_COUNTS_DIVERGED|ANDROID_PLUGIN_MISSING|MACOS_METADATA_MISSING|MACOS_BUNDLE_INVALID)
+            exit 1
+          fi
+          git add -- android/app/src/main/kotlin/com/follow/clash/MainActivity.kt \
+            android/app/src/main/kotlin/com/follow/clash/models/State.kt \
+            android/service/src/main/java/com/follow/clash/service/modules/NotificationModule.kt \
+            macos/Runner.xcodeproj/project.pbxproj
+          echo CONCORD_ANDROID_INTEGRITY_AND_DESKTOP_BRANDING_PRESERVED
+          # Merge translation source by key and keep unresolved key collisions gated.
+          python3 - <<'PY'
+          import json
+          import subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+
+          missing = object()
+          merged_count = 0
+          disputed_count = 0
+          paths = git("diff", "--name-only", "--diff-filter=U", "-z").decode().split("\0")
+          for path in paths:
+              if not path.startswith("arb/intl_") or not path.endswith(".arb"):
+                  continue
+              base, custom, release = (
+                  json.loads(git("show", f":{stage}:{path}")) for stage in (1, 2, 3)
+              )
+              merged = {}
+              disputed = 0
+              for key in dict.fromkeys([*release, *custom]):
+                  original = base.get(key, missing)
+                  local = custom.get(key, missing)
+                  upstream = release.get(key, missing)
+                  if local == upstream or upstream == original:
+                      selected = local
+                  elif local == original:
+                      selected = upstream
+                  elif key == "desc":
+                      selected = local
+                  else:
+                      disputed += 1
+                      continue
+                  if selected is not missing:
+                      merged[key] = selected
+              if disputed:
+                  disputed_count += disputed
+                  continue
+              Path(path).write_text(json.dumps(merged, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+              git("add", "--", path)
+              merged_count += 1
+          print(f"CONCORD_L10N_MERGE completed_locales={merged_count} unresolved_keys={disputed_count}")
+          PY
+          if ! git diff --name-only --diff-filter=U -- arb | grep -q .; then
+            git restore --source="$theirs" --staged --worktree -- l10n.yaml lib/l10n
+            if ! flutter gen-l10n >"$RUNNER_TEMP/concord-l10n.log" 2>&1; then
+              echo '::error::CONCORD_LOCALIZATION_GENERATION_FAILED'
+              exit 1
+            fi
+            git add -- lib/l10n
+            echo CONCORD_LOCALIZATION_GENERATION_PASSED
+          fi
+          test "$(git ls-files --stage concord | cut -d' ' -f2)" = "$CONCORD_RELEASE"
+          after=$(git diff --name-only --diff-filter=U | wc -l)
+          {
+            printf '## WONDERX Concord integration\n\n'
+            printf 'WONDERX: `%s` · Official: `%s` · Concord: `%s`\n\n' "$V1_BASE" "$UPSTREAM_RELEASE" "$CONCORD_RELEASE"
+            printf 'Unmerged before mechanical resolution: %s\n\nUnmerged after mechanical resolution: %s\n\n' "$before" "$after"
+            printf '| Area | Unmerged paths |\n| --- | --- |\n'
+            git diff --name-only --diff-filter=U | awk -F/ '{area=$1; if (area !~ /^(android|lib|windows|macos|assets|arb|test|core|plugins|services)$/) area="other"; count[area]++} END {for (area in count) printf "| %s | %s |\n", area, count[area]}' | sort
+          } >>"$GITHUB_STEP_SUMMARY"
+          printf 'CONCORD_MERGE_CONFLICTS before=%s remaining=%s\n' "$before" "$after"
+          # List only unresolved paths independently present in the public upstream snapshot.
+          git diff --name-only --diff-filter=U -z | while IFS= read -r -d '' file; do
+            case "$file" in
+              lib/*|android/*|macos/*|windows/*|services/helper/*|plugins/setup/*|test/*)
+                if git cat-file -e "$theirs:$file" 2>/dev/null; then
+                  printf 'PUBLIC_PATH_REVIEW %s\n' "$file"
+                fi
+                ;;
+            esac
+          done
+          if [ "$after" -ne 0 ]; then
+            echo '::error::Unresolved integration paths require review before any build'
+            exit 1
+          fi
+ "$RUNNER_TEMP/concord-native-overlay.log" || true
             echo '::error::CONCORD_NATIVE_OVERLAY_FAILED'
             exit 1
           fi
