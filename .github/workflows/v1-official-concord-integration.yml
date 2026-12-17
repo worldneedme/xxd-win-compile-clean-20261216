@@ -41,6 +41,7 @@ jobs:
           set -euo pipefail
           flutter --version
           flutter pub get
+          dart run build_runner build --delete-conflicting-outputs
           flutter analyze --no-fatal-infos --no-fatal-warnings
           bash tools/concord-v1/legacy/check.sh
           WONDERX_DRY_RUN=1 bash tools/concord-v1/legacy/package.sh
