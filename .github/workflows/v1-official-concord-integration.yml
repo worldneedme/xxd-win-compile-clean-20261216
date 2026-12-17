@@ -1,281 +1,99 @@
-name: Verify the actual subscription against the packaged V1 core
+name: Private V1 Windows x64 installer delivery
 on:
   push:
-    branches: [review/v1-live-subscription-windows-core-20261217]
+    branches: [review/v1-win11-private-delivery-20261217]
 permissions:
-  contents: read
   actions: read
+  contents: read
 concurrency:
-  group: v1-live-subscription-windows-core
+  group: v1-win11-private-delivery
   cancel-in-progress: true
 jobs:
-  core:
+  delivery:
     if: >-
       github.repository == 'worldneedme/xxd-win-compile-clean-20261216' &&
-      github.event.repository.private == false &&
+      github.event.repository.private &&
       github.actor == github.repository_owner &&
-      github.run_attempt == 1 &&
-      github.sha == vars.V1_PACKAGED_CORE_SUB_SHA
+      github.run_attempt == 1
+    runs-on: ubuntu-latest
     environment: v1-public-encrypted-build
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: windows-2022
-            os: windows
-            run: 50078030380
-            artifact: sealed-v1-live-subscription-test-installer-x64
+    timeout-minutes: 8
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: ${{ matrix.artifact }}
-          run-id: ${{ matrix.run }}
+          name: sealed-v1-live-subscription-test-installer-x64
+          run-id: 50078030380
           github-token: ${{ github.token }}
-          path: ${{ runner.temp }}/v1-original-installer
-      - name: Authenticate and unpack the exact previously compiled core
+          path: ${{ runner.temp }}/sealed-win11
+      - name: Authenticate the original archive and extract only its installer
         shell: bash
         env:
-          V1_TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
-          V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
-          V1_SMOKE_OS: ${{ matrix.os }}
+          TRANSFER_CERT: ${{ vars.V1_CONCORD_WINDOWS_TRANSFER_CERT }}
+          TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
         run: |
-          set -euo pipefail
-          python - <<'PY'
-          import base64, hashlib, os, shutil, subprocess, tarfile, tempfile, zipfile
-          from pathlib import Path
+          python3 - <<'PY'
+          import base64
+          import hashlib
+          import os
+          import shutil
+          import struct
+          import subprocess
+          import tarfile
+          import tempfile
+          from pathlib import Path, PurePosixPath
 
-          temp = Path(os.environ["RUNNER_TEMP"])
-          home = temp / "v1-core-test"
-          home.mkdir()
-          cert = home / "transfer.pem"
-          cert.write_bytes(base64.b64decode(os.environ.pop("V1_TRANSFER_CERT"), validate=True))
-          openssl = shutil.which("openssl") or "openssl"
-          for path in ("/opt/homebrew/opt/openssl@3/bin/openssl","/usr/local/opt/openssl@3/bin/openssl"):
-              if os.access(path, os.X_OK):
-                  openssl = path
-                  break
-          der = subprocess.check_output([openssl,"x509","-in",str(cert),"-outform","DER"], stderr=subprocess.DEVNULL)
-          expected = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
-          if hashlib.sha256(der).hexdigest() != expected:
-              raise SystemExit("V1_PACKAGED_CORE_RECIPIENT_INVALID")
-          candidates = list((temp/"v1-original-installer").glob("*.cms"))
-          if len(candidates) != 1:
-              raise SystemExit("V1_PACKAGED_CORE_CIPHERTEXT_COUNT")
-          with tempfile.TemporaryDirectory(dir=home) as working:
-              key, archive = Path(working)/"key", Path(working)/"package.tar.gz"
+          root = Path(os.environ["RUNNER_TEMP"])
+          ciphertext, = (root / "sealed-win11").glob("*.cms")
+          out = root / "win11-delivery"
+          out.mkdir()
+          exe = out / "WONDERX-V1-0.9.6-windows-x64-setup.exe"
+          with tempfile.TemporaryDirectory(dir=root) as workspace:
+              cert = Path(workspace) / "cert"
+              key = Path(workspace) / "key"
+              archive = Path(workspace) / "archive"
+              cert.write_bytes(base64.b64decode(os.environ.pop("TRANSFER_CERT"), validate=True))
               key.touch(mode=0o600)
-              key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
+              key.write_text(os.environ.pop("TRANSFER_KEY"))
+              der = subprocess.check_output(
+                  ["openssl", "x509", "-in", str(cert), "-outform", "DER"],
+                  stderr=subprocess.DEVNULL,
+              )
+              if hashlib.sha256(der).hexdigest() != "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121":
+                  raise SystemExit("V1_DELIVERY_RECIPIENT_MISMATCH")
               result = subprocess.run(
-                  [openssl,"cms","-decrypt","-binary","-inform","DER","-in",str(candidates[0]),
-                  "-recip",str(cert),"-inkey",str(key),"-out",str(archive)], capture_output=True,
+                  ["openssl", "cms", "-decrypt", "-binary", "-inform", "DER", "-in", str(ciphertext),
+                   "-recip", str(cert), "-inkey", str(key), "-out", str(archive)],
+                  capture_output=True,
               )
               if result.returncode:
-                  raise SystemExit("V1_PACKAGED_CORE_CIPHERTEXT_INVALID")
-              with tarfile.open(archive) as tf:
-                  tf.extractall(home, filter="data")
-          if os.environ["V1_SMOKE_OS"] == "windows":
-              zips = list((home/"source"/"dist").glob("*.zip"))
-              if len(zips) != 1:
-                  raise SystemExit("V1_PACKAGED_WINDOWS_PORTABLE_ARCHIVE_COUNT")
-              executable = home / "FlClashCore.exe"
-              with zipfile.ZipFile(zips[0]) as zf:
-                  keys = [n for n in zf.namelist() if n.rsplit("/",1)[-1] == executable.name]
-                  if len(keys) != 1:
-                      raise SystemExit("V1_PACKAGED_WINDOWS_CORE_COUNT")
-                  with zf.open(keys[0]) as f, executable.open("wb") as out:
-                      shutil.copyfileobj(f, out)
-          else:
-              images = list((home/"source"/"dist").glob("*.dmg"))
-              if len(images) != 1:
-                  raise SystemExit("V1_PACKAGED_MACOS_IMAGE_COUNT")
-              mount = home/"mount"
-              mount.mkdir()
-              executable = home/"FlClashCore"
-              if subprocess.run(["hdiutil","attach","-nobrowse","-readonly","-mountpoint",str(mount),str(images[0])],capture_output=True).returncode:
-                  raise SystemExit("V1_PACKAGED_MACOS_MOUNT_FAILED")
-              try:
-                  paths = list(mount.glob("*.app/Contents/MacOS/FlClashCore"))
-                  if len(paths) != 1:
-                      raise SystemExit("V1_PACKAGED_MACOS_CORE_COUNT")
-                  shutil.copy2(paths[0], executable)
-              finally:
-                  subprocess.run(["hdiutil","detach",str(mount)], capture_output=True)
-          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as out:
-              out.write(f"V1_CORE_BINARY={executable}\nV1_OPENSSL={openssl}\n")
-          print("V1_PACKAGED_CORE_AUTHENTICATED", flush=True)
+                  raise SystemExit("V1_DELIVERY_ARCHIVE_AUTHENTICATION_FAILED")
+              with tarfile.open(archive, "r:gz") as source:
+                  candidates = [
+                      member for member in source.getmembers()
+                      if member.isfile()
+                      and PurePosixPath(member.name).parent == PurePosixPath("source/dist")
+                      and member.name.lower().endswith(".exe")
+                  ]
+                  if len(candidates) != 1:
+                      raise SystemExit(f"V1_DELIVERY_INSTALLER_COUNT {len(candidates)}")
+                  with source.extractfile(candidates[0]) as installer, exe.open("wb") as target:
+                      shutil.copyfileobj(installer, target)
+          with exe.open("rb") as installer:
+              header = installer.read(64)
+              if header[:2] != b"MZ" or len(header) != 64:
+                  raise SystemExit("V1_DELIVERY_INVALID_EXE")
+              installer.seek(struct.unpack_from("<I", header, 60)[0])
+              if installer.read(4) != b"PE\0\0":
+                  raise SystemExit("V1_DELIVERY_INVALID_PE")
+          with exe.open("rb") as installer:
+              digest = hashlib.file_digest(installer, "sha256").hexdigest()
+          (out / "SHA256SUMS.txt").write_text(f"{digest}  {exe.name}\n", encoding="ascii")
+          print(f"V1_DELIVERY_EXE bytes={exe.stat().st_size} sha256={digest}")
           PY
-      - name: Prepare the isolated YAML parser on the Hosted Runner
-        shell: bash
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import os, subprocess, sys, venv
-          from pathlib import Path
-          root = Path(os.environ["RUNNER_TEMP"]) / "v1-core-python"
-          venv.EnvBuilder(with_pip=True).create(root)
-          interpreter = root / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
-          subprocess.run([str(interpreter), "-m", "pip", "install", "--quiet", "--disable-pip-version-check", "PyYAML==6.0.2"], check=True)
-          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
-              env.write(f"V1_CORE_QA_PY={interpreter.as_posix()}\n")
-          PY
-      - name: Parse the actual subscription and verify sampled protocol output
-        shell: bash
-        env:
-          V1_SUBSCRIPTION_CMS: ${{ secrets.V1_LIVE_SUBSCRIPTION_CMS }}
-          V1_TRANSFER_KEY: ${{ secrets.V1_CONCORD_WINDOWS_TRANSFER_KEY }}
-          V1_SMOKE_OS: ${{ matrix.os }}
-        run: |
-          set -euo pipefail
-          "$V1_CORE_QA_PY" - <<'PY'
-          import base64
-          import collections
-          import concurrent.futures
-          import hashlib
-          import http.client
-          import json
-          import os
-          import platform
-          import socket
-          import subprocess
-          import tempfile
-          import time
-          import urllib.parse
-          from pathlib import Path
-          import yaml
-          
-          home = Path(os.environ["RUNNER_TEMP"]) / "v1-core-test"
-          cert = home / "transfer.pem"
-          openssl = os.environ.get("V1_OPENSSL", "openssl")
-          ua_os = os.environ["V1_SMOKE_OS"]
-          expected = "b891e35a045d4f19b1ffda5608e3ae96d02aa44f6dfaeb1847923e8ec34c1121"
-          try:
-              der = subprocess.check_output([openssl, "x509", "-in", str(cert), "-outform", "DER"], stderr=subprocess.DEVNULL)
-              if hashlib.sha256(der).hexdigest() != expected:
-                  raise ValueError("pin")
-              with tempfile.TemporaryDirectory(dir=home) as tmp:
-                  key = Path(tmp) / "key.pem"
-                  key.touch(mode=0o600)
-                  key.write_text(os.environ.pop("V1_TRANSFER_KEY"))
-                  url = urllib.parse.urlsplit(subprocess.check_output(
-                      [openssl, "cms", "-decrypt", "-binary", "-inform", "DER", "-recip", str(cert), "-inkey", str(key)],
-                      input=base64.b64decode(os.environ.pop("V1_SUBSCRIPTION_CMS"), validate=True),
-                      stderr=subprocess.DEVNULL,
-                  ).decode("ascii"))
-              if (url.scheme, url.netloc, url.path) != ("https", "xv2a.wonderx.link", "/api/v1/client/subscribe"):
-                  raise ValueError("target")
-              conn = http.client.HTTPSConnection(url.hostname, timeout=22)
-              try:
-                  conn.request("GET", url.path + "?" + url.query, headers={
-                      "User-Agent": f"WONDERX-V1/0.9.5 (20261217; {ua_os}) flclash-x nowhere/1",
-                      "Cache-Control": "no-cache",
-                  })
-                  response = conn.getresponse()
-                  print(f"V1_CORE_REAL_SUBSCRIPTION_HTTP status={response.status}", flush=True)
-                  if response.status != 200:
-                      raise SystemExit("V1_CORE_SUBSCRIPTION_HTTP_FAILED")
-                  response_bytes = response.read(8_000_001)
-              finally:
-                  conn.close()
-              if len(response_bytes) > 8_000_000:
-                  raise ValueError("size")
-              profile = yaml.safe_load(response_bytes)
-              nodes = profile.get("proxies", [])
-              if not isinstance(nodes, list) or not nodes:
-                  raise ValueError("nodes")
-          except (OSError, ValueError, subprocess.SubprocessError, yaml.YAMLError, http.client.HTTPException):
-              raise SystemExit("V1_CORE_REAL_SUBSCRIPTION_INPUT_FAILED") from None
-          
-          binary = Path(os.environ["V1_CORE_BINARY"])
-          known = {
-              "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "tuic",
-              "nowhere", "juicity", "trusttunnel", "naive", "mieru", "wireguard", "sudoku",
-              "http", "socks5", "snell", "anytls", "shadowquic", "ssh", "masque",
-          }
-          grouped = collections.defaultdict(list)
-          for node in nodes:
-              if isinstance(node, dict) and node.get("type") in known:
-                  grouped[node["type"]].append(node)
-          print(f"V1_CORE_REAL_SUBSCRIPTION_SHAPE nodes={len(nodes)} protocol_types={len(grouped)}", flush=True)
-          with tempfile.TemporaryDirectory(dir=home) as validate_dir:
-              profile_file = Path(validate_dir) / "profile.yaml"
-              profile_file.write_bytes(response_bytes)
-              try:
-                  validated = subprocess.run(
-                      [str(binary), "-t", "-c", str(profile_file)], cwd=validate_dir,
-                      stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=35,
-                  )
-                  if validated.returncode != 0:
-                      raise SystemExit("V1_PACKAGED_CORE_PROFILE_CHECK_FAILED")
-              except subprocess.TimeoutExpired:
-                  raise SystemExit("V1_PACKAGED_CORE_PROFILE_CHECK_TIMED_OUT") from None
-          print("V1_PACKAGED_CORE_PROFILE_CHECK_PASSED", flush=True)
-          
-          def fetch_node(protocol, values):
-              if protocol == "sudoku":
-                  return protocol, "deferred"
-              eligible = [value for value in values if not value.get("dialer-proxy")]
-              if not eligible:
-                  return protocol, "chained_node_not_exercised"
-          
-              for value in eligible[:2]:
-                  with tempfile.TemporaryDirectory(dir=home) as tmp:
-                      folder = Path(tmp)
-                      with socket.socket() as probe:
-                          probe.bind(("127.0.0.1", 0))
-                          port = probe.getsockname()[1]
-                      node = dict(value)
-                      node["name"] = "ci-live-node"
-                      minimal = {
-                          "mixed-port": port, "bind-address": "127.0.0.1", "allow-lan": False,
-                          "mode": "rule", "log-level": "silent", "proxies": [node],
-                          "rules": ["MATCH,ci-live-node"], "tun": {"enable": False},
-                      }
-                      file = folder / "live.yaml"
-                      file.write_text(yaml.safe_dump(minimal, allow_unicode=True), encoding="utf-8")
-                      proc = subprocess.Popen(
-                          [str(binary), "run", "-f", str(file), "-d", str(folder)],
-                          cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                      )
-                      try:
-                          deadline = time.monotonic() + 6
-                          listening = False
-                          while time.monotonic() < deadline and proc.poll() is None:
-                              try:
-                                  with socket.create_connection(("127.0.0.1", port), timeout=0.4):
-                                      listening = True
-                                      break
-                              except OSError:
-                                  time.sleep(0.2)
-                          if not listening:
-                              continue
-                          curl = "curl.exe" if platform.system() == "Windows" else "curl"
-                          p = subprocess.run(
-                              [curl, "--silent", "--noproxy", "", "--max-time", "10",
-                               "--proxy", f"http://127.0.0.1:{port}", "--output", os.devnull,
-                               "--write-out", "%{http_code}", "https://www.gstatic.com/generate_204"],
-                              capture_output=True, timeout=12, check=False,
-                          )
-                          if p.returncode == 0 and p.stdout == b"204":
-                              return protocol, "proxy_http_204"
-                      except subprocess.TimeoutExpired:
-                          continue
-                      finally:
-                          if proc.poll() is None:
-                              proc.terminate()
-                              try:
-                                  proc.wait(timeout=3)
-                              except subprocess.TimeoutExpired:
-                                  proc.kill()
-                                  proc.wait()
-              return protocol, "no_http_204"
-          
-          with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-              results = list(pool.map(lambda item: fetch_node(*item), sorted(grouped.items())))
-          for protocol, status in results:
-              print(f"V1_PACKAGED_CORE_PROTOCOL type={protocol} result={status}", flush=True)
-          print(f"V1_PACKAGED_CORE_PROTOCOL_SUMMARY pass={sum(v == 'proxy_http_204' for _, v in results)} sampled={sum(v in {'proxy_http_204', 'no_http_204'} for _, v in results)}", flush=True)
-          if not any(v == "proxy_http_204" for _, v in results):
-              raise SystemExit("V1_PACKAGED_CORE_NO_NODE_CONNECTED")
-          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: WONDERX-V1-0.9.6-Win11-x64-setup
+          path: ${{ runner.temp }}/win11-delivery/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
