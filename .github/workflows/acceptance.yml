@@ -17,8 +17,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      R2_ASSET_ID: '898342407'
-      R2_SHA256: 9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d
+      R2_ASSET_ID: '898454589'
+      R2_SHA256: ffc5aca01f8a2c2f7b33828950f2667e6de9239e41d70c03cbb5141fe9c8ec10
     steps:
       - uses: actions/checkout@v4
       - name: Download build artifact
