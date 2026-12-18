@@ -221,6 +221,11 @@ def click_text(*patterns, timeout=20):
     pats = [re.compile(x, re.I) for x in patterns]
     while time.time() < end:
         for s,x,y,w,h in ocr():
+            # The hosted runner leaves a terminal behind the app. Restrict
+            # OCR hits to the observed V1 client rectangle so log text cannot
+            # consume a click intended for the Flutter UI.
+            if not (60 <= x <= 950 and 40 <= y <= 670):
+                continue
             if any(p.fullmatch(s) or p.search(s) for p in pats):
                 sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
                 pyautogui.click(round((x+w//2)*pw/sw), round((y+h//2)*ph/sh)); time.sleep(1); return s
