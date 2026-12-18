@@ -57,6 +57,13 @@ def one_round(n):
     exe = install_dir / "WONDERX-V1.exe"
     if not exe.exists():
         exe = next(install_dir.rglob("WONDERX-V1.exe"))
+    helper = next(install_dir.rglob("WONDERX-V1-Helper.exe"), None)
+    if helper is None: raise RuntimeError("Helper executable missing from setup installation")
+    helper_out = open(OUT / f"helper-{n}.stdout.log", "w", encoding="utf-8")
+    helper_err = open(OUT / f"helper-{n}.stderr.log", "w", encoding="utf-8")
+    hi = subprocess.run([str(helper), "install", "--owner-pid", str(os.getpid())], cwd=helper.parent, stdout=helper_out, stderr=helper_err, timeout=30)
+    (OUT / f"helper-{n}.install.txt").write_text(f"exit={hi.returncode}\n", encoding="utf-8")
+    if hi.returncode != 0: raise RuntimeError("Helper service install failed")
     app_out = open(OUT / f"app-{n}.stdout.log", "w", encoding="utf-8")
     app_err = open(OUT / f"app-{n}.stderr.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
@@ -99,7 +106,7 @@ def one_round(n):
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         raise
     finally:
-        app_out.close(); app_err.close()
+        app_out.close(); app_err.close(); helper_out.close(); helper_err.close()
         p.terminate();
         try: p.wait(timeout=15)
         except subprocess.TimeoutExpired: p.kill()
