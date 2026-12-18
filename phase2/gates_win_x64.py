@@ -15,7 +15,15 @@ def direct_legacy_probe(core, n):
     h = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
     p = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     result = {"pid": p.pid, "stages": []}
+    timeout_timer = None
     try:
+        import threading
+        def abort_probe():
+            try: p.kill()
+            except Exception: pass
+            try: win32file.CloseHandle(h)
+            except Exception: pass
+        timeout_timer = threading.Timer(15, abort_probe); timeout_timer.daemon = True; timeout_timer.start()
         win32pipe.ConnectNamedPipe(h, None)
         seq = 0
         def call(method, args):
@@ -34,6 +42,7 @@ def direct_legacy_probe(core, n):
     except Exception as exc:
         result["error"] = type(exc).__name__ + ": " + str(exc)
     finally:
+        if timeout_timer is not None: timeout_timer.cancel()
         try: win32file.CloseHandle(h)
         except Exception: pass
         try: p.terminate(); p.wait(timeout=5)
