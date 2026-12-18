@@ -94,18 +94,18 @@ jobs:
               GOFLAGS=-mod=mod flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
               unzip -l "$apk" | tee dist/APK-FILES.txt
-              found=''; while IFS= read -r so; do unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"; strings "$RUNNER_TEMP/native.so" > "$RUNNER_TEMP/concord.strings"; if grep -Eiq concord "$RUNNER_TEMP/concord.strings"; then found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break; fi; done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
+          expected=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}'); found=''; while IFS= read -r so; do unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"; got=$(sha256sum "$RUNNER_TEMP/native.so" | awk '{print $1}'); if [ "$got" = "$expected" ]; then found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break; fi; done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
               test -n "$found"; printf 'Concord native ABI entry: %s\n' "$found" | tee dist/CONCORD-NATIVE.txt
               cp "$apk" "dist/fl_clash-0.9.6-android-${{ matrix.arch }}.apk";;
             macos)
               flutter build macos --release
               app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
-              core=$(find "$app" -type f -perm -111 | head -1); test -s "$core"; strings "$core" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"
+              expected=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}'); found=''; while IFS= read -r f; do got=$(sha256sum "$f" | awk '{print $1}'); if [ "$got" = "$expected" ]; then found="$f"; break; fi; done < <(find "$app" -type f -perm -111); test -n "$found"
               hdiutil create -volname WONDERX-V1 -srcfolder "$app" -ov -format UDZO "dist/fl_clash-0.9.6-macos-${{ matrix.arch }}.dmg";;
             linux)
               sudo apt-get update; sudo apt-get install -y --no-install-recommends libgtk-3-dev libayatana-appindicator3-dev dpkg-dev xvfb scrot
               flutter build linux --release -v; bundle=build/linux/x64/release/bundle; test -d "$bundle"
-              core=$(find "$bundle" -maxdepth 1 -type f -perm -111 | head -1); test -s "$core"; strings "$core" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"
+              expected=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}'); found=''; while IFS= read -r f; do got=$(sha256sum "$f" | awk '{print $1}'); if [ "$got" = "$expected" ]; then found="$f"; break; fi; done < <(find "$bundle" -maxdepth 1 -type f -perm -111); test -n "$found"
               root="$RUNNER_TEMP/debroot"; mkdir -p "$root/opt/wonderx-v1" "$root/DEBIAN"; cp -a "$bundle/." "$root/opt/wonderx-v1/"
               printf 'Package: wonderx-v1\nVersion: 0.9.6\nArchitecture: amd64\nMaintainer: WONDERX\nDescription: Concord client\n' > "$root/DEBIAN/control"
               dpkg-deb --build "$root" dist/wonderx-v1-0.9.6-linux-amd64.deb;;
@@ -173,7 +173,7 @@ jobs:
           name: phase3-concord-windows-amd64
           path: dist/
   windows-arm64:
-    runs-on: windows-11-arm
+    runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
         with:
@@ -190,6 +190,7 @@ jobs:
         run: |
           set -euo pipefail
           rustup toolchain install 1.100.0 --profile minimal
+          rustup target add aarch64-pc-windows-msvc --toolchain 1.100.0
           git checkout -q --detach "$BASE_SHA"
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
@@ -198,8 +199,8 @@ jobs:
           bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/patch_concord.py
           choco install nasm -y --no-progress
-          (cd concord && cargo +1.100.0 build --release -p concord-desktop)
-          bin="$PWD/concord/target/release/concord.exe"; test -s "$bin"; strings "$bin" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"
+          (cd concord && cargo +1.100.0 build --release --target aarch64-pc-windows-msvc -p concord-desktop)
+          bin="$PWD/concord/target/aarch64-pc-windows-msvc/release/concord.exe"; test -s "$bin"; strings "$bin" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"
           python tools/phase3/patch_build.py
           export WONDERX_CONCORD_BINARY="$bin"; echo "WONDERX_CONCORD_BINARY=$bin" >> "$GITHUB_ENV"
       - uses: subosito/flutter-action@v2
@@ -208,6 +209,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          sed -i "s/final arch = _detectArch();/final arch = 'arm64';/" setup.dart
+          sed -i "s/if (flutterBuildArgs.isNotEmpty)/'target-platform=windows-arm64', if (flutterBuildArgs.isNotEmpty)/" setup.dart
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
           mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; sha256sum "$setup" "$zip" | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
