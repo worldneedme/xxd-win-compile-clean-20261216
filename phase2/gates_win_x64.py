@@ -145,7 +145,15 @@ def import_via_user_ui(n):
     # "Profiles" item while still selecting the dashboard button.
     click_text(r"Add\b|添加", timeout=30)
     time.sleep(1)
-    click_text(r"Link|链接", timeout=15)
+    try:
+        click_text(r"Link|链接", timeout=5)
+    except RuntimeError:
+        # On hosted Windows the first Flutter hit can be consumed by the
+        # dashboard surface. Retry the same visible button once by its
+        # observed dashboard location, then resolve the popup item via OCR.
+        pyautogui.click(425, 180)
+        time.sleep(1)
+        click_text(r"Link|链接", timeout=10)
     time.sleep(2)
     snap(f"ui-url-before-paste-{n}.png")
     pasted = False
