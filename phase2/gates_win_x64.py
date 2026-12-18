@@ -140,7 +140,10 @@ def one_round(n):
         time.sleep(8)
         # Add profile is a popup menu: the left navigation also contains
         # “Profiles”, so broad OCR matching can silently open the wrong page.
-        click_accessible("Add profile", timeout=10)
+        # Hosted runner is fixed at 1280x800 but Flutter reports a scaled UIA
+        # rectangle; use the captured screen coordinate of the dashboard chip.
+        pyautogui.click(430, 181)
+        time.sleep(1)
         time.sleep(1)
         try:
             click_accessible("Link", timeout=5)
