@@ -41,7 +41,7 @@ jobs:
           if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL is missing' }
           $setup = Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw 'setup.exe artifact missing' }
-          python gates_win_x64.py $setup.FullName
+          python phase2/gates_win_x64.py $setup.FullName
       - name: Upload private gate evidence
         if: always()
         uses: actions/upload-artifact@v4
