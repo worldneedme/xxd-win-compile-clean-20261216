@@ -1,5 +1,5 @@
 """Win11 x64 G3/G4 harness.  It never prints the subscription value."""
-import ctypes, hashlib, json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
+import base64, ctypes, hashlib, json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import psutil
@@ -162,7 +162,16 @@ def seed_profile(appdata, localappdata, n):
     group_block = re.search(r"(?ms)^proxy-groups:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text_payload)
     groups = re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", group_block.group(1)) if group_block else []
     if not groups:
-        raise RuntimeError("subscription profile has no proxy groups")
+        # The live endpoint may return the share-link format accepted by the
+        # app's Concord validator rather than a YAML mapping. Count decoded
+        # links only in memory; the raw response is never logged.
+        try:
+            decoded = base64.b64decode(text_payload + "=" * (-len(text_payload) % 4)).decode("utf-8", errors="ignore")
+            groups = [line for line in decoded.splitlines() if "://" in line]
+        except Exception:
+            groups = []
+    if not groups:
+        raise RuntimeError("subscription response contained no importable entries")
     db = next((p for root in (appdata, localappdata) if root.exists() for p in root.rglob("database.sqlite")), None)
     if db is None:
         raise RuntimeError("app database was not created")
