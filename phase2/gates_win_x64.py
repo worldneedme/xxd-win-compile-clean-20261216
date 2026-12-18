@@ -8,6 +8,38 @@ import pytesseract
 from PIL import ImageGrab, ImageDraw
 from pywinauto import Desktop
 
+def direct_legacy_probe(core, n):
+    """Exercise Concord's actual framed named-pipe legacy contract, without subscription data."""
+    import secrets, tempfile, win32file, win32pipe
+    address = r"\\.\pipe\FlClashCore_" + secrets.token_hex(12)
+    h = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
+    p = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    result = {"pid": p.pid, "stages": []}
+    try:
+        win32pipe.ConnectNamedPipe(h, None)
+        seq = 0
+        def call(method, args):
+            nonlocal seq
+            seq += 1; ident = str(seq)
+            body = json.dumps({"id": ident, "method": method, "arguments": args}).encode()
+            win32file.WriteFile(h, len(body).to_bytes(4, "little") + body)
+            nbytes = int.from_bytes(win32file.ReadFile(h, 4)[1], "little")
+            msg = json.loads(win32file.ReadFile(h, nbytes)[1])
+            return msg
+        with tempfile.TemporaryDirectory() as td:
+            base = str(Path(td) / "blank.yaml"); Path(base).write_text("{}", encoding="utf-8")
+            for method, args in [("core.init", {"home-dir": td, "version": 0}), ("config.setup", {"base": {"path": base, "overlay": "{}"}, "selected-map": {}, "options": {}})]:
+                result["stages"].append(method)
+                result[method] = call(method, args)
+    except Exception as exc:
+        result["error"] = type(exc).__name__ + ": " + str(exc)
+    finally:
+        try: win32file.CloseHandle(h)
+        except Exception: pass
+        try: p.terminate(); p.wait(timeout=5)
+        except Exception: pass
+    (OUT / f"direct-legacy-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 SETUP = Path(sys.argv[1]).resolve()
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
@@ -87,6 +119,10 @@ def one_round(n):
         image = snap(f"connected-{n}.png")
         results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "screenshot": f"connected-{n}.png", "status": "passed"})
     except Exception as exc:
+        core = next(install_dir.rglob("FlClashCore.exe"), None)
+        if core is not None:
+            try: direct_legacy_probe(core, n)
+            except Exception as probe_exc: (OUT / f"direct-legacy-{n}-error.txt").write_text(type(probe_exc).__name__ + ": " + str(probe_exc), encoding="utf-8")
         snap(f"failure-{n}.png")
         state = {"round": n, "error": type(exc).__name__ + ": " + str(exc), "processes": []}
         for q in psutil.process_iter(["name", "pid", "cmdline"]):
