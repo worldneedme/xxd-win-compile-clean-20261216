@@ -134,10 +134,8 @@ def probe_pages(tag):
         nav(tag,'tools','tools','tools')
         im=nav(tag,'proxies','proxies','proxies')
         d=ImageDraw.Draw(im)
-        for _,x,y in words(im):
-            if x>227 and y>102:
-                d.rectangle((x-140,y-17,x+140,y+17),fill='black')
-        d.rectangle((228,105,1279,799),fill='black')
+        d.rectangle((228,105,1100,799),fill='black')
+        d.rectangle((1100,180,1279,799),fill='black')
         im.save(out/(tag+'_layout.png'))
     except Exception as e: log(tag+'_nav_error',type(e).__name__)
 
@@ -171,9 +169,9 @@ def paired(label,baseline,current,masks):
 def both(p):
     import requests,yaml,matrix,hashlib
     core=inventory('go')
-    response=requests.get(url,timeout=20)
-    response.raise_for_status()
-    nodes=yaml.safe_load(response.content)['proxies']
+    f,row=profile()
+    src=next(f.parent.rglob(str(row[0])+'.yaml'))
+    nodes=yaml.safe_load(src.read_bytes())['proxies']
     check(len(nodes)>0,'empty_nodes')
     log('count',len(nodes))
     digest=lambda e:hashlib.sha256(e.read_bytes()).hexdigest()
@@ -185,14 +183,28 @@ def both(p):
     p.wait(15)
     sleep(3)
     p=start('new')
+    sleep(4)
+    log('new_profile',bool(profile()))
+    probe_pages('rust')
     core=inventory('rust')
     log('rust_core',digest(core))
     check(digest(core)!=old,'same_core')
     try: matrix.exercise(core,'rust',nodes,log)
     except Exception as e: log('rust_error',[type(e).__name__,getattr(e,'winerror',None),e.__traceback__.tb_next.tb_lineno])
+    validate_matrix()
+
+def validate_matrix():
+    needed=set('nowhere juicity trusttunnel mieru naive anytls trojan vless hysteria2'.split())
+    groups=[]
     for tag in ['go','rust']:
         rows=report.get(tag+'_matrix',[])
-        check(rows and all(r.get('http')==204 and isinstance(r.get('delay'),int) and r['delay']>0 for r in rows),'matrix')
+        triples={(r['node_index'],{'naiveproxy':'naive','hy2':'hysteria2'}.get(r['protocol'],r['protocol']),r['round']) for r in rows}
+        groups.append(triples)
+        missing=needed-{k for _,k,_ in triples}
+        log(tag+'_missing',sorted(missing))
+        check(not missing and len(rows)==len(triples) and all({j for i,k,j in triples if i==idx}=={1,2,3} for idx,_,_ in triples),'coverage')
+        check(all(r.get('http')==204 and type(r.get('delay')) is int and r['delay']>0 for r in rows),'matrix')
+    check(groups[0]==groups[1],'different_nodes')
 
 def run():
     check(url.startswith('https://'),'secret')
