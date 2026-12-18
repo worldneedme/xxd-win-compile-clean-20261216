@@ -215,7 +215,7 @@ jobs:
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
           bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
-          bash tools/concord-v1/legacy/install.sh
+          python tools/phase3/install_legacy_win.py
           python tools/phase3/patch_concord.py
           python tools/phase3/patch_build.py
           choco install nasm -y --no-progress
