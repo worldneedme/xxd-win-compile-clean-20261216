@@ -190,6 +190,7 @@ jobs:
   windows-reuse:
     if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || contains(format(',{0},', inputs.platforms), ',windows/amd64,') }}
     runs-on: windows-2022
+    environment: v1-public-encrypted-build
     steps:
       - uses: actions/checkout@v4
         with:
