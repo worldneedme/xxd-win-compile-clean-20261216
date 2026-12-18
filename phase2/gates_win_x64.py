@@ -12,6 +12,8 @@ URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 SETUP = Path(sys.argv[1]).resolve()
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
 if not URL.startswith("https://"): raise SystemExit("subscription secret missing or not https")
+_tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
 
 def snap(name):
