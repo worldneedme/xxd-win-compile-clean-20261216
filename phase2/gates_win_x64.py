@@ -88,7 +88,7 @@ def click_power_button():
                    if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"})
         r = win.rectangle()
         pyautogui.click(r.left + int(r.width() * 0.895),
-                        r.top + int(r.height() * 0.305))
+                        r.top + int(r.height() * 0.333))
     except StopIteration:
         raise RuntimeError("V1 window not found for power control")
     time.sleep(2)
@@ -126,8 +126,16 @@ def one_round(n):
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
     try:
         time.sleep(8)
-        click_text(r"add|profile|profiles")
-        pyautogui.hotkey("ctrl", "a"); pyautogui.write(URL, interval=0.001); pyautogui.press("tab"); pyautogui.press("enter")
+        # Add profile is a popup menu: the left navigation also contains
+        # “Profiles”, so broad OCR matching can silently open the wrong page.
+        win = next(w for w in Desktop(backend="uia").windows()
+                   if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"})
+        r = win.rectangle()
+        pyautogui.click(r.left + int(r.width() * 0.410),
+                        r.top + int(r.height() * 0.225))
+        time.sleep(1)
+        click_text(r"^link$", timeout=10)
+        pyautogui.write(URL, interval=0.001); pyautogui.press("tab"); pyautogui.press("enter")
         time.sleep(12)
         click_power_button()
         time.sleep(5)
