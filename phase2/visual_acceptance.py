@@ -8,7 +8,7 @@ from pywinauto import Desktop
 import pyautogui as mouse
 from time import sleep
 
-url=os.environ.pop('SUBSCRIPTION_URL')
+url=os.environ.pop('SUBSCRIPTION_URL').strip()
 out=Path('evidence')
 out.mkdir(exist_ok=True)
 root=Path(os.environ['RUNNER_TEMP'])/'covered'
@@ -91,11 +91,25 @@ def paste():
         cb.EmptyClipboard()
         cb.SetClipboardText(url,wc.CF_UNICODETEXT)
     finally: cb.CloseClipboard()
-    mouse.hotkey('ctrl','v')
+    mouse.hotkey('ctrl','v',interval=.15)
     sleep(.7)
     cb.OpenClipboard()
     cb.EmptyClipboard()
     cb.CloseClipboard()
+    mouse.hotkey('ctrl','a',interval=.12)
+    mouse.hotkey('ctrl','c',interval=.12)
+    sleep(.5)
+    cb.OpenClipboard()
+    try:
+        matched=bool(cb.IsClipboardFormatAvailable(wc.CF_UNICODETEXT)) and cb.GetClipboardData(wc.CF_UNICODETEXT)==url
+        cb.EmptyClipboard()
+    finally: cb.CloseClipboard()
+    log('paste_roundtrip',matched)
+    if not matched:
+        mouse.hotkey('ctrl','a',interval=.15)
+        from pywinauto.keyboard import send_keys
+        send_keys(url,pause=.035,vk_packet=True)
+    mouse.press('end')
 def inventory(tag):
     files=[str(x.relative_to(root)) for x in root.rglob('*') if x.is_file()]
     procs=[p.name() for p in psutil.process_iter() if re.fullmatch(r'(?i)(?:FlClashCore|WONDERX-V1|FlClashHelper)\.exe',p.name())]
@@ -103,6 +117,56 @@ def inventory(tag):
     report[tag+'_inventory']=[files,procs,pipes]
     log(tag+'_processes',procs)
     return next(root.rglob('FlClashCore.exe'))
+
+def nav(tag,label,regex,expected):
+    im=frame()
+    pos=target(im,regex,(25,65,210,410))
+    log(tag+'_'+label,list(pos))
+    click(im,pos)
+    after=capture(tag+'_'+label,(228,107,1279,799))
+    check(any(re.fullmatch(expected,s) and x>225 and y<120 for s,x,y in words(after)),'page_title')
+    return after
+
+def probe_pages(tag):
+    sleep(3)
+    capture(tag+'_home',(228,100,1279,799))
+    try:
+        nav(tag,'tools','tools','tools')
+        im=nav(tag,'proxies','proxies','proxies')
+        d=ImageDraw.Draw(im)
+        for _,x,y in words(im):
+            if x>227 and y>102:
+                d.rectangle((x-140,y-17,x+140,y+17),fill='black')
+        d.rectangle((228,105,1279,799),fill='black')
+        im.save(out/(tag+'_layout.png'))
+    except Exception as e: log(tag+'_nav_error',type(e).__name__)
+
+def state():
+    item=profile()
+    check(item,'missing_profile')
+    f,(key,selection,group,updated)=item
+    pref=json.loads((f.parent/'shared_preferences.json').read_text(encoding='utf-8'))
+    configs=[json.loads(v) for v in pref.values() if isinstance(v,str) and 'appSettingProps' in v and v.startswith('{')]
+    check(configs,'settings_missing')
+    cfg=configs[0]
+    choice=json.loads(selection)
+    return {'subscription':(key,url),'selected':choice,'groups':(group,sorted(choice)),
+            'appSettingProps':cfg['appSettingProps'],'themeProps':cfg['themeProps']}
+
+def compare_state(before,tag):
+    after=state()
+    checks={k:before[k]==v and bool(v) for k,v in after.items()}
+    log(tag+'_state',checks)
+    return all(checks.values())
+
+def paired(label,baseline,current,masks):
+    from skimage.metrics import structural_similarity
+    a,b=baseline.copy(),current.copy()
+    for region in masks:
+        for im in (a,b): ImageDraw.Draw(im).rectangle(region,fill='black')
+    score=float(structural_similarity(np.asarray(a),np.asarray(b),channel_axis=2,data_range=255))
+    log(label+'_ssim',score)
+    return score>=.995
 
 def both(p):
     import requests,yaml,matrix,hashlib
@@ -149,11 +213,21 @@ def run():
     label=tess.image_to_string(button.point(lambda x:0 if x>185 else 255),lang='eng',config='--psm 7').strip().lower()
     check('submit' in label or ('import' in tess.image_to_string(dialog.crop((680,269,828,307)).resize((592,152)),config='--psm 7').lower() and dialog.getpixel((786,530))[2]>230 and dialog.getpixel((786,530))[0]<40),'submit')
     ok=(854,533)
-    mouse.click(891,400)
+    sleep(.5)
     log('confirm',ok)
     log('import_start',stamp())
     paste()
-    mouse.click(*ok)
+    mouse.moveTo(*ok,duration=.4)
+    mouse.mouseDown()
+    sleep(.2)
+    mouse.mouseUp()
+    sleep(2)
+    submitted=frame()
+    terms={'submit','required','invalid','error','empty','link','profiles','failed','timeout','certificate','exception','format','network','import','loading','allowed','connection','handshake','unsupported','must','please'}
+    log('feedback',sorted({s for s,x,y in words(submitted) if s in terms and x>230}))
+    for area in [(230,100,1279,248),(230,305,1279,491),(230,580,1279,799),(230,248,530,580),(970,248,1279,580)]:
+        ImageDraw.Draw(submitted).rectangle(area,fill='black')
+    submitted.save(out/'submitted.png')
     for _ in range(30):
         sleep(1)
         if profile(): break
@@ -165,9 +239,12 @@ def run():
     else:
         ImageDraw.Draw(im).rectangle((215,100,1279,800),fill='black')
     im.save(out/'after.png')
+    log('db_count',len(list(Path(os.environ['APPDATA']).rglob('database.sqlite'))))
     check(profile(),'no_profile')
     log('imported',True)
-    if os.environ['MODE']=='matrix': both(p)
+    if os.environ['MODE']=='matrix':
+        probe_pages('go')
+        both(p)
     elif os.environ['MODE']=='formal': formal(p)
 try:
     run()
