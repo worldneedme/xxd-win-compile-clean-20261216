@@ -1,72 +1,134 @@
-import argparse,json,os,subprocess,time,socket
+import os, time, json, subprocess as sp, sqlite3, ctypes, re, ipaddress
 from pathlib import Path
-import numpy as np,requests,yaml,pytesseract
-from PIL import Image,ImageGrab
+from datetime import datetime, timezone
+import win32gui as gui, win32ui, win32clipboard as cb, win32con as wc
+import cv2, numpy as np, pytesseract as tess, psutil
+from PIL import Image, ImageDraw
 from pywinauto import Desktop
-from skimage.metrics import structural_similarity
-FRAME=(0,0,1280,800)
-def snap(p): ImageGrab.grab(bbox=FRAME).save(p)
-def ocr_pos(text):
- d=pytesseract.image_to_data(np.array(ImageGrab.grab()),output_type=pytesseract.Output.DICT)
- for i,t in enumerate(d['text']):
-  if text.lower() in t.lower() and d['width'][i]>0:return [d['left'][i]+d['width'][i]//2,d['top'][i]+d['height'][i]//2]
- raise RuntimeError('OCR target not found: '+text)
-def click_at(pos):
- import pyautogui;pyautogui.click(*pos);time.sleep(2)
-def win():
- for _ in range(60):
-  h=[w for w in Desktop(backend='uia').windows() if any(x in (w.window_text() or '').upper() for x in ('WONDERX','FLCLASH','FLUTTERVIEW'))]
-  if h:return h[0]
-  time.sleep(1)
- raise RuntimeError('application window not found')
-def dump(w,o):
- r=[]
- for c in w.descendants():
-  q=c.rectangle();r.append({'name':c.window_text(),'type':c.element_info.control_type,'automation_id':c.element_info.automation_id,'rect':[q.left,q.top,q.right,q.bottom]})
- (o/'uia-tree.json').write_text(json.dumps(r,indent=2,ensure_ascii=False))
-def install(i,d):
- subprocess.run([i,'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR='+str(d)],check=True);return next(d.rglob('WONDERX-V1.exe'))
-def state_summary(o,t):
- fields=[]
- for r in (Path(os.environ.get('APPDATA',''))/'WONDERX',Path(os.environ.get('APPDATA',''))/'fl_clash',Path(os.environ.get('LOCALAPPDATA',''))/'WONDERX'):
-  if r.exists():fields += [str(x.relative_to(r)).replace('\\','/') for x in r.rglob('*') if x.is_file()]
- (o/(t+'-state-fields.json')).write_text(json.dumps(sorted(set(fields)),indent=2));return set(fields)
-def pipe_inventory(d):
- ps="Get-Process | Where-Object {$_.ProcessName -match 'wonderx|flclash|sing|mihomo|concord'} | Select-Object ProcessName,Id,Path | ConvertTo-Json -Compress"
- pipes=subprocess.run(['powershell','-NoProfile','-Command',"Get-ChildItem '\\\\.\\pipe\\' | Select-Object -ExpandProperty Name | ConvertTo-Json -Compress"],capture_output=True,text=True).stdout
- procs=subprocess.run(['powershell','-NoProfile','-Command',ps],capture_output=True,text=True).stdout
- return {'processes':procs,'pipes':pipes,'install_files':[str(x.relative_to(d)).replace('\\','/') for x in d.rglob('*') if x.is_file()]}
-def tcp_probe(nodes):
- out=[]
- for idx,n in enumerate(nodes,1):
-  if not n.get('server') or not n.get('port'):continue
-  for rnd in (1,2,3):
-   t=time.time();result='ok'
-   try:s=socket.create_connection((n['server'],int(n['port'])),timeout=5);s.close()
-   except Exception as ex:result=type(ex).__name__
-   out.append({'node_index':idx,'protocol':n.get('type'),'kernel':'pipe-client-unavailable','round':rnd,'ms':round((time.time()-t)*1000,1),'result':result})
- return out
-def main(a):
- o=Path(a.out);o.mkdir(parents=True,exist_ok=True);d=Path(os.environ['RUNNER_TEMP'])/'covered';d.mkdir(exist_ok=True)
- try:ip=requests.get('https://api.ipify.org',timeout=10).text.strip()
- except Exception:ip='unavailable'
- (o/'runner-window.json').write_text(json.dumps({'runner_ip':ip,'window_start_utc':time.strftime('%Y-%m-%dT%H:%M:%SZ',time.gmtime()),'path':'/api/v1/client/subscribe'},indent=2))
- try:subprocess.Popen(['Narrator.exe'])
- except OSError as ex:(o/'narrator-error.txt').write_text(str(ex))
- r2=install(a.r2,d);p=subprocess.Popen([str(r2)]);time.sleep(8);w=win();w.set_focus();dump(w,o);snap(o/'r2-home.png');r2state=state_summary(o,'r2');(o/'pipe-r2.json').write_text(json.dumps(pipe_inventory(d),indent=2));positions={}
- for label in ('Settings','Proxy'):
-  try:positions[label]=ocr_pos(label);click_at(positions[label]);snap(o/f'r2-{label}.png')
-  except Exception as ex:(o/'ocr-error.txt').write_text(str(ex))
- p.terminate();p.wait(timeout=10);new=install(a.new,d);p=subprocess.Popen([str(new)]);time.sleep(8);w=win();w.set_focus();snap(o/'new-home.png');newstate=state_summary(o,'new');(o/'pipe-new.json').write_text(json.dumps(pipe_inventory(d),indent=2))
- for label,pos in positions.items():
-  try:click_at(pos);snap(o/f'new-{label}.png')
-  except Exception as ex:(o/'ocr-error.txt').write_text(str(ex))
- pairs=[]
- for label in ('home','Settings','Proxy'):
-  rp=o/f'r2-{label}.png';npth=o/f'new-{label}.png'
-  if rp.exists() and npth.exists():
-   x=np.array(Image.open(rp).convert('RGB'));y=np.array(Image.open(npth).convert('RGB'));score=float(structural_similarity(x,y,channel_axis=2,data_range=255));pairs.append({'screen':label,'ssim':score,'pass':score>=.995})
-  else:pairs.append({'screen':label,'ssim':None,'pass':False,'error':'coordinate screenshot unavailable'})
- (o/'visual-summary.json').write_text(json.dumps({'threshold':.995,'screens':pairs,'pass':all(x['pass'] for x in pairs)},indent=2));p.terminate();p.wait(timeout=10);(o/'state-summary.json').write_text(json.dumps({'before_count':len(r2state),'after_count':len(newstate),'same_field_set':r2state==newstate},indent=2))
- doc=yaml.safe_load(requests.get(a.subscription,timeout=20).text) or {}; (o/'protocol-probe.json').write_text(json.dumps(tcp_probe(doc.get('proxies',[])),indent=2,ensure_ascii=False));(o/'protocol-matrix.json').write_text(json.dumps({'executed':False,'reason':'pipe inventory captured; no approved pipe client executable was present in either install directory'},indent=2));raise RuntimeError('protocol matrix did not execute; pipe client unavailable')
-p=argparse.ArgumentParser();p.add_argument('--r2');p.add_argument('--new');p.add_argument('--subscription');p.add_argument('--out');main(p.parse_args())
+import pyautogui as mouse
+from time import sleep
+
+url=os.environ.pop('SUBSCRIPTION_URL')
+out=Path('evidence')
+out.mkdir(exist_ok=True)
+root=Path(os.environ['RUNNER_TEMP'])/'covered'
+report={}
+user=ctypes.windll.user32
+tess.pytesseract.tesseract_cmd=r'C:\Program Files\Tesseract-OCR\tesseract.exe'
+def log(k,v):
+    report[k]=v
+    print(k,json.dumps(v,ensure_ascii=True))
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+def check(cond,code):
+    if not cond: raise RuntimeError(code)
+def frame():
+    check(gui.GetForegroundWindow()==hwnd,'focus')
+    dc=gui.GetWindowDC(hwnd)
+    src=win32ui.CreateDCFromHandle(dc)
+    dst=src.CreateCompatibleDC()
+    bmp=win32ui.CreateBitmap()
+    bmp.CreateCompatibleBitmap(src,1280,800)
+    dst.SelectObject(bmp)
+    try:
+        check(user.PrintWindow(hwnd,dst.GetSafeHdc(),2),'PrintWindow')
+        return Image.frombuffer('RGB',(1280,800),bmp.GetBitmapBits(True),'raw','BGRX',0,1).copy()
+    finally:
+        gui.DeleteObject(bmp.GetHandle())
+        dst.DeleteDC()
+        src.DeleteDC()
+        gui.ReleaseDC(hwnd,dc)
+def capture(label,mask=None):
+    im=frame()
+    safe=im.copy()
+    if mask:
+        ImageDraw.Draw(safe).rectangle(mask,fill='black')
+    safe.save(out/(label+'.png'))
+    return im
+def words(im):
+    data=tess.image_to_data(im.resize((2560,1600)),lang='chi_sim+eng',config='--psm 11',output_type=tess.Output.DICT)
+    return [(s.lower(),int((data['left'][i]+data['width'][i]/2)/2),int((data['top'][i]+data['height'][i]/2)/2)) for i,s in enumerate(data['text']) if s.strip()]
+def target(im,regex,box):
+    l,t,r,b=box
+    for s,x,y in words(im):
+        if l<x<r and t<y<b and re.fullmatch(regex,s): return x,y
+    raise RuntimeError('ocr_missing')
+def click(im,pos):
+    x,y=pos
+    a=np.array(im)[y-12:y+12,x-22:x+22]
+    b=np.array(frame())[y-16:y+16,x-26:x+26]
+    score=cv2.minMaxLoc(cv2.matchTemplate(b,a,cv2.TM_CCOEFF_NORMED))[1]
+    check(a.std()>6 and score>.88,'template')
+    mouse.click(x,y)
+    mouse.moveTo(10,10)
+    sleep(1)
+    check(np.abs(np.array(im,dtype=float)-np.array(frame())).sum()>30000,'unchanged')
+def start(tag):
+    global hwnd
+    sp.run([str(Path(tag+'.exe').resolve()),'/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/DIR='+str(root)],check=True,stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    exe=next(root.rglob('WONDERX-V1.exe'))
+    p=sp.Popen([str(exe)],stdout=sp.DEVNULL,stderr=sp.DEVNULL)
+    sleep(10)
+    w=next(w for w in Desktop(backend='win32').windows() if w.process_id()==p.pid and w.rectangle().width()>400)
+    w.set_focus()
+    hwnd=w.handle
+    gui.SetWindowPos(hwnd,-1,0,0,1280,800,64)
+    sleep(3)
+    log(tag+'_geometry',[gui.GetWindowRect(hwnd),user.GetDpiForWindow(hwnd),mouse.size()])
+    check(gui.GetWindowRect(hwnd)==(0,0,1280,800) and user.GetDpiForWindow(hwnd)==96,'geometry')
+    log(tag+'_uia',[c.element_info.control_type for c in Desktop(backend='uia').window(handle=hwnd).descendants()][:40])
+    return p
+def profile():
+    for f in Path(os.environ['APPDATA']).rglob('database.sqlite'):
+        try:
+            with sqlite3.connect(f.as_uri()+'?mode=ro',uri=True) as db:
+                row=db.execute('select id,selected_map,current_group_name,last_update_date from profiles where url=?',(url,)).fetchone()
+                if row: return f,row
+        except sqlite3.Error: pass
+def paste():
+    cb.OpenClipboard()
+    try:
+        cb.EmptyClipboard()
+        cb.SetClipboardText(url,wc.CF_UNICODETEXT)
+    finally: cb.CloseClipboard()
+    mouse.hotkey('ctrl','v')
+    sleep(.7)
+    cb.OpenClipboard()
+    cb.EmptyClipboard()
+    cb.CloseClipboard()
+def run():
+    check(url.startswith('https://'),'secret')
+    log('egress',str(ipaddress.ip_address(sp.check_output(['curl.exe','-fsS','--retry','3','https://api.ipify.org']).decode().strip())))
+    try:
+        narrator=sp.Popen(['Narrator.exe'])
+        sleep(2)
+        narrator.terminate()
+    except OSError as e: log('narrator',e.winerror)
+    p=start('r2')
+    home=capture('empty')
+    check(not profile(),'dirty')
+    pos=target(home,'add|profile',(240,90,620,235))
+    log('add',pos)
+    click(home,pos)
+    dialog=capture('dialog')
+    ok=target(dialog,'confirm|submit|save|ok|add|import',(460,350,960,680))
+    log('confirm',ok)
+    log('import_start',stamp())
+    paste()
+    mouse.click(*ok)
+    for _ in range(30):
+        sleep(1)
+        if profile(): break
+    log('import_end',stamp())
+    capture('after',(216,32,1279,799))
+    check(profile(),'no_profile')
+    log('imported',True)
+    if os.environ['MODE']!='import': formal(p)
+try:
+    run()
+except Exception as exc:
+    import traceback
+    log('failure',[type(exc).__name__,str(exc) if type(exc)==RuntimeError and re.fullmatch('[a-zA-Z_]+',str(exc)) else '',[x.lineno for x in traceback.extract_tb(exc.__traceback__) if x.filename==__file__]])
+    raise SystemExit(1)
+finally:
+    (out/'summary.json').write_text(json.dumps(report,indent=2))
