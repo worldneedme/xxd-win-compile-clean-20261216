@@ -84,6 +84,13 @@ jobs:
           mkdir -p dist
           case '${{ matrix.platform }}' in
             android)
+              # Flutter 3.50.1 may select NDK r27 without libclang while the
+              # hosted image also has r30; rust_api bindgen needs that library.
+              ndk27="${ANDROID_NDK:-${ANDROID_HOME}/ndk/27.3.13750724}"; ndk30="${ANDROID_NDK_LATEST_HOME:-${ANDROID_HOME}/ndk/30.0.16248370}"
+              if [ -d "$ndk30/toolchains/llvm/prebuilt/linux-x86_64/lib" ]; then
+                mkdir -p "$ndk27/toolchains/llvm/prebuilt/linux-x86_64/lib"
+                cp -f "$ndk30/toolchains/llvm/prebuilt/linux-x86_64/lib"/libclang.* "$ndk27/toolchains/llvm/prebuilt/linux-x86_64/lib/" || true
+              fi
               GOFLAGS=-mod=mod flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
               unzip -l "$apk" | tee dist/APK-FILES.txt | grep -F "lib/${{ matrix.arch }}/libconcord.so"
