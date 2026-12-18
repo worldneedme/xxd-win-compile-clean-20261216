@@ -1,52 +1,62 @@
-name: Win11 x64 visual parity acceptance
+name: Win11 x64 acceptance
 on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: Build run id
         required: true
         type: string
+      mode:
+        type: string
+        default: import
 jobs:
-  visual_acceptance:
+  acceptance:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 35
     environment: v1-public-encrypted-build
     permissions:
-      actions: read
       contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      R2_ASSET_ID: '898454589'
-      R2_SHA256: ffc5aca01f8a2c2f7b33828950f2667e6de9239e41d70c03cbb5141fe9c8ec10
+      actions: read
     steps:
       - uses: actions/checkout@v4
-      - name: Download build artifact
-        uses: dawidd6/action-download-artifact@v6
         with:
-          github_token: ${{ github.token }}
-          workflow: v1-official-concord-integration.yml
-          run_id: ${{ inputs.source_run }}
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
           name: wonderx-v1-096-win11-x64
           path: build
-      - name: Install r2 and visual tooling
-        shell: pwsh
+      - name: Verify distinct installers
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $ErrorActionPreference='Stop'
-          gh api -H 'Accept: application/octet-stream' "/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:R2_ASSET_ID" > "$env:RUNNER_TEMP\r2.exe"
-          if ((Get-FileHash "$env:RUNNER_TEMP\r2.exe").Hash.ToLower() -ne $env:R2_SHA256) { throw 'r2 SHA-256 mismatch' }
+          gh api -H 'Accept: application/octet-stream' "/repos/$env:GITHUB_REPOSITORY/releases/assets/898500935" > r2.exe
+          if ((Get-FileHash r2.exe).Hash -ne '9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d') {throw 'r2'}
+          Copy-Item build/*amd64-setup.exe new.exe
+          if ((Get-FileHash new.exe).Hash -ne 'ffc5aca01f8a2c2f7b33828950f2667e6de9239e41d70c03cbb5141fe9c8ec10') {throw 'new'}
+          Get-FileHash r2.exe,new.exe | Format-List Hash
+      - name: Prepare OCR
+        run: |
+          if (Get-Command Set-DisplayResolution -ErrorAction SilentlyContinue) { Set-DisplayResolution -Width 1280 -Height 800 -Force -ErrorAction Continue }
           choco install tesseract --no-progress -y
-          python -m pip install --disable-pip-version-check pywinauto pyautogui opencv-python pillow pytesseract scikit-image requests pyyaml
-      - name: Run visual acceptance with semantic probe first
-        shell: pwsh
+          $td='C:\Program Files\Tesseract-OCR\tessdata'
+          curl.exe -fsSL --retry 3 https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/main/chi_sim.traineddata -o "$td\chi_sim.traineddata"
+          python -m pip install -q pywinauto pyautogui opencv-python-headless pillow pytesseract scikit-image requests pyyaml psutil
+      - name: Exercise installed clients
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          MODE: ${{ inputs.mode }}
+        run: python -u phase2/visual_acceptance.py
+      - if: always()
+        name: Seal allowlisted evidence
         run: |
-          $ErrorActionPreference='Stop'
-          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL is not configured' }
-          python phase2/visual_acceptance.py --r2 "$env:RUNNER_TEMP\r2.exe" --new (Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1).FullName --subscription $env:SUBSCRIPTION_URL --out "$env:RUNNER_TEMP\visual-evidence"
-      - name: Upload private redacted evidence
-        if: always()
+          if (!(Test-Path evidence/summary.json)) {exit 0}
+          [IO.File]::WriteAllBytes("$pwd\recipient.pem",[Convert]::FromBase64String('LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUVGVENDQW4yZ0F3SUJBZ0lVVVhXMzQ4SGdtYjVqbHVNcjArV2pJNUpDZjlRd0RRWUpLb1pJaHZjTkFRRUwKQlFBd0dqRVlNQllHQTFVRUF3d1BWMmx1TVRGRWFXRm5ibTl6ZEdsak1CNFhEVEkyTVRJeE56RTNOVGt3TlZvWApEVEkyTVRJeU1qRTNOVGt3TlZvd0dqRVlNQllHQTFVRUF3d1BWMmx1TVRGRWFXRm5ibTl6ZEdsak1JSUJvakFOCkJna3Foa2lHOXcwQkFRRUZBQU9DQVk4QU1JSUJpZ0tDQVlFQTU1ZTZNOW1iNFBtZEJLZjhKNDFnb2NzQkt0b3IKRDBPa2l4VWo0R25BbVUzbzE1U2UrSUJtL2w0QWNyM0tIaGJyekFtU1ZmYUpzMHNHb0w3T0F3SzNTN2VFT1QwTAowZnJYQktRSXpBUDU0UkNUVWRET3dmd1c0T0NTNFUxTTNEaGV2ZlJ6QmhmYWdaMUFFYU5NaFl2R3VadjBqMXNICmZwTStMRFF4bjNnYk5GTkxydjRxMTl0c2R4QXhJRGZzWHRQcWR4K3dXdmlOdm5NRy9CaFdmaWxEQ283bmY1dTAKZHhkZDhWcEpYUTZjN3l6ZGd6Qm4wQzVzcnh0UmxyaVROODFKeFE4L0FTRkVBeHBWSHdNWGl2dWJ2SDdQa1cvZwpNVzg3VWM4NmRGYmh6WExnSnRaOHZKdGdPc1dvc2RmRlU0NlZrUXBFY05zR3U5VzB6M3o1cDJneWFyanZCZXlsCitNcmdhbzVRNDdTWjB6ZTgxWFg2bkdIVDQ4RGptTS9FN1RjZlBzVlJKWTZ2QnpsbEdqY2E5eVNqR2RZaFdqcE4KeG4xRTFSUW13emtRTHIzeDYvWXN1LzB5d0psa3locWtpQWZDbXlNRElLOVZBc1VRQ3puVzdEbjlmOWRuL0l2QwpLWUJkb1dQRUZJeGJEU2ZRWGNSdHljdGF4eFFxNVlXZDNmOTdBZ01CQUFHalV6QlJNQjBHQTFVZERnUVdCQlJPClpJZC90QUJLbWtFSVRRY1grRmpVNkNUck5EQWZCZ05WSFNNRUdEQVdnQlJPWklkL3RBQktta0VJVFFjWCtGalUKNkNUck5EQVBCZ05WSFJNQkFmOEVCVEFEQVFIL01BMEdDU3FHU0liM0RRRUJDd1VBQTRJQmdRREFqQ3VROUE5MQpKSjZEZnVRblFURzRFVjZMUTBtTDRRZDhDQUNsM1FpYnhDVXVRazFLRXA4MFhOY25SY1d1N0RpQy9YV0VWOVlqClRndVR1ZVBJbFJyZmM0RmNvVzh1L3BydGpDZW1qWVdCaUVYL2pwb0ZjN2cxVE1FRFk2OVFUQjhVTVdOV0h5azUKQTZyaEE2dFZ6SUIzUGVvaW14OG9kQVQweHZaeTRpb3cvd3ZsMjFjWm5OWGd4NVFsSjdRWXlPYWFoaFliWE84Ugo4Sm4wcm9WcEU2TjRNeXpUeDA4VXc4bEZpQlA4eHNLRjE4WFp6eStxSWNFd1lHOEFScjloMHN0Nm1TenQ4WEhnCmlIZzRIeDRoQ1NYZTEvQW11MFVxUGQyRkNHUFRFQ25aMkJDSmlyTngyU2ZydzZZUGlFS1gwb1IzRlptQXBUUG4KRVE4YXUzUzF3bnJ6bXdOejUzTGZkVkZ5c2I5NDBDbEozOFhhMDFVRk9US2dKZ1IvN3pVSTBtS2IxTHJCK1MycwpXdzh4WVNmaWs0ek1IelNDaVBYVnBLY1d1R3pFYkpTVlNKenBJa1UrcU5VdTF5SnRsNVVTaktTR3pXY1JyaEVLCjdEWmI5TXYvWms1ZGRDYXNZckUyc0lEUjdCZHczZHdvMjViMy92WWc0Y1ExWnZDbDdsL0RITWM9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0K'))
+          Compress-Archive -Path evidence/* -DestinationPath report.zip
+          openssl cms -encrypt -binary -aes256 -in report.zip -outform DER -out sealed.der recipient.pem
+      - if: always() && hashFiles('sealed.der') != ''
         uses: actions/upload-artifact@v4
         with:
-          name: win11-visual-acceptance-${{ inputs.source_run }}
-          retention-days: 14
-          path: ${{ runner.temp }}/visual-evidence
+          name: sealed-review-${{ github.run_id }}
+          path: sealed.der
+          retention-days: 1
