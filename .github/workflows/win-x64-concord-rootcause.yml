@@ -52,6 +52,11 @@ jobs:
           $manifestJson = if ($manifest) { Get-Content $manifest.FullName -Raw | ConvertFrom-Json } else { $null }
           if ($manifest) { Get-Content $manifest.FullName | Out-File evidence/manifest.json }
           try { Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/ping?coreSha256=$($manifestJson.coreSha256)" -TimeoutSec 5 | Out-File evidence/helper-ping.txt } catch { "helper_ping_error=$($_.Exception.Message)" | Out-File evidence/helper-ping.txt }
+          try {
+            $session = '0123456789abcdef0123456789abcdef'
+            $body = @{ address='\\.\pipe\FlClashCore_rootcause'; sessionId=$session } | ConvertTo-Json -Compress
+            Invoke-RestMethod -Method Post -Uri "http://127.0.0.1:$port/start" -Body $body -ContentType 'application/json' -TimeoutSec 20 | ConvertTo-Json -Compress | Out-File evidence/helper-start.txt
+          } catch { "helper_start_error=$($_.Exception.Message)" | Out-File evidence/helper-start.txt }
           $stdout = Join-Path $pwd 'evidence/ui.stdout.log'; $stderr = Join-Path $pwd 'evidence/ui.stderr.log'
           $p = Start-Process -FilePath $ui.FullName -WorkingDirectory $ui.DirectoryName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           Start-Sleep -Seconds 30
