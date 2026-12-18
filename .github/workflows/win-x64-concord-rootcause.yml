@@ -1,0 +1,55 @@
+name: Win x64 Concord root-cause probe
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Existing child run containing the Win x64 artifact
+        required: true
+        default: '50294710949'
+        type: string
+permissions: {actions: read, contents: read}
+jobs:
+  probe:
+    runs-on: windows-2025
+    steps:
+      - name: Download existing Win x64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-windows-amd64
+          path: artifact
+      - name: Extract and start without subscription
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          New-Item -ItemType Directory -Force -Path evidence | Out-Null
+          $zip = Get-ChildItem artifact -Filter '*windows-amd64.zip' | Select-Object -First 1
+          if (-not $zip) { throw 'Win x64 zip artifact missing' }
+          Expand-Archive -LiteralPath $zip.FullName -DestinationPath app -Force
+          $core = Get-ChildItem app -Filter FlClashCore.exe -Recurse | Select-Object -First 1
+          $helper = Get-ChildItem app -Filter WONDERX-V1-Helper.exe -Recurse | Select-Object -First 1
+          $ui = Get-ChildItem app -Filter WONDERX-V1.exe -Recurse | Select-Object -First 1
+          if (-not $core -or -not $helper -or -not $ui) { throw 'required executable missing' }
+          Get-FileHash $core.FullName -Algorithm SHA256 | Out-File evidence/core-sha.txt
+          Get-FileHash $helper.FullName -Algorithm SHA256 | Out-File evidence/helper-sha.txt
+          & strings $core.FullName 2>$null | Select-String -Pattern 'concord|mihomo|runtime.goexit|metacubex/mihomo' -AllMatches | ForEach-Object Line | Out-File evidence/core-symbols.txt
+          try { & go version -m $core.FullName *> evidence/go-buildinfo.txt } catch { 'go version -m unavailable/failed' | Out-File evidence/go-buildinfo.txt }
+          $stdout = Join-Path $pwd 'evidence/ui.stdout.log'; $stderr = Join-Path $pwd 'evidence/ui.stderr.log'
+          $p = Start-Process -FilePath $ui.FullName -WorkingDirectory $ui.DirectoryName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
+          Start-Sleep -Seconds 30
+          "ui_pid=$($p.Id) alive=$(-not $p.HasExited)" | Out-File evidence/process-state.txt
+          Get-Process | Where-Object { $_.ProcessName -match 'WONDERX|FlClash|FlClashCore|Helper' } | Format-List * | Out-File evidence/processes.txt
+          Get-ChildItem "$env:APPDATA","$env:LOCALAPPDATA",$ui.DirectoryName -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'log|stderr|stdout|core|helper|manifest' } | Select-Object -ExpandProperty FullName | Out-File evidence/log-paths.txt
+          foreach ($root in @("$env:APPDATA", "$env:LOCALAPPDATA", $ui.DirectoryName)) {
+            Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'log|stderr|stdout|core|helper' } | ForEach-Object { Copy-Item $_.FullName evidence -ErrorAction SilentlyContinue }
+          }
+          if (-not $p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+      - name: Upload root-cause evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-x64-concord-rootcause
+          path: evidence/
+          retention-days: 7
