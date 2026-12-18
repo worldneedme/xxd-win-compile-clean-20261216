@@ -54,14 +54,19 @@ jobs:
                       return p,wins[0].handle
               raise RuntimeError('no visible window and core')
           p,hwnd=launch()
-          win32api.SetCursorPos((560,580))
+          import win32process
+          tray=g.FindWindow('FlClashTray',None)
+          assert tray and win32process.GetWindowThreadProcessId(tray)[1]==p.pid
+          print('TRAY_OWNER',p.pid)
+          win32api.SetCursorPos((460,680))
           desk=Desktop(backend='uia')
           for attempt in range(3):
-              g.PostMessage(hwnd,w.WM_USER+1,1,w.WM_RBUTTONUP)
+              g.PostMessage(tray,0x8001,1,w.WM_RBUTTONUP)
               time.sleep(2)
               menus=[x for x in desk.windows() if x.class_name()=='#32768' or x.element_info.control_type=='Menu']
               print('APP_TRAY_MENU',len(menus),flush=True)
-              items=[item for m in menus if m.process_id()==p.pid for item in m.descendants() if item.window_text().lower().strip().split('\t')[0] in ('exit','quit','退出')]
+              print('MENU_LABELS',[i.window_text().encode('ascii','replace') for m in menus if m.process_id()==p.pid for i in m.descendants()])
+              items=[item for m in menus if m.process_id()==p.pid for item in m.descendants() if item.window_text().replace('&','').lower().strip().split('\t')[0] in ('exit','quit','退出')]
               if items:
                   print('TRAY_ACTION',items[0].window_text(),flush=True)
                   items[0].click_input()
