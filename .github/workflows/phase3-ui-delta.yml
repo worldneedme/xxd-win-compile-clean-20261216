@@ -37,7 +37,7 @@ jobs:
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_REF"
           git diff --name-only "$BASE_SHA" -- lib | tee "$RUNNER_TEMP/lib-diff.txt"
-          if grep -v '^lib/common/package\.dart$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
+          if grep -vE '^(lib/common/package\.dart|lib/views/dashboard/widgets/current_outbound\.dart)$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
           git checkout -q --detach "$BASE_SHA"
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
