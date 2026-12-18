@@ -74,7 +74,8 @@ def click_text(*patterns, timeout=20):
     while time.time() < end:
         for s,x,y,w,h in ocr():
             if any(p.fullmatch(s) or p.search(s) for p in pats):
-                pyautogui.click(x+w//2, y+h//2); time.sleep(1); return s
+                sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+                pyautogui.click(round((x+w//2)*pw/sw), round((y+h//2)*ph/sh)); time.sleep(1); return s
         time.sleep(.5)
     raise RuntimeError("ocr target not found: " + ",".join(patterns))
 
@@ -83,14 +84,8 @@ def click_power_button():
     # Flutter's dashboard power control is the large blue circular control in
     # the status card.  Resolve the V1 window at runtime so hosted-runner
     # chrome/scaling does not change the click target.
-    try:
-        win = next(w for w in Desktop(backend="uia").windows()
-                   if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"})
-        r = win.rectangle()
-        pyautogui.click(r.left + int(r.width() * 0.895),
-                        r.top + int(r.height() * 0.333))
-    except StopIteration:
-        raise RuntimeError("V1 window not found for power control")
+    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+    pyautogui.click(round(870*pw/sw), round(249*ph/sh))
     time.sleep(2)
 
 def click_accessible(label, timeout=10):
@@ -142,7 +137,8 @@ def one_round(n):
         # “Profiles”, so broad OCR matching can silently open the wrong page.
         # Hosted runner is fixed at 1280x800 but Flutter reports a scaled UIA
         # rectangle; use the captured screen coordinate of the dashboard chip.
-        pyautogui.click(430, 181)
+        sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+        pyautogui.click(round(430*pw/sw), round(181*ph/sh))
         time.sleep(1)
         time.sleep(1)
         try:
