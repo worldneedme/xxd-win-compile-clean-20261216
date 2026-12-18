@@ -63,7 +63,10 @@ def main(a):
   except Exception as ex:(o/'ocr-error.txt').write_text(str(ex))
  pairs=[]
  for label in ('home','Settings','Proxy'):
-  x=np.array(Image.open(o/f'r2-{label}.png').convert('RGB'));y=np.array(Image.open(o/f'new-{label}.png').convert('RGB'));score=float(structural_similarity(x,y,channel_axis=2,data_range=255));pairs.append({'screen':label,'ssim':score,'pass':score>=.995})
+  rp=o/f'r2-{label}.png';npth=o/f'new-{label}.png'
+  if rp.exists() and npth.exists():
+   x=np.array(Image.open(rp).convert('RGB'));y=np.array(Image.open(npth).convert('RGB'));score=float(structural_similarity(x,y,channel_axis=2,data_range=255));pairs.append({'screen':label,'ssim':score,'pass':score>=.995})
+  else:pairs.append({'screen':label,'ssim':None,'pass':False,'error':'coordinate screenshot unavailable'})
  (o/'visual-summary.json').write_text(json.dumps({'threshold':.995,'screens':pairs,'pass':all(x['pass'] for x in pairs)},indent=2));p.terminate();p.wait(timeout=10);(o/'state-summary.json').write_text(json.dumps({'before_count':len(r2state),'after_count':len(newstate),'same_field_set':r2state==newstate},indent=2))
  doc=yaml.safe_load(requests.get(a.subscription,timeout=20).text) or {}; (o/'protocol-probe.json').write_text(json.dumps(tcp_probe(doc.get('proxies',[])),indent=2,ensure_ascii=False));(o/'protocol-matrix.json').write_text(json.dumps({'executed':False,'reason':'pipe inventory captured; no approved pipe client executable was present in either install directory'},indent=2));raise RuntimeError('protocol matrix did not execute; pipe client unavailable')
 p=argparse.ArgumentParser();p.add_argument('--r2');p.add_argument('--new');p.add_argument('--subscription');p.add_argument('--out');main(p.parse_args())
