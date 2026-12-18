@@ -5,6 +5,7 @@ on:
       source_run:
         description: Build run id containing phase3-concord-windows-amd64
         required: true
+        default: '50322964354'
         type: string
 permissions: {actions: read, contents: read}
 jobs:
