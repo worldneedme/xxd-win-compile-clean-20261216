@@ -2,7 +2,10 @@ name: Win x64 Concord G3-G5 acceptance
 on:
   workflow_dispatch:
     inputs:
-      source_run: {required: true, type: string}
+      source_run:
+        description: Build run id containing phase3-concord-windows-amd64
+        required: true
+        type: string
 permissions: {actions: read, contents: read}
 jobs:
   gates:
