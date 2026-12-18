@@ -140,7 +140,10 @@ def redact_value(value):
 
 def import_via_user_ui(n):
     """Use the app's Add profile -> Link form; no hand-written config."""
-    click_text(r"Add profile|添加配置", timeout=30)
+    # Tesseract commonly splits the two English words into separate boxes;
+    # the distinctive "Add" label avoids accidentally clicking the sidebar
+    # "Profiles" item while still selecting the dashboard button.
+    click_text(r"Add\b|添加", timeout=30)
     time.sleep(1)
     click_text(r"Link|链接", timeout=15)
     time.sleep(2)
