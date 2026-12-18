@@ -98,7 +98,7 @@ jobs:
               core=$(find "$app" -type f -perm -111 | head -1); test -s "$core"; strings "$core" | grep -Eiq concord
               hdiutil create -volname WONDERX-V1 -srcfolder "$app" -ov -format UDZO "dist/fl_clash-0.9.6-macos-${{ matrix.arch }}.dmg";;
             linux)
-              sudo apt-get update; sudo apt-get install -y --no-install-recommends libgtk-3-dev dpkg-dev xvfb scrot
+              sudo apt-get update; sudo apt-get install -y --no-install-recommends libgtk-3-dev libayatana-appindicator3-dev dpkg-dev xvfb scrot
               flutter build linux --release; bundle=build/linux/x64/release/bundle; test -d "$bundle"
               core=$(find "$bundle" -maxdepth 1 -type f -perm -111 | head -1); test -s "$core"; strings "$core" | grep -Eiq concord
               root="$RUNNER_TEMP/debroot"; mkdir -p "$root/opt/wonderx-v1" "$root/DEBIAN"; cp -a "$bundle/." "$root/opt/wonderx-v1/"
