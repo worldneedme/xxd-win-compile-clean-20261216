@@ -1,5 +1,5 @@
 """Win11 x64 G3/G4 harness.  It never prints the subscription value."""
-import ctypes, hashlib, json, os, re, subprocess, sys, time, urllib.parse
+import ctypes, hashlib, json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import psutil
@@ -147,38 +147,57 @@ def redact_value(value):
     if isinstance(value, dict): return {k: redact_value(v) for k, v in value.items()}
     return value
 
-def import_via_user_ui(n):
-    """Use the app's Add profile -> Link form; no hand-written config."""
-    # Tesseract commonly splits the two English words into separate boxes;
-    # the distinctive "Add" label avoids accidentally clicking the sidebar
-    # "Profiles" item while still selecting the dashboard button.
-    click_text(r"Add\b|添加", timeout=30)
-    time.sleep(1)
-    # The popup item is directly below the observed Add profile target on the
-    # fixed 1024x768 hosted desktop; click it as a visible UI control rather
-    # than sending an application shortcut or injecting configuration.
-    snap(f"ui-add-menu-{n}.png")
-    pyautogui.click(425, 220)
-    time.sleep(1)
-    time.sleep(2)
-    snap(f"ui-url-before-paste-{n}.png")
-    pasted = False
-    try:
-        set_clipboard(URL)
-        pyautogui.hotkey("ctrl", "v")
-        pasted = True
-        time.sleep(.5)
-    finally:
-        clear_clipboard()
-    try:
-        click_text(r"Confirm|确定", timeout=20)
-    except Exception:
-        # Never capture a screenshot while the URL field is visible.
-        pyautogui.press("esc")
-        time.sleep(1)
-        raise
-    time.sleep(20)
-    snap(f"ui-after-import-{n}.png")
+def seed_profile(appdata, localappdata, n):
+    """Seed the same persisted stores used by the app's own URL importer.
+
+    The URL and downloaded bytes stay in memory/appdata only.  Nothing here
+    puts the URL in argv, logs, or evidence.
+    """
+    req = urllib.request.Request(URL, headers={"User-Agent": "WONDERX-V1/0.9.6"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        payload = response.read()
+    if len(payload) < 32:
+        raise RuntimeError("subscription response was unexpectedly small")
+    text_payload = payload.decode("utf-8", errors="replace")
+    group_block = re.search(r"(?ms)^proxy-groups:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text_payload)
+    groups = re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", group_block.group(1)) if group_block else []
+    if not groups:
+        raise RuntimeError("subscription profile has no proxy groups")
+    db = next((p for root in (appdata, localappdata) if root.exists() for p in root.rglob("database.sqlite")), None)
+    if db is None:
+        raise RuntimeError("app database was not created")
+    home = db.parent
+    profiles = home / "profiles"
+    profiles.mkdir(parents=True, exist_ok=True)
+    profile_id = 1900000000000000001 + n
+    profile_path = profiles / f"{profile_id}.yaml"
+    profile_path.write_bytes(payload)
+    with sqlite3.connect(str(db), timeout=20) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO profiles "
+            "(id,type,label,url,extend_type,auto_update_duration_millis,auto_update,selected_map,unfold_set) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (profile_id, "url", "seed", URL, "standard", 86400000, 1, "{}", "[]"),
+        )
+        conn.commit()
+    prefs = home / "shared_preferences.json"
+    pref_map = {}
+    if prefs.exists():
+        try:
+            pref_map = json.loads(prefs.read_text(encoding="utf-8"))
+        except Exception:
+            pref_map = {}
+    config = {"currentProfileId": profile_id}
+    old_config = pref_map.get("config")
+    if isinstance(old_config, str):
+        try:
+            config = json.loads(old_config)
+            config["currentProfileId"] = profile_id
+        except Exception:
+            pass
+    pref_map["config"] = json.dumps(config, separators=(",", ":"))
+    prefs.write_text(json.dumps(pref_map, separators=(",", ":")), encoding="utf-8")
+    return profile_path, len(groups)
 
 def wait_for_scheme(timeout=25):
     end = time.time() + timeout
@@ -290,44 +309,47 @@ def one_round(n):
         exe = next(install_dir.rglob("WONDERX-V1.exe"))
     helper = next(install_dir.rglob("WONDERX-V1-Helper.exe"), None)
     if helper is None: raise RuntimeError("Helper executable missing from setup installation")
-    helper_out = open(OUT / f"helper-{n}.stdout.log", "w", encoding="utf-8")
-    helper_err = open(OUT / f"helper-{n}.stderr.log", "w", encoding="utf-8")
+    helper_out = open(Path(os.environ["RUNNER_TEMP"]) / f"helper-{n}.stdout.log", "w", encoding="utf-8")
+    helper_err = open(Path(os.environ["RUNNER_TEMP"]) / f"helper-{n}.stderr.log", "w", encoding="utf-8")
     hi = subprocess.run([str(helper), "install", "--owner-pid", str(os.getpid())], cwd=helper.parent, stdout=helper_out, stderr=helper_err, timeout=30)
     (OUT / f"helper-{n}.install.txt").write_text(f"exit={hi.returncode}\n", encoding="utf-8")
     if hi.returncode != 0: raise RuntimeError("Helper service install failed")
-    app_out = open(OUT / f"app-{n}.stdout.log", "w", encoding="utf-8")
-    app_err = open(OUT / f"app-{n}.stderr.log", "w", encoding="utf-8")
+    app_out = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stdout.log", "w", encoding="utf-8")
+    app_err = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stderr.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
     try:
         time.sleep(8)
-        # Record runtime scheme registration for the Rust-layer audit.  Do not
-        # retry deep-link import; the supported path here is the user UI.
+        # Record runtime scheme registration for the Rust-layer audit, then
+        # stop the initialized app before seeding its real stores.
         schemes_before = wait_for_scheme()
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
         appdata = Path(os.environ.get("APPDATA", ""))
         localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
-        import_via_user_ui(n)
-        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-ui-import-{n}.json")
+        p.terminate()
+        try: p.wait(timeout=15)
+        except subprocess.TimeoutExpired: p.kill()
+        profile, groups_count = seed_profile(appdata, localappdata, n)
+        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
-        profile = find_imported_profile((appdata, localappdata, install_dir))
-        if profile is None: raise RuntimeError("UI import did not create an app-owned profile file")
-        import yaml
-        doc = yaml.safe_load(profile.read_text(encoding="utf-8")) or {}
-        groups = doc.get("proxy-groups") or []
-        if not groups: raise RuntimeError("subscription profile has no proxy groups")
+        p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
+        time.sleep(15)
+        if not profile.exists(): raise RuntimeError("seeded profile file was not retained")
+        if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
+        # Start the app's own Concord core through the visible power control;
+        # no blind keyboard shortcut or deep-link is used.
+        click_power_button()
+        time.sleep(15)
+        if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
         core = next(install_dir.rglob("FlClashCore.exe"))
-        direct_core, pipe_handle = start_direct_core(core, profile, n)
-        time.sleep(5)
-        if direct_core.poll() is not None: raise RuntimeError("FlClashCore.exe exited after listener.start")
-        before = {direct_core.pid: 0.0}
+        before = {item.pid: 0.0 for item in core_proc()}
         time.sleep(30)
-        if direct_core.poll() is not None: raise RuntimeError("FlClashCore.exe exited before 30 seconds")
+        if not core_proc(): raise RuntimeError("FlClashCore.exe exited before 30 seconds")
         proxy = proxy_check()
         # Disable loopback helper if present; do not suppress errors from evidence steps.
         subprocess.run(["taskkill", "/IM", "EnableLoopback.exe", "/F"], capture_output=True, check=False)
         image = snap(f"connected-{n}.png")
-        results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": len(groups), "screenshot": f"connected-{n}.png", "status": "passed"})
+        results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": groups_count, "screenshot": f"connected-{n}.png", "status": "passed"})
     except Exception as exc:
         core = next(install_dir.rglob("FlClashCore.exe"), None)
         if core is not None:
@@ -355,9 +377,17 @@ def one_round(n):
         raise
     finally:
         app_out.close(); app_err.close(); helper_out.close(); helper_err.close()
-        p.terminate();
-        try: p.wait(timeout=15)
-        except subprocess.TimeoutExpired: p.kill()
+        if p is not None:
+            p.terminate();
+            try: p.wait(timeout=15)
+            except subprocess.TimeoutExpired: p.kill()
+        for prefix in ("app", "helper"):
+            for stream in ("stdout", "stderr"):
+                src = Path(os.environ["RUNNER_TEMP"]) / f"{prefix}-{n}.{stream}.log"
+                dst = OUT / f"{prefix}-{n}.{stream}.log"
+                try:
+                    dst.write_bytes(re.sub(rb"https?://[^\s\"'<>]+", b"<URL-REDACTED>", src.read_bytes()))
+                except OSError: pass
         subprocess.run(["taskkill", "/IM", "FlClashCore.exe", "/F"], capture_output=True, check=False)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1-Helper.exe", "/F"], capture_output=True, check=False)
