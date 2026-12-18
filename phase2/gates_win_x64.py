@@ -85,7 +85,7 @@ def scheme_check():
     import winreg
     out = []
     for scheme in ("clash", "clashmeta", "flclash"):
-        item = {"scheme": scheme, "registered": False, "has_url_protocol": False, "command_basename": None}
+        item = {"scheme": scheme, "registered": False, "has_url_protocol": False, "command_basename": None, "command_raw": None}
         try:
             with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, scheme) as key:
                 item["registered"] = True
@@ -96,13 +96,72 @@ def scheme_check():
                 try:
                     with winreg.OpenKey(key, r"shell\\open\\command") as command:
                         raw, _ = winreg.QueryValueEx(command, None)
-                        item["command_basename"] = Path(str(raw).split('"')[-2] if '"' in str(raw) else str(raw).split()[0]).name
+                        raw = re.sub(r"https?://[^\s\"']+", "<URL-REDACTED>", str(raw))
+                        item["command_raw"] = raw
+                        item["command_basename"] = Path(raw.split('"')[-2] if '"' in raw else raw.split()[0]).name
                 except (OSError, IndexError):
                     pass
         except OSError:
             pass
         out.append(item)
     return out
+
+def set_clipboard(text):
+    """Put text in the Windows clipboard without exposing it to a process argv."""
+    user32 = ctypes.windll.user32; kernel32 = ctypes.windll.kernel32
+    CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
+    payload = (text + "\0").encode("utf-16-le")
+    handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
+    if not handle: raise RuntimeError("clipboard allocation failed")
+    ptr = kernel32.GlobalLock(handle)
+    ctypes.memmove(ptr, payload, len(payload)); kernel32.GlobalUnlock(handle)
+    if not user32.OpenClipboard(None): raise RuntimeError("clipboard open failed")
+    try:
+        user32.EmptyClipboard()
+        if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+            kernel32.GlobalFree(handle); raise RuntimeError("clipboard set failed")
+        handle = None
+    finally:
+        user32.CloseClipboard()
+        if handle: kernel32.GlobalFree(handle)
+
+def clear_clipboard():
+    user32 = ctypes.windll.user32
+    if user32.OpenClipboard(None):
+        try: user32.EmptyClipboard()
+        finally: user32.CloseClipboard()
+
+def redact_value(value):
+    if isinstance(value, str):
+        return re.sub(r"https?://[^\s\"'<>]+", "<URL-REDACTED>", value)
+    if isinstance(value, list): return [redact_value(v) for v in value]
+    if isinstance(value, dict): return {k: redact_value(v) for k, v in value.items()}
+    return value
+
+def import_via_user_ui(n):
+    """Use the app's Add profile -> Link form; no hand-written config."""
+    click_text(r"Add profile|添加配置", timeout=30)
+    time.sleep(1)
+    click_text(r"Link|链接", timeout=15)
+    time.sleep(2)
+    snap(f"ui-url-before-paste-{n}.png")
+    pasted = False
+    try:
+        set_clipboard(URL)
+        pyautogui.hotkey("ctrl", "v")
+        pasted = True
+        time.sleep(.5)
+    finally:
+        clear_clipboard()
+    try:
+        click_text(r"Confirm|确定", timeout=20)
+    except Exception:
+        # Never capture a screenshot while the URL field is visible.
+        pyautogui.press("esc")
+        time.sleep(1)
+        raise
+    time.sleep(20)
+    snap(f"ui-after-import-{n}.png")
 
 def wait_for_scheme(timeout=25):
     end = time.time() + timeout
@@ -219,45 +278,18 @@ def one_round(n):
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
     try:
         time.sleep(8)
-        # The packaged app registers these schemes at runtime through its Rust
-        # launcher API.  Wait for that registration, then use the OS handler,
-        # exactly as a user would, keeping the subscription only in memory.
+        # Record runtime scheme registration for the Rust-layer audit.  Do not
+        # retry deep-link import; the supported path here is the user UI.
         schemes_before = wait_for_scheme()
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
-        deep_link = "clash://install-config?url=" + urllib.parse.quote(URL, safe="")
-        # The app registers the scheme from its running Flutter instance, but
-        # the initial launch path is the one that seeds desktopLinks from
-        # argv.  Close the registration instance and let ShellExecute perform
-        # the normal cold launch carrying the URI, rather than relying on a
-        # hosted-runner second-instance forwarder.
-        p.terminate()
-        try: p.wait(timeout=12)
-        except subprocess.TimeoutExpired: p.kill(); p.wait(timeout=5)
-        subprocess.run(["taskkill", "/IM", "FlClashCore.exe", "/F"], capture_output=True, check=False)
-        os.startfile(deep_link)
-        time.sleep(10)
-        # The real application asks for confirmation before addProfileFromLink.
-        # Confirm via the focused dialog's keyboard default; no mouse/UI click.
-        pyautogui.press("enter")
-        time.sleep(12)
         appdata = Path(os.environ.get("APPDATA", ""))
         localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
-        # The packaged runner's Windows single-instance forwarder consumes a
-        # second process' launch arguments.  On hosted runners, ShellExecute
-        # can return before that forwarding path is attached; retry through the
-        # same executable with the URI as its real launch argument (still the
-        # app-owned import path, never a hand-written profile).
-        if find_imported_profile((appdata, localappdata, install_dir)) is None:
-            subprocess.Popen([str(exe), deep_link], cwd=exe.parent,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            time.sleep(3)
-            pyautogui.press("enter")
-            time.sleep(12)
-        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-link-{n}.json")
+        import_via_user_ui(n)
+        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-ui-import-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
         profile = find_imported_profile((appdata, localappdata, install_dir))
-        if profile is None: raise RuntimeError("deep-link did not create an app-owned profile file")
+        if profile is None: raise RuntimeError("UI import did not create an app-owned profile file")
         import yaml
         doc = yaml.safe_load(profile.read_text(encoding="utf-8")) or {}
         groups = doc.get("proxy-groups") or []
@@ -284,7 +316,7 @@ def one_round(n):
         for q in psutil.process_iter(["name", "pid", "cmdline"]):
             name = q.info.get("name") or ""
             if any(x in name.lower() for x in ("wonderx", "flclash", "helper")):
-                state["processes"].append({"name": name, "pid": q.info.get("pid"), "cmdline": q.info.get("cmdline")})
+                state["processes"].append({"name": name, "pid": q.info.get("pid"), "cmdline": redact_value(q.info.get("cmdline"))})
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         appdata = Path(os.environ.get("APPDATA", ""))
         copied = []
@@ -292,7 +324,9 @@ def one_round(n):
             for f in appdata.rglob("*"):
                 if f.is_file() and re.search(r"(log|stderr|stdout|core|helper|manifest)", f.name, re.I):
                     dst = OUT / f"appdata-{n}-{len(copied)}-{f.name}"
-                    try: dst.write_bytes(f.read_bytes()); copied.append(str(f))
+                    try:
+                        raw = re.sub(rb"https?://[^\s\"'<>]+", b"<URL-REDACTED>", f.read_bytes())
+                        dst.write_bytes(raw); copied.append(str(f))
                     except OSError: pass
         state["appdata_files"] = copied
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
@@ -312,7 +346,6 @@ def one_round(n):
         try:
             if direct_core is not None:
                 direct_core.terminate(); direct_core.wait(timeout=5)
-        except Exception: pass
         except Exception: pass
         subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(install_dir)], capture_output=True, check=False)
 
