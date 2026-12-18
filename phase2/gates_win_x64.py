@@ -109,6 +109,15 @@ def scheme_check():
 def set_clipboard(text):
     """Put text in the Windows clipboard without exposing it to a process argv."""
     user32 = ctypes.windll.user32; kernel32 = ctypes.windll.kernel32
+    # Win64 pointers must not use ctypes' default 32-bit integer return type.
+    kernel32.GlobalAlloc.restype = ctypes.c_void_p
+    kernel32.GlobalAlloc.argtypes = [ctypes.c_uint, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalUnlock.argtypes = [ctypes.c_void_p]
+    kernel32.GlobalFree.argtypes = [ctypes.c_void_p]
+    user32.SetClipboardData.restype = ctypes.c_void_p
+    user32.SetClipboardData.argtypes = [ctypes.c_uint, ctypes.c_void_p]
     CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
     payload = (text + "\0").encode("utf-16-le")
     handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(payload))
