@@ -1,52 +1,81 @@
-name: Win11 x64 visual parity acceptance
+name: Win11 existing installer tray exit receipt
 on:
   workflow_dispatch:
     inputs:
       source_run:
-        description: Build run id
-        required: true
         type: string
+        required: true
+permissions:
+  actions: read
+  contents: read
 jobs:
-  visual_acceptance:
+  tray:
     runs-on: windows-2025
-    timeout-minutes: 120
-    environment: v1-public-encrypted-build
-    permissions:
-      actions: read
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      R2_ASSET_ID: '898342407'
-      R2_SHA256: 9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - name: Download build artifact
-        uses: dawidd6/action-download-artifact@v6
+      - uses: actions/download-artifact@v4
         with:
-          github_token: ${{ github.token }}
-          workflow: v1-official-concord-integration.yml
-          run_id: ${{ inputs.source_run }}
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
           name: wonderx-v1-096-win11-x64
           path: build
-      - name: Install r2 and visual tooling
-        shell: pwsh
+      - shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          gh api -H 'Accept: application/octet-stream' "/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:R2_ASSET_ID" > "$env:RUNNER_TEMP\r2.exe"
-          if ((Get-FileHash "$env:RUNNER_TEMP\r2.exe").Hash.ToLower() -ne $env:R2_SHA256) { throw 'r2 SHA-256 mismatch' }
-          choco install tesseract --no-progress -y
-          python -m pip install --disable-pip-version-check pywinauto pyautogui opencv-python pillow pytesseract scikit-image mitmproxy requests pyyaml
-      - name: Run visual acceptance with semantic probe first
-        shell: pwsh
-        run: |
-          $ErrorActionPreference='Stop'
-          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL is not configured' }
-          python phase2/visual_acceptance.py --r2 "$env:RUNNER_TEMP\r2.exe" --new (Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1).FullName --subscription $env:SUBSCRIPTION_URL --out "$env:RUNNER_TEMP\visual-evidence"
-      - name: Upload private redacted evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: win11-visual-acceptance-${{ inputs.source_run }}
-          retention-days: 14
-          path: ${{ runner.temp }}/visual-evidence
+          $setup=(Get-Item build/*amd64-setup.exe).FullName
+          if ((Get-FileHash $setup).Hash -ne 'ffc5aca01f8a2c2f7b33828950f2667e6de9239e41d70c03cbb5141fe9c8ec10') {throw 'digest'}
+          $root="$env:RUNNER_TEMP\tray"
+          $install=Start-Process $setup -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /DIR=`"$root`"" -PassThru -Wait
+          if ($install.ExitCode) {throw 'installer'}
+          python -m pip install -q pywinauto psutil
+          @'
+          import time, os, subprocess, psutil, win32gui as g, win32con as w, win32api
+          from pywinauto import Desktop
+          from pywinauto.mouse import click
+          from pathlib import Path
+          root=Path(os.environ['RUNNER_TEMP'])/'tray'
+          exe=next(root.rglob('WONDERX-V1.exe'))
+          def processes():
+              found=[]
+              for p in psutil.process_iter(['exe','name','pid']):
+                  if p.info['exe'] and Path(p.info['exe']).is_relative_to(root):
+                      found.append((p.pid,p.info['name']))
+              return found
+          def launch():
+              p=subprocess.Popen([str(exe)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+              for i in range(45):
+                  time.sleep(1)
+                  wins=[u for u in Desktop(backend='win32').windows(process=p.pid) if u.rectangle().width()>400 and u.is_visible()]
+                  if wins and any(n=='FlClashCore.exe' for _,n in processes()):
+                      time.sleep(5)
+                      wins[0].set_focus()
+                      print('READY',processes(),flush=True)
+                      assert p.poll() is None and wins[0].is_visible()
+                      return p,wins[0].handle
+              raise RuntimeError('no visible window and core')
+          p,hwnd=launch()
+          win32api.SetCursorPos((560,580))
+          desk=Desktop(backend='uia')
+          for attempt in range(3):
+              g.PostMessage(hwnd,w.WM_USER+1,1,w.WM_RBUTTONUP)
+              time.sleep(2)
+              menus=[x for x in desk.windows() if x.class_name()=='#32768' or x.element_info.control_type=='Menu']
+              print('APP_TRAY_MENU',len(menus),flush=True)
+              items=[item for m in menus if m.process_id()==p.pid for item in m.descendants() if item.window_text().lower().strip().split('\t')[0] in ('exit','quit','退出')]
+              if items:
+                  print('TRAY_ACTION',items[0].window_text(),flush=True)
+                  items[0].click_input()
+                  break
+              time.sleep(1)
+          else: raise RuntimeError('no tray Exit item')
+          assert p.wait(15)==0
+          for i in range(20):
+              if not processes(): break
+              time.sleep(1)
+          time.sleep(2)
+          print('REMAINING',processes(),flush=True)
+          assert not processes()
+          p2,h2=launch()
+          assert p2.pid!=p.pid and any(n=='FlClashCore.exe' for _,n in processes())
+          print('RESTART_OK')
+          '@ | python -u -
