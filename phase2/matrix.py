@@ -85,7 +85,7 @@ def exercise(exe,kernel,nodes,log):
             seen=set()
             for i,node in enumerate(nodes,1):
                 protocol=node['type'].lower()
-                if protocol in seen: continue
+                if protocol in seen and protocol!='trojan': continue
                 seen.add(protocol)
                 if protocol not in 'nowhere juicity trusttunnel mieru naive naiveproxy anytls trojan vless hysteria2 ss vmess hy2'.split():
                     protocol='unknown'
