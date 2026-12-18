@@ -62,7 +62,7 @@ class Host:
 def exercise(exe,kernel,nodes,log):
     import ctypes
     rows=[]
-    endpoint="https://cp.cloudflare.com/generate_204"
+    endpoint="https://www.gstatic.com/generate_204"
     with tempfile.TemporaryDirectory() as tmp:
         base=Path(tmp)/'blank.yaml'
         base.write_text('{}')
