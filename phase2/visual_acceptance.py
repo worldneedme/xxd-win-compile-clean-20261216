@@ -188,11 +188,17 @@ def paired(label,baseline,current,masks):
 
 def quit_app(p):
     # Flutter tray plugin's right click event, then inspect the native menu.
-    mouse.moveTo(820,300)
+    gui.SetWindowPos(hwnd,-2,0,0,1280,800,64)
+    mouse.moveTo(820,720)
     gui.PostMessage(hwnd,wc.WM_USER+1,1,wc.WM_RBUTTONUP)
     sleep(1)
     menu=gui.FindWindow('#32768',None)
     check(menu,'tray_menu')
+    for c in Desktop(backend='uia').window(handle=menu).descendants():
+        if c.window_text().strip().lower() in ('exit','quit','退出'):
+            c.click_input()
+            check(p.wait(15)==0,'exit_status')
+            return
     handle=gui.SendMessage(menu,0x01e1,0,0)
     count=user.GetMenuItemCount(handle)
     for idx in range(count):
@@ -245,8 +251,131 @@ def home_copy(tag,im):
         ImageDraw.Draw(safe).rectangle(box,fill='black')
     safe.save(out/(tag+'_dashboard.png'))
 
+def page_evidence(tag,name,im):
+    if name=='home':
+        home_copy(tag,im)
+        return
+    safe=im.copy()
+    if name!='settings':
+        ImageDraw.Draw(safe).rectangle((228,104,1279,799),fill='black')
+    safe.save(out/(tag+'_'+name+'.png'))
+
+def dynamic_regions(name,im):
+    # Mask dynamic text only. Evidence redaction is separate from scoring.
+    masks=[]
+    for text,x,y in words(im):
+        if x<230 or y<105: continue
+        if re.fullmatch(r'\d+(?:\.\d+)?\s*ms|ms|timeout',text):
+            masks.append((x-44,y-11,x+27,y+11))
+        elif name=='home' and re.fullmatch(r'\d+:\d+(?::\d+)?|[\d.]+[kmgb]*/s|\d+[smh]',text):
+            masks.append((x-49,y-16,x+49,y+16))
+        elif re.fullmatch(r'(?:v)?0\.9\.[56]',text):
+            masks.append((x-24,y-11,x+24,y+11))
+    return masks
+
+def pages(tag):
+    frames={}
+    for key,button in [('settings','tools'),('home','dashboard'),('proxy','proxies')]:
+        try:
+            im=visit(tag,button,button)
+            if key=='settings':
+                check(any(s in ('settings','general','theme') and x>228 for s,x,y in words(im)),'settings')
+            if key=='home':
+                check(any(s=='profile' and x>230 for s,x,y in words(im)),'profile_card')
+            page_evidence(tag,key,im)
+            frames[key]=im
+        except Exception as e:
+            log(tag+'_'+key+'_error',str(e) if type(e)==RuntimeError else type(e).__name__)
+            capture(tag+'_failed_'+key,(228,100,1279,799))
+    return frames
+
+def evaluate_frames(a,b):
+    valid=True
+    for label in ['home','proxy','settings','speed']:
+        if label not in a or label not in b:
+            log(label+'_unavailable',True)
+            valid=False
+            continue
+        masks=dynamic_regions(label,a[label])+dynamic_regions(label,b[label])
+        report[label+'_masks']=masks
+        valid=paired(label,a[label],b[label],masks) and valid
+    return valid
+
+def controls():
+    return Desktop(backend='uia').window(handle=hwnd).descendants()
+
+def choose_node(nodes):
+    im=nav('select','proxies','proxies','proxies')
+    target(im,'selector',(580,113,740,175))
+    click(im,(716,147))
+    sleep(1)
+    capture('selector_open',(228,106,1279,799))
+    previous=json.loads(profile()[1][1])
+    candidates=[]
+    for c in controls():
+        r=c.rectangle()
+        if r.left>=240 and r.right<750 and 170<r.top<710 and 180<r.width()<250:
+            for i,n in enumerate(nodes,1):
+                if n['name'] in c.window_text() and n['type'] in ('juicity','vless','hysteria2'):
+                    candidates.append((i,(r.left+60,r.top+24)))
+    log('selection_candidates',len(candidates))
+    for i,pos in candidates+[(0,(560,408)),(0,(345,498)),(0,(560,312))]:
+        im=frame()
+        mouse.click(*pos)
+        mouse.moveTo(10,10)
+        sleep(2)
+        current=json.loads(profile()[1][1])
+        for key,value in current.items():
+            if previous.get(key)==value: continue
+            for j,n in enumerate(nodes,1):
+                if value!=n['name']: continue
+                check(i in (0,j),'other_node')
+                check(np.abs(np.asarray(frame(),dtype=float)-np.asarray(im)).sum()>50000,'selection_frame')
+                log('selected_index',j)
+                log('selection_changed',True)
+                return
+    raise RuntimeError('selection')
+
+def test_speed(tag,frames):
+    try:
+        im=frame()
+        buttons=[c.rectangle() for c in controls() if 'delay test' in c.window_text().lower() and c.rectangle().left<740 and 120<c.rectangle().top<170]
+        if not buttons and any(s=='selector' and y<170 for s,x,y in words(im)):
+            click(im,(716,147))
+            im=frame()
+        pos=(678,147)
+        if buttons:
+            r=buttons[0]
+            pos=((r.left+r.right)//2,(r.top+r.bottom)//2)
+        log(tag+'_delay_button',pos)
+        replay(tag,'delay',im,pos)
+        sleep(11)
+        after=frame()
+        matches=[]
+        for s,x,y in words(after):
+            if 230<x<750 and y>178 and re.fullmatch(r'\d+ms|ms',s):
+                crop=after.crop((x-55,y-13,x+25,y+13)).resize((320,104))
+                result=tess.image_to_string(crop,lang='eng',config='--psm 7 -c tessedit_char_whitelist=0123456789ms')
+                if re.search(r'[1-9]\d*\s*ms',result): matches.append((x,y))
+        log(tag+'_speed_results',len(matches))
+        safe=after.copy()
+        ImageDraw.Draw(safe).rectangle((228,105,1279,799),fill='black')
+        safe.paste(after.crop((628,115,743,170)),(628,115))
+        for x,y in matches:
+            safe.paste(after.crop((x-38,y-10,x+13,y+10)),(x-38,y-10))
+        safe.save(out/(tag+'_delay.png'))
+        check(matches,'delay_ocr')
+        frames['speed']=after
+    except Exception as e:
+        log(tag+'_speed_error',str(e) if type(e)==RuntimeError else type(e).__name__)
+
 def both(p):
     import requests,yaml,matrix,hashlib
+    full=os.environ['MODE']=='formal'
+    baseline={}
+    covered={}
+    retained=False
+    before=None
     core=inventory('go')
     f,row=profile()
     src=next(f.parent.rglob(str(row[0])+'.yaml'))
@@ -258,11 +387,20 @@ def both(p):
     log('go_core',old)
     try: matrix.exercise(core,'go',nodes,log)
     except Exception as e: log('go_error',[type(e).__name__,getattr(e,'winerror',None),e.__traceback__.tb_next.tb_lineno])
+    if full:
+        try:
+            choose_node(nodes)
+        except Exception as e:
+            log('selection_error',type(e).__name__)
+        baseline=pages('r2')
+        test_speed('r2',baseline)
+        try: before=state()
+        except Exception as e: log('state_error',type(e).__name__)
     try:
         quit_app(p)
         log('tray_exit',True)
     except Exception as ex:
-        log('tray_failure',type(ex).__name__)
+        log('tray_failure',str(ex) if type(ex)==RuntimeError else type(ex).__name__)
         if p.poll() is None:
             p.terminate()
             p.wait(15)
@@ -270,6 +408,9 @@ def both(p):
     p=start('new')
     sleep(4)
     log('new_profile',bool(profile()))
+    if full and before:
+        try: retained=compare_state(before,'covered')
+        except Exception as e: log('retention_error',type(e).__name__)
     try:
         refresh_new()
         f,row=profile()
@@ -278,13 +419,20 @@ def both(p):
         log('updated_count',len(revised))
         log('updated_missing',[k for k in ['trusttunnel','naive'] if not any(n['type']==k for n in revised)])
     except Exception as e: log('update_error',type(e).__name__)
-    probe_pages('rust')
+    if not full: probe_pages('rust')
     core=inventory('rust')
     log('rust_core',digest(core))
     check(digest(core)!=old,'same_core')
     try: matrix.exercise(core,'rust',nodes,log)
     except Exception as e: log('rust_error',[type(e).__name__,getattr(e,'winerror',None),e.__traceback__.tb_next.tb_lineno])
+    if full:
+        covered=pages('new')
+        test_speed('new',covered)
+        log('visual_ok',evaluate_frames(baseline,covered))
+        log('preserved',retained)
     validate_matrix()
+    if full:
+        check(report.get('tray_exit') and report.get('visual_ok') and retained and report.get('selection_changed') and report.get('last_update_changed'),'formal')
 
 def validate_matrix():
     needed=set('nowhere juicity trusttunnel mieru naive anytls trojan vless hysteria2'.split())
@@ -330,7 +478,7 @@ def run():
     submitted=frame()
     terms={'submit','required','invalid','error','empty','link','profiles','failed','timeout','certificate','exception','format','network','import','loading','allowed','connection','handshake','unsupported','must','please'}
     log('feedback',sorted({s for s,x,y in words(submitted) if s in terms and x>230}))
-    for area in [(230,100,1279,248),(230,305,1279,491),(230,580,1279,799),(230,248,530,580),(970,248,1279,580)]:
+    for area in [(228,100,1279,799)]:
         ImageDraw.Draw(submitted).rectangle(area,fill='black')
     submitted.save(out/'submitted.png')
     for _ in range(30):
@@ -339,7 +487,7 @@ def run():
     log('import_end',stamp())
     im=frame()
     if profile():
-        for box in [(235,110,743,315),(244,439,738,545),(755,410,1248,548),(235,548,1279,799)]:
+        for box in [(228,100,1279,799)]:
             ImageDraw.Draw(im).rectangle(box,fill='black')
     else:
         ImageDraw.Draw(im).rectangle((215,100,1279,800),fill='black')
@@ -350,7 +498,7 @@ def run():
     if os.environ['MODE']=='matrix':
         probe_pages('go')
         both(p)
-    elif os.environ['MODE']=='formal': formal(p)
+    elif os.environ['MODE']=='formal': both(p)
 try:
     run()
 except Exception as exc:
