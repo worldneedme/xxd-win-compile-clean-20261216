@@ -13,6 +13,7 @@ def direct_legacy_probe(core, n):
     import secrets, tempfile, win32file, win32pipe
     address = r"\\.\pipe\FlClashCore_" + secrets.token_hex(12)
     h = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
+    win32pipe.SetNamedPipeHandleState(h, win32pipe.PIPE_NOWAIT, None, None)
     p = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     result = {"pid": p.pid, "stages": []}
     timeout_timer = None
