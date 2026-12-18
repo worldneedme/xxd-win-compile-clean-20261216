@@ -41,6 +41,17 @@ jobs:
           $install = Start-Process -FilePath $helper.FullName -ArgumentList @('install','--owner-pid',"$PID") -WorkingDirectory $helper.DirectoryName -RedirectStandardOutput $helperInstallOut -RedirectStandardError $helperInstallErr -PassThru -Wait
           "helper_install_exit=$($install.ExitCode)" | Out-File evidence/helper-install-state.txt
           & sc.exe query 'WONDERX-V1-Helper' *> evidence/helper-service-query.txt
+          & sc.exe queryex 'WONDERX-V1-Helper' *> evidence/helper-service-queryex.txt
+          & reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\WONDERX-V1-Helper\Runtime' /v Port *> evidence/helper-port-registry.txt
+          $port = 47890
+          try {
+            $reg = & reg.exe query 'HKLM\SYSTEM\CurrentControlSet\Services\WONDERX-V1-Helper\Runtime' /v Port 2>$null | Select-String 'Port'
+            if ($reg) { $port = [int](($reg.ToString() -split '\s+')[-1]) }
+          } catch {}
+          $manifest = Get-ChildItem app -Filter manifest.json -Recurse | Select-Object -First 1
+          $manifestJson = if ($manifest) { Get-Content $manifest.FullName -Raw | ConvertFrom-Json } else { $null }
+          if ($manifest) { Get-Content $manifest.FullName | Out-File evidence/manifest.json }
+          try { Invoke-WebRequest -UseBasicParsing -Uri "http://127.0.0.1:$port/ping?coreSha256=$($manifestJson.coreSha256)" -TimeoutSec 5 | Out-File evidence/helper-ping.txt } catch { "helper_ping_error=$($_.Exception.Message)" | Out-File evidence/helper-ping.txt }
           $stdout = Join-Path $pwd 'evidence/ui.stdout.log'; $stderr = Join-Path $pwd 'evidence/ui.stderr.log'
           $p = Start-Process -FilePath $ui.FullName -WorkingDirectory $ui.DirectoryName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           Start-Sleep -Seconds 30
