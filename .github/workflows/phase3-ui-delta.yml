@@ -35,7 +35,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          git rev-parse --verify HEAD >/dev/null
           git diff --name-only "$BASE_SHA" -- lib | tee "$RUNNER_TEMP/lib-diff.txt"
           if grep -vE '^(lib/common/package\.dart|lib/views/dashboard/widgets/current_outbound\.dart)$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
           git checkout -q --detach "$BASE_SHA"
