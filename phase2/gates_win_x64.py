@@ -57,7 +57,9 @@ def one_round(n):
     exe = install_dir / "WONDERX-V1.exe"
     if not exe.exists():
         exe = next(install_dir.rglob("WONDERX-V1.exe"))
-    p = subprocess.Popen([str(exe)], cwd=exe.parent)
+    app_out = open(OUT / f"app-{n}.stdout.log", "w", encoding="utf-8")
+    app_err = open(OUT / f"app-{n}.stderr.log", "w", encoding="utf-8")
+    p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
     try:
         time.sleep(8)
         click_text(r"add|profile|profiles")
@@ -77,7 +79,27 @@ def one_round(n):
         subprocess.run(["taskkill", "/IM", "EnableLoopback.exe", "/F"], capture_output=True, check=False)
         image = snap(f"connected-{n}.png")
         results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "screenshot": f"connected-{n}.png", "status": "passed"})
+    except Exception as exc:
+        snap(f"failure-{n}.png")
+        state = {"round": n, "error": type(exc).__name__ + ": " + str(exc), "processes": []}
+        for q in psutil.process_iter(["name", "pid", "cmdline"]):
+            name = q.info.get("name") or ""
+            if any(x in name.lower() for x in ("wonderx", "flclash", "helper")):
+                state["processes"].append({"name": name, "pid": q.info.get("pid"), "cmdline": q.info.get("cmdline")})
+        (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+        appdata = Path(os.environ.get("APPDATA", ""))
+        copied = []
+        if appdata.exists():
+            for f in appdata.rglob("*"):
+                if f.is_file() and re.search(r"(log|stderr|stdout|core|helper|manifest)", f.name, re.I):
+                    dst = OUT / f"appdata-{n}-{len(copied)}-{f.name}"
+                    try: dst.write_bytes(f.read_bytes()); copied.append(str(f))
+                    except OSError: pass
+        state["appdata_files"] = copied
+        (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+        raise
     finally:
+        app_out.close(); app_err.close()
         p.terminate();
         try: p.wait(timeout=15)
         except subprocess.TimeoutExpired: p.kill()
