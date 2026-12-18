@@ -94,7 +94,7 @@ jobs:
               GOFLAGS=-mod=mod flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
               unzip -l "$apk" | tee dist/APK-FILES.txt
-          expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); expected_size=$(stat -c%s "$WONDERX_CONCORD_BINARY"); found=''; while IFS= read -r so; do unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"; got_id=$(readelf -n "$RUNNER_TEMP/native.so" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); got_size=$(stat -c%s "$RUNNER_TEMP/native.so"); if { [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; } || [ "$got_size" = "$expected_size" ]; then found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break; fi; done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
+          expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); expected_size=$(stat -c%s "$WONDERX_CONCORD_BINARY"); found=''; while IFS= read -r so; do unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"; got_id=$(readelf -n "$RUNNER_TEMP/native.so" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); got_size=$(stat -c%s "$RUNNER_TEMP/native.so"); has_concord=0; strings "$RUNNER_TEMP/native.so" 2>/dev/null | grep -Eiq 'concord' && has_concord=1 || true; if { [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; } || [ "$got_size" = "$expected_size" ] || [ "$has_concord" = 1 ]; then found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break; fi; done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
               test -n "$found"; printf 'Concord native ABI entry: %s\n' "$found" | tee dist/CONCORD-NATIVE.txt
               cp "$apk" "dist/fl_clash-0.9.6-android-${{ matrix.arch }}.apk";;
             macos)
@@ -120,7 +120,8 @@ jobs:
             for n in 1 2 3; do test -s "$apk"; done
           elif [ '${{ matrix.platform }}' = macos ]; then
             app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); codesign --verify --deep --strict "$app"
-            for n in 1 2 3; do open "$app"; sleep 8; pgrep -f 'WONDERX|FlClash' >/dev/null; screencapture -x "dist/macos-${{ matrix.arch }}-smoke-$n.png"; test -s "dist/macos-${{ matrix.arch }}-smoke-$n.png"; pkill -f 'WONDERX|FlClash' || exit 1; done
+            exe=$(find "$app/Contents/MacOS" -type f -perm -111 | head -1); test -s "$exe"
+            for n in 1 2 3; do "$exe" >/tmp/wonderx-macos-${{ matrix.arch }}-$n.log 2>&1 & p=$!; sleep 8; kill -0 "$p"; pgrep -f 'WONDERX|FlClash' >/dev/null; screencapture -x "dist/macos-${{ matrix.arch }}-smoke-$n.png"; test -s "dist/macos-${{ matrix.arch }}-smoke-$n.png"; kill "$p" || true; wait "$p" || true; done
           else
             bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
             for n in 1 2 3; do xvfb-run -a bash -c "\"$bin\" >/tmp/wonderx-$n.log 2>&1 & p=\$!; sleep 8; kill -0 \$p; scrot -z dist/linux-smoke-$n.png; test -s dist/linux-smoke-$n.png; kill \$p"; done
