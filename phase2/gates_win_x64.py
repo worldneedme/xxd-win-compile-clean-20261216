@@ -93,6 +93,18 @@ def click_power_button():
         raise RuntimeError("V1 window not found for power control")
     time.sleep(2)
 
+def click_accessible(label, timeout=10):
+    end = time.time() + timeout
+    while time.time() < end:
+        for win in Desktop(backend="uia").windows():
+            if (win.window_text() or "").strip().lower() not in {"v1", "wonderx v1"}:
+                continue
+            for c in win.descendants():
+                if (c.window_text() or "").strip().lower() == label.lower():
+                    c.click_input(); time.sleep(1); return
+        time.sleep(.5)
+    raise RuntimeError("accessible target not found: " + label)
+
 def core_proc():
     return [p for p in psutil.process_iter(["name", "pid"]) if (p.info["name"] or "").lower() == "flclashcore.exe"]
 
@@ -128,11 +140,12 @@ def one_round(n):
         time.sleep(8)
         # Add profile is a popup menu: the left navigation also contains
         # “Profiles”, so broad OCR matching can silently open the wrong page.
-        # The button is rendered as two OCR tokens (“Add”, “profile”); the
-        # singular profile token is unique, unlike the left-nav “Profiles”.
-        click_text(r"^profile$", timeout=10)
+        click_accessible("Add profile", timeout=10)
         time.sleep(1)
-        click_text(r"^link$", timeout=10)
+        try:
+            click_accessible("Link", timeout=5)
+        except RuntimeError:
+            click_text(r"^link$", timeout=5)
         pyautogui.write(URL, interval=0.001); pyautogui.press("tab"); pyautogui.press("enter")
         time.sleep(12)
         click_power_button()
