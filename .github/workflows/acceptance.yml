@@ -1,52 +1,57 @@
-name: Win11 x64 visual parity acceptance
+name: Win x64 Concord G3-G5 acceptance
 on:
   workflow_dispatch:
     inputs:
-      source_run:
-        description: Build run id
-        required: true
-        type: string
+      source_run: {required: true, type: string}
+permissions: {actions: read, contents: read}
 jobs:
-  visual_acceptance:
+  gates:
     runs-on: windows-2025
-    timeout-minutes: 120
+    timeout-minutes: 180
     environment: v1-public-encrypted-build
-    permissions:
-      actions: read
-      contents: write
-    env:
-      GH_TOKEN: ${{ github.token }}
-      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
-      R2_ASSET_ID: '898342407'
-      R2_SHA256: 9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d
     steps:
       - uses: actions/checkout@v4
-      - name: Download build artifact
-        uses: dawidd6/action-download-artifact@v6
+      - name: Checkout private acceptance harness
+        uses: actions/checkout@v4
         with:
-          github_token: ${{ github.token }}
-          workflow: v1-official-concord-integration.yml
-          run_id: ${{ inputs.source_run }}
-          name: wonderx-v1-096-win11-x64
+          repository: worldneedme/xxdmanfl0609
+          ref: hark/v1-096-ui-delta-20261218
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          path: harness
+          persist-credentials: false
+          fetch-depth: 1
+      - name: Download rebuilt Win x64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-windows-amd64
           path: build
-      - name: Install r2 and visual tooling
+      - name: Install tooling and r2 baseline
         shell: pwsh
+        env: {GH_TOKEN: ${{ github.token }}}
         run: |
           $ErrorActionPreference='Stop'
-          gh api -H 'Accept: application/octet-stream' "/repos/$env:GITHUB_REPOSITORY/releases/assets/$env:R2_ASSET_ID" > "$env:RUNNER_TEMP\r2.exe"
-          if ((Get-FileHash "$env:RUNNER_TEMP\r2.exe").Hash.ToLower() -ne $env:R2_SHA256) { throw 'r2 SHA-256 mismatch' }
+          gh api -H 'Accept: application/octet-stream' '/repos/worldneedme/xxd-build/releases/assets/898342407' > "$env:RUNNER_TEMP\r2.exe"
+          if ((Get-FileHash "$env:RUNNER_TEMP\r2.exe").Hash.ToLower() -ne '9b0ec71104984441d7a3cf8373341d98721020bcd1b87c7c999ee64629d42d9d') { throw 'r2 SHA mismatch' }
+          Copy-Item "$env:RUNNER_TEMP\r2.exe" .\r2.exe
+          Copy-Item (Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1).FullName .\new.exe
           choco install tesseract --no-progress -y
-          python -m pip install --disable-pip-version-check pywinauto pyautogui opencv-python pillow pytesseract scikit-image mitmproxy requests pyyaml
-      - name: Run visual acceptance with semantic probe first
+          python -m pip install --disable-pip-version-check pywin32 pywinauto pyautogui opencv-python pillow pytesseract scikit-image mitmproxy requests pyyaml psutil
+      - name: Execute G3-G5 harness
         shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          MODE: formal
         run: |
           $ErrorActionPreference='Stop'
-          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL is not configured' }
-          python phase2/visual_acceptance.py --r2 "$env:RUNNER_TEMP\r2.exe" --new (Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1).FullName --subscription $env:SUBSCRIPTION_URL --out "$env:RUNNER_TEMP\visual-evidence"
-      - name: Upload private redacted evidence
+          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
+          python harness/phase2/visual_acceptance.py
+      - name: Upload private evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: win11-visual-acceptance-${{ inputs.source_run }}
+          name: win-x64-gates-${{ inputs.source_run }}
           retention-days: 14
-          path: ${{ runner.temp }}/visual-evidence
+          path: evidence/
