@@ -210,8 +210,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sed -i "s/final arch = _detectArch();/final arch = 'arm64';/" setup.dart
-          sed -i "s/if (flutterBuildArgs.isNotEmpty)/'target-platform=windows-arm64', if (flutterBuildArgs.isNotEmpty)/" setup.dart
+          python tools/phase3/patch_setup_arm64.py
+          mkdir -p concord/target/release
+          cp "$PWD/concord/target/aarch64-pc-windows-msvc/release/concord.exe" concord/target/release/concord.exe
+          export WONDERX_CONCORD_BINARY="$PWD/concord/target/release/concord.exe"
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
           mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; sha256sum "$setup" "$zip" | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
