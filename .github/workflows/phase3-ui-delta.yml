@@ -1,7 +1,5 @@
 name: Phase3 Concord matrix 2026-12-18
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       source_ref: {required: true, type: string}
