@@ -1,0 +1,51 @@
+name: Win x64 Concord G3 G4
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Build run containing the Windows setup.exe artifact
+        required: true
+        default: '50322964354'
+        type: string
+permissions:
+  actions: read
+  contents: read
+jobs:
+  gates:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    environment: v1-public-encrypted-build
+    env:
+      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+      EVIDENCE_DIR: evidence
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download setup artifact only
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-windows-amd64
+          path: build
+      - name: Install harness dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install tesseract --no-progress -y
+          python -m pip install --disable-pip-version-check pyautogui pywinauto pytesseract pillow psutil
+      - name: Run three real setup.exe rounds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL is missing' }
+          $setup = Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'setup.exe artifact missing' }
+          python gates_win_x64.py $setup.FullName
+      - name: Upload private gate evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: win-x64-g3-g4-${{ inputs.source_run }}
+          retention-days: 14
+          path: evidence/
