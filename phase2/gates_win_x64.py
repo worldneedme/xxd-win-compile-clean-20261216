@@ -58,6 +58,78 @@ _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
 
+def redacted_tree(roots, name, limit=12000):
+    """Record only relative names and byte sizes; never read file contents."""
+    rows = []
+    skip = {"node_modules", ".git", "target", "Cache", "Caches", "CrashDumps"}
+    for label, root in roots:
+        root = Path(root)
+        if not root.exists():
+            continue
+        for base, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in skip]
+            for fn in files:
+                p = Path(base) / fn
+                try:
+                    rows.append({"root": label, "path": str(p.relative_to(root)), "size": p.stat().st_size})
+                except (OSError, ValueError):
+                    pass
+                if len(rows) >= limit:
+                    break
+            if len(rows) >= limit:
+                break
+    (OUT / name).write_text(json.dumps({"entries": rows, "truncated": len(rows) >= limit}, indent=2), encoding="utf-8")
+
+def scheme_check():
+    """Check HKCR registration while redacting command paths and values."""
+    import winreg
+    out = []
+    for scheme in ("clash", "clashmeta", "flclash"):
+        item = {"scheme": scheme, "registered": False, "has_url_protocol": False, "command_basename": None}
+        try:
+            with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, scheme) as key:
+                item["registered"] = True
+                try:
+                    winreg.QueryValueEx(key, "URL Protocol"); item["has_url_protocol"] = True
+                except OSError:
+                    pass
+                try:
+                    with winreg.OpenKey(key, r"shell\\open\\command") as command:
+                        raw, _ = winreg.QueryValueEx(command, None)
+                        item["command_basename"] = Path(str(raw).split('"')[-2] if '"' in str(raw) else str(raw).split()[0]).name
+                except (OSError, IndexError):
+                    pass
+        except OSError:
+            pass
+        out.append(item)
+    return out
+
+def wait_for_scheme(timeout=25):
+    end = time.time() + timeout
+    last = scheme_check()
+    while time.time() < end:
+        last = scheme_check()
+        if any(x["registered"] for x in last):
+            return last
+        time.sleep(.5)
+    return last
+
+def find_imported_profile(roots):
+    """Find the app-owned profile path; filenames are not assumed to contain 'profile'."""
+    candidates = []
+    for root in roots:
+        root = Path(root)
+        if not root.exists():
+            continue
+        for ext in ("*.yaml", "*.yml"):
+            for f in root.rglob(ext):
+                if "profiles" in {part.lower() for part in f.parts}:
+                    try: candidates.append(f)
+                    except OSError: pass
+    if not candidates:
+        return None
+    return max(candidates, key=lambda f: f.stat().st_mtime)
+
 def snap(name):
     im = ImageGrab.grab(all_screens=True)
     im.save(OUT / name)
@@ -147,13 +219,24 @@ def one_round(n):
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
     try:
         time.sleep(8)
-        # Import through the application's own deep-link handler.  The secret
-        # is kept in memory and never included in logs, screenshots, or JSON.
+        # The packaged app registers these schemes at runtime through its Rust
+        # launcher API.  Wait for that registration, then use the OS handler,
+        # exactly as a user would, keeping the subscription only in memory.
+        schemes_before = wait_for_scheme()
+        (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
         os.startfile("clash://install-config?url=" + urllib.parse.quote(URL, safe=""))
-        time.sleep(15)
-        candidates = [f for f in Path(os.environ.get("APPDATA", "")).rglob("*.yaml") if "profile" in f.name.lower()]
-        if not candidates: raise RuntimeError("deep-link did not create a profile file")
-        profile = max(candidates, key=lambda f: f.stat().st_mtime)
+        time.sleep(3)
+        # The real application asks for confirmation before addProfileFromLink.
+        # Confirm via the focused dialog's keyboard default; no mouse/UI click.
+        pyautogui.press("enter")
+        time.sleep(20)
+        appdata = Path(os.environ.get("APPDATA", ""))
+        localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
+        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-link-{n}.json")
+        schemes_after = scheme_check()
+        (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
+        profile = find_imported_profile((appdata, localappdata, install_dir))
+        if profile is None: raise RuntimeError("deep-link did not create an app-owned profile file")
         import yaml
         doc = yaml.safe_load(profile.read_text(encoding="utf-8")) or {}
         groups = doc.get("proxy-groups") or []
