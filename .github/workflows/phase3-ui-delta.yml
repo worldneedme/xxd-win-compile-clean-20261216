@@ -106,9 +106,22 @@ jobs:
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos
       - name: Package with Concord-only hook
         shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
           mkdir -p dist
+          if [ -n "${KEYSTORE_BASE64:-}" ]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/keystore.jks
+            {
+              printf 'keyAlias=%s\n' "$KEY_ALIAS"
+              printf 'storePassword=%s\n' "$STORE_PASSWORD"
+              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+            } >> android/local.properties
+          fi
           case '${{ matrix.platform }}' in
             android)
               # Flutter 3.50.1 may select NDK r27 without libclang while the
@@ -120,6 +133,19 @@ jobs:
               fi
               GOFLAGS=-mod=mod flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
+              # The legacy Android hook still emits libclash.so from its Go
+              # path. Replace that packaging slot with the exact Concord
+              # artifact, then re-sign the APK with the release keystore.
+              packdir="$RUNNER_TEMP/apk-repack"; mkdir -p "$packdir"; unzip -q -o "$apk" -d "$packdir"
+              cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libclash.so"
+              repacked="$RUNNER_TEMP/fl-clash-concord.apk"; (cd "$packdir" && zip -q -r "$repacked" .)
+              signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+              if [ -f android/keystore.jks ]; then
+                "$signer" sign --ks android/keystore.jks --ks-key-alias "$KEY_ALIAS" --ks-pass "pass:$STORE_PASSWORD" --key-pass "pass:$KEY_PASSWORD" --out "$RUNNER_TEMP/fl-clash-concord-signed.apk" "$repacked"
+                mv "$RUNNER_TEMP/fl-clash-concord-signed.apk" "$apk"
+              else
+                echo 'Release keystore missing; refusing unsigned Concord replacement' >&2; exit 1
+              fi
               unzip -l "$apk" | tee dist/APK-FILES.txt
           expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); expected_sha=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}'); printf 'Concord expected build-id=%s sha256=%s\n' "${expected_id:-none}" "$expected_sha" | tee dist/CONCORD-EXPECTED.txt; found=''; while IFS= read -r so; do unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"; got_id=$(readelf -n "$RUNNER_TEMP/native.so" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); got_sha=$(sha256sum "$RUNNER_TEMP/native.so" | awk '{print $1}'); printf '%s build-id=%s sha256=%s\n' "$so" "${got_id:-none}" "$got_sha" | tee -a dist/CONCORD-CANDIDATES.txt; if { [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; } || [ "$got_sha" = "$expected_sha" ]; then found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break; fi; done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
               test -n "$found"; printf 'Concord native ABI entry: %s\n' "$found" | tee dist/CONCORD-NATIVE.txt
