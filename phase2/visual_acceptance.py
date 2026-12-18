@@ -96,6 +96,40 @@ def paste():
     cb.OpenClipboard()
     cb.EmptyClipboard()
     cb.CloseClipboard()
+def inventory(tag):
+    files=[str(x.relative_to(root)) for x in root.rglob('*') if x.is_file()]
+    procs=[p.name() for p in psutil.process_iter() if re.fullmatch(r'(?i)(?:FlClashCore|WONDERX-V1|FlClashHelper)\.exe',p.name())]
+    pipes=[s for s in os.listdir('\\\\.\\pipe\\') if s.startswith('FlClashCore_')]
+    report[tag+'_inventory']=[files,procs,pipes]
+    log(tag+'_processes',procs)
+    return next(root.rglob('FlClashCore.exe'))
+
+def both(p):
+    import requests,yaml,matrix,hashlib
+    core=inventory('go')
+    response=requests.get(url,timeout=20)
+    response.raise_for_status()
+    nodes=yaml.safe_load(response.content)['proxies']
+    check(len(nodes)>0,'empty_nodes')
+    log('count',len(nodes))
+    digest=lambda e:hashlib.sha256(e.read_bytes()).hexdigest()
+    old=digest(core)
+    log('go_core',old)
+    try: matrix.exercise(core,'go',nodes,log)
+    except Exception as e: log('go_error',[type(e).__name__,getattr(e,'winerror',None),e.__traceback__.tb_next.tb_lineno])
+    p.terminate()
+    p.wait(15)
+    sleep(3)
+    p=start('new')
+    core=inventory('rust')
+    log('rust_core',digest(core))
+    check(digest(core)!=old,'same_core')
+    try: matrix.exercise(core,'rust',nodes,log)
+    except Exception as e: log('rust_error',[type(e).__name__,getattr(e,'winerror',None),e.__traceback__.tb_next.tb_lineno])
+    for tag in ['go','rust']:
+        rows=report.get(tag+'_matrix',[])
+        check(rows and all(r.get('http')==204 and isinstance(r.get('delay'),int) and r['delay']>0 for r in rows),'matrix')
+
 def run():
     check(url.startswith('https://'),'secret')
     log('egress',str(ipaddress.ip_address(sp.check_output(['curl.exe','-fsS','--retry','3','https://api.ipify.org']).decode().strip())))
@@ -111,7 +145,11 @@ def run():
     log('add',pos)
     click(home,pos)
     dialog=capture('dialog')
-    ok=target(dialog,'confirm|submit|save|ok|add|import|sure',(510,350,990,680))
+    button=dialog.crop((810,515,900,550)).convert('L').resize((360,140))
+    label=tess.image_to_string(button.point(lambda x:0 if x>185 else 255),lang='eng',config='--psm 7').strip().lower()
+    check('submit' in label or ('import' in tess.image_to_string(dialog.crop((680,269,828,307)).resize((592,152)),config='--psm 7').lower() and dialog.getpixel((786,530))[2]>230 and dialog.getpixel((786,530))[0]<40),'submit')
+    ok=(854,533)
+    mouse.click(891,400)
     log('confirm',ok)
     log('import_start',stamp())
     paste()
@@ -120,10 +158,17 @@ def run():
         sleep(1)
         if profile(): break
     log('import_end',stamp())
-    capture('after',(216,32,1279,799))
+    im=frame()
+    if profile():
+        for box in [(235,110,743,315),(244,439,738,545),(755,410,1248,548),(235,548,1279,799)]:
+            ImageDraw.Draw(im).rectangle(box,fill='black')
+    else:
+        ImageDraw.Draw(im).rectangle((215,100,1279,800),fill='black')
+    im.save(out/'after.png')
     check(profile(),'no_profile')
     log('imported',True)
-    if os.environ['MODE']!='import': formal(p)
+    if os.environ['MODE']=='matrix': both(p)
+    elif os.environ['MODE']=='formal': formal(p)
 try:
     run()
 except Exception as exc:
