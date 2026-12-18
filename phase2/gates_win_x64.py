@@ -225,12 +225,21 @@ def one_round(n):
         schemes_before = wait_for_scheme()
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
         deep_link = "clash://install-config?url=" + urllib.parse.quote(URL, safe="")
+        # The app registers the scheme from its running Flutter instance, but
+        # the initial launch path is the one that seeds desktopLinks from
+        # argv.  Close the registration instance and let ShellExecute perform
+        # the normal cold launch carrying the URI, rather than relying on a
+        # hosted-runner second-instance forwarder.
+        p.terminate()
+        try: p.wait(timeout=12)
+        except subprocess.TimeoutExpired: p.kill(); p.wait(timeout=5)
+        subprocess.run(["taskkill", "/IM", "FlClashCore.exe", "/F"], capture_output=True, check=False)
         os.startfile(deep_link)
-        time.sleep(3)
+        time.sleep(10)
         # The real application asks for confirmation before addProfileFromLink.
         # Confirm via the focused dialog's keyboard default; no mouse/UI click.
         pyautogui.press("enter")
-        time.sleep(8)
+        time.sleep(12)
         appdata = Path(os.environ.get("APPDATA", ""))
         localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
         # The packaged runner's Windows single-instance forwarder consumes a
@@ -294,6 +303,7 @@ def one_round(n):
         try: p.wait(timeout=15)
         except subprocess.TimeoutExpired: p.kill()
         subprocess.run(["taskkill", "/IM", "FlClashCore.exe", "/F"], capture_output=True, check=False)
+        subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1-Helper.exe", "/F"], capture_output=True, check=False)
         try:
             if pipe_handle is not None:
