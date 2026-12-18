@@ -36,11 +36,21 @@ jobs:
           Get-FileHash $helper.FullName -Algorithm SHA256 | Out-File evidence/helper-sha.txt
           & strings $core.FullName 2>$null | Select-String -Pattern 'concord|mihomo|runtime.goexit|metacubex/mihomo' -AllMatches | ForEach-Object Line | Out-File evidence/core-symbols.txt
           try { & go version -m $core.FullName *> evidence/go-buildinfo.txt } catch { 'go version -m unavailable/failed' | Out-File evidence/go-buildinfo.txt }
+          $helperInstallOut = Join-Path $pwd 'evidence/helper-install.stdout.log'
+          $helperInstallErr = Join-Path $pwd 'evidence/helper-install.stderr.log'
+          $install = Start-Process -FilePath $helper.FullName -ArgumentList @('install','--owner-pid',"$PID") -WorkingDirectory $helper.DirectoryName -RedirectStandardOutput $helperInstallOut -RedirectStandardError $helperInstallErr -PassThru -Wait
+          "helper_install_exit=$($install.ExitCode)" | Out-File evidence/helper-install-state.txt
+          & sc.exe query 'WONDERX-V1-Helper' *> evidence/helper-service-query.txt
           $stdout = Join-Path $pwd 'evidence/ui.stdout.log'; $stderr = Join-Path $pwd 'evidence/ui.stderr.log'
           $p = Start-Process -FilePath $ui.FullName -WorkingDirectory $ui.DirectoryName -RedirectStandardOutput $stdout -RedirectStandardError $stderr -PassThru
           Start-Sleep -Seconds 30
           "ui_pid=$($p.Id) alive=$(-not $p.HasExited)" | Out-File evidence/process-state.txt
           Get-Process | Where-Object { $_.ProcessName -match 'WONDERX|FlClash|FlClashCore|Helper' } | Format-List * | Out-File evidence/processes.txt
+          $coreDiagOut = Join-Path $pwd 'evidence/core-direct.stdout.log'; $coreDiagErr = Join-Path $pwd 'evidence/core-direct.stderr.log'
+          $direct = Start-Process -FilePath $core.FullName -ArgumentList @('127.0.0.1:19091') -WorkingDirectory $core.DirectoryName -RedirectStandardOutput $coreDiagOut -RedirectStandardError $coreDiagErr -PassThru
+          Start-Sleep -Seconds 10
+          "core_direct_pid=$($direct.Id) alive=$(-not $direct.HasExited) exit=$($direct.ExitCode)" | Out-File evidence/core-direct-state.txt
+          if (-not $direct.HasExited) { Stop-Process -Id $direct.Id -Force -ErrorAction SilentlyContinue }
           Get-ChildItem "$env:APPDATA","$env:LOCALAPPDATA",$ui.DirectoryName -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'log|stderr|stdout|core|helper|manifest' } | Select-Object -ExpandProperty FullName | Out-File evidence/log-paths.txt
           foreach ($root in @("$env:APPDATA", "$env:LOCALAPPDATA", $ui.DirectoryName)) {
             Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -match 'log|stderr|stdout|core|helper' } | ForEach-Object { Copy-Item $_.FullName evidence -ErrorAction SilentlyContinue }
