@@ -1,0 +1,235 @@
+name: Phase3 Concord matrix 2026-12-18
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      source_ref: {required: true, type: string}
+permissions: {contents: read}
+env:
+  FLUTTER_VERSION: '3.50.1'
+  SOURCE_REF: ${{ inputs.source_ref || 'hark/v1-096-ui-delta-20261218' }}
+  CONCORD_SHA: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+  BASE_SHA: ffec41127ea4e73566417a64aaa202d45935b17f
+jobs:
+  concord-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: android, arch: arm64-v8a, os: ubuntu-24.04}
+          - {platform: macos, arch: x86_64, os: macos-15-intel}
+          - {platform: macos, arch: arm64, os: macos-15}
+          - {platform: linux, arch: x86_64, os: ubuntu-24.04}
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - name: Assemble fixed Concord pipeline
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_REF"
+          git diff --name-only "$BASE_SHA" -- lib | tee "$RUNNER_TEMP/lib-diff.txt"
+          if grep -v '^lib/common/package\.dart$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
+          git checkout -q --detach "$BASE_SHA"
+          git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
+          python3 tools/phase3/bump_version.py
+          git init -q concord; git -C concord config core.autocrlf false
+          git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
+          git -C concord checkout -q --detach FETCH_HEAD
+          bash tools/concord-v1/apply-v1-win11-overlays.sh concord
+          bash tools/concord-v1/legacy/native.sh concord
+          python3 tools/phase3/patch_concord.py --android
+          python3 tools/phase3/patch_build.py
+      - uses: actions-rust-lang/setup-rust-toolchain@v1
+        with: {toolchain: 1.100.0}
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.1', channel: stable, cache: true}
+      - uses: actions/setup-go@v5
+        with: {go-version: '1.27.1', cache: true, cache-dependency-path: core/go.sum}
+      - name: Rust Concord contract and build
+        shell: bash
+        env:
+          RUSTFLAGS: ''
+        run: |
+          set -euo pipefail
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-test-support --lib
+          if [ '${{ matrix.platform }}' = android ]; then
+            rustup target add aarch64-linux-android x86_64-linux-android --toolchain 1.100.0
+            cargo install cargo-ndk --locked --version 4.1.2
+            (cd concord && cargo ndk -t '${{ matrix.arch }}' build --release -p concord-android)
+            target='${{ matrix.arch == 'arm64-v8a' && 'aarch64-linux-android' || 'x86_64-linux-android' }}'
+            bin="$PWD/concord/target/$target/release/libconcord.so"; test -s "$bin"
+          else
+            (cd concord && cargo +1.100.0 build --release -p concord-desktop)
+            bin="$PWD/concord/target/release/concord"; test -s "$bin"
+          fi
+          strings "$bin" | grep -Eiq concord
+          echo "WONDERX_CONCORD_BINARY=$bin" >> "$GITHUB_ENV"
+      - name: Flutter preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos
+      - name: Package with Concord-only hook
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          case '${{ matrix.platform }}' in
+            android)
+              flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"
+              apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
+              unzip -l "$apk" | tee dist/APK-FILES.txt | grep -F "lib/${{ matrix.arch }}/libconcord.so"
+              unzip -p "$apk" "lib/${{ matrix.arch }}/libconcord.so" > dist/libconcord.so
+              strings dist/libconcord.so | grep -Eiq concord
+              cp "$apk" "dist/fl_clash-0.9.6-android-${{ matrix.arch }}.apk";;
+            macos)
+              flutter build macos --release
+              app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+              core=$(find "$app" -type f -perm -111 | head -1); test -s "$core"; strings "$core" | grep -Eiq concord
+              hdiutil create -volname WONDERX-V1 -srcfolder "$app" -ov -format UDZO "dist/fl_clash-0.9.6-macos-${{ matrix.arch }}.dmg";;
+            linux)
+              sudo apt-get update; sudo apt-get install -y --no-install-recommends libgtk-3-dev dpkg-dev xvfb scrot
+              flutter build linux --release; bundle=build/linux/x64/release/bundle; test -d "$bundle"
+              core=$(find "$bundle" -maxdepth 1 -type f -perm -111 | head -1); test -s "$core"; strings "$core" | grep -Eiq concord
+              root="$RUNNER_TEMP/debroot"; mkdir -p "$root/opt/wonderx-v1" "$root/DEBIAN"; cp -a "$bundle/." "$root/opt/wonderx-v1/"
+              printf 'Package: wonderx-v1\nVersion: 0.9.6\nArchitecture: amd64\nMaintainer: WONDERX\nDescription: Concord client\n' > "$root/DEBIAN/control"
+              dpkg-deb --build "$root" dist/wonderx-v1-0.9.6-linux-amd64.deb;;
+          esac
+      - name: Hard gates and three smoke rounds
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ '${{ matrix.platform }}' = android ]; then
+            apk=$(find dist -name '*.apk' | head -1); signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1); "$signer" verify --verbose --print-certs "$apk" | tee dist/APK-CERT.txt
+            grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' <(tr -d ':' < dist/APK-CERT.txt | tr 'A-F' 'a-f')
+            for n in 1 2 3; do test -s "$apk"; done
+          elif [ '${{ matrix.platform }}' = macos ]; then
+            app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); codesign --verify --deep --strict "$app"
+            for n in 1 2 3; do open "$app"; sleep 8; pgrep -f 'WONDERX|FlClash' >/dev/null; screencapture -x "dist/macos-${{ matrix.arch }}-smoke-$n.png"; test -s "dist/macos-${{ matrix.arch }}-smoke-$n.png"; pkill -f 'WONDERX|FlClash' || exit 1; done
+          else
+            bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
+            for n in 1 2 3; do xvfb-run -a bash -c "\"$bin\" >/tmp/wonderx-$n.log 2>&1 & p=\$!; sleep 8; kill -0 \$p; scrot -z dist/linux-smoke-$n.png; test -s dist/linux-smoke-$n.png; kill \$p"; done
+            echo 'SSIM_COMPARATOR: no r2 Linux package'
+          fi
+          find dist -type f -print | grep -vE 'subscription|yaml|secret|node'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-concord-${{ matrix.platform }}-${{ matrix.arch }}
+          path: dist/
+          retention-days: 14
+  windows-reuse:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.1', channel: stable, cache: true}
+      - name: Build approved Concord Windows amd64
+        shell: bash
+        env:
+          RUSTFLAGS: ''
+        run: |
+          set -euo pipefail
+          git checkout -q --detach "$BASE_SHA"
+          git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
+          python tools/phase3/bump_version.py
+          git init -q concord; git -C concord config core.autocrlf false
+          git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
+          bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
+          python tools/phase3/patch_concord.py
+          python tools/phase3/patch_build.py
+          choco install nasm -y --no-progress
+          (cd concord && cargo +1.100.0 build --release -p concord-desktop)
+          bin="$PWD/concord/target/release/concord.exe"; test -s "$bin"; strings "$bin" | grep -Eiq concord
+          export WONDERX_CONCORD_BINARY="$bin"; echo "WONDERX_CONCORD_BINARY=$bin" >> "$GITHUB_ENV"
+          flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
+          test -s "$(find dist -name '*windows-amd64-setup.exe' -print -quit)"
+          core=$(find dist -type f -name FlClashCore.exe -print -quit); test -s "$core"; strings "$core" | grep -Eiq concord
+          sha256sum dist/* | tee dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-concord-windows-amd64
+          path: dist/
+  windows-arm64:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+      - name: Assemble and build Concord arm64
+        shell: bash
+        env:
+          RUSTFLAGS: ''
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.0 --profile minimal
+          git checkout -q --detach "$BASE_SHA"
+          git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
+          python tools/phase3/bump_version.py
+          git init -q concord; git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
+          bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
+          python tools/phase3/patch_concord.py
+          choco install nasm -y --no-progress
+          (cd concord && cargo +1.100.0 build --release -p concord-desktop)
+          bin="$PWD/concord/target/release/concord.exe"; test -s "$bin"; strings "$bin" | grep -Eiq concord
+          python tools/phase3/patch_build.py
+          export WONDERX_CONCORD_BINARY="$bin"; echo "WONDERX_CONCORD_BINARY=$bin" >> "$GITHUB_ENV"
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.1', channel: stable, cache: true}
+      - name: Package and gate Windows arm64
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
+          mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; sha256sum "$setup" "$zip" | tee dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with: {name: phase3-concord-windows-arm64, path: dist/}
+  report:
+    if: always()
+    needs: [concord-matrix, windows-reuse, windows-arm64]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: phase3-concord-*
+          path: dist
+          merge-multiple: true
+      - name: Generate report from actual files
+        shell: bash
+        run: |
+          set -euo pipefail; find dist -type f -print0 | sort -z | xargs -0 sha256sum > dist/SHA256SUMS.txt
+          python3 - <<'PY'
+          import hashlib,json
+          from pathlib import Path
+          a=[]
+          for p in sorted(Path('dist').rglob('*')):
+            if p.is_file() and p.name!='DELIVERY-ALL-20261218.md': a.append({'path':str(p.relative_to('dist')),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size})
+          Path('dist/DELIVERY-ALL-20261218.md').write_text('# DELIVERY-ALL-20261218\n\n'+json.dumps({'flutter':'3.50.1 stable','concord_sha':'1a5fa60285bc2a864a5cd539c55a81f13b31eba0','artifacts':a},indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: phase3-concord-all
+          path: dist/
