@@ -1,0 +1,15 @@
+name: Win x64 Concord gates minimal
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Existing Win x64 build run
+        required: true
+        default: '50322964354'
+        type: string
+permissions: {actions: read, contents: read}
+jobs:
+  gates:
+    runs-on: windows-2025
+    steps:
+      - run: echo gate harness placeholder
