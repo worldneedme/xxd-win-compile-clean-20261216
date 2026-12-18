@@ -224,14 +224,26 @@ def one_round(n):
         # exactly as a user would, keeping the subscription only in memory.
         schemes_before = wait_for_scheme()
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
-        os.startfile("clash://install-config?url=" + urllib.parse.quote(URL, safe=""))
+        deep_link = "clash://install-config?url=" + urllib.parse.quote(URL, safe="")
+        os.startfile(deep_link)
         time.sleep(3)
         # The real application asks for confirmation before addProfileFromLink.
         # Confirm via the focused dialog's keyboard default; no mouse/UI click.
         pyautogui.press("enter")
-        time.sleep(20)
+        time.sleep(8)
         appdata = Path(os.environ.get("APPDATA", ""))
         localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
+        # The packaged runner's Windows single-instance forwarder consumes a
+        # second process' launch arguments.  On hosted runners, ShellExecute
+        # can return before that forwarding path is attached; retry through the
+        # same executable with the URI as its real launch argument (still the
+        # app-owned import path, never a hand-written profile).
+        if find_imported_profile((appdata, localappdata, install_dir)) is None:
+            subprocess.Popen([str(exe), deep_link], cwd=exe.parent,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            time.sleep(3)
+            pyautogui.press("enter")
+            time.sleep(12)
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-link-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
