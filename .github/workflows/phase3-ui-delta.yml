@@ -16,16 +16,36 @@ env:
   BASE_SHA: ffec41127ea4e73566417a64aaa202d45935b17f
   BUILD_PLATFORMS: ${{ inputs.platforms || 'all' }}
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        env:
+          PLATFORMS: ${{ inputs.platforms || 'all' }}
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os
+          all_platforms = [
+              {'platform': 'android', 'arch': 'arm64-v8a', 'os': 'ubuntu-24.04'},
+              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
+              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
+              {'platform': 'linux', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
+          ]
+          requested = os.environ['PLATFORMS'].strip()
+          if requested in ('', 'all'):
+              selected = all_platforms
+          else:
+              wanted = {x.strip() for x in requested.split(',') if x.strip()}
+              selected = [x for x in all_platforms if f"{x['platform']}/{x['arch']}" in wanted]
+          print('matrix=' + json.dumps({'include': selected}, separators=(',', ':')))
+          PY
   concord-matrix:
-    if: ${{ inputs.platforms == 'all' || inputs.platforms == '' || contains(format(',{0},', inputs.platforms), format(',{0}/{1},', matrix.platform, matrix.arch)) }}
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {platform: android, arch: arm64-v8a, os: ubuntu-24.04}
-          - {platform: macos, arch: x86_64, os: macos-15-intel}
-          - {platform: macos, arch: arm64, os: macos-15}
-          - {platform: linux, arch: x86_64, os: ubuntu-24.04}
+      matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -229,7 +249,7 @@ jobs:
         with: {name: phase3-concord-windows-arm64, path: dist/}
   report:
     if: always()
-    needs: [concord-matrix, windows-reuse, windows-arm64]
+    needs: [prepare, concord-matrix, windows-reuse, windows-arm64]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/download-artifact@v4
