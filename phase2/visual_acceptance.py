@@ -132,7 +132,27 @@ def probe_pages(tag):
     capture(tag+'_home',(228,100,1279,799))
     try:
         nav(tag,'tools','tools','tools')
+        home_copy(tag,nav(tag,'home','dashboard','dashboard'))
         im=nav(tag,'proxies','proxies','proxies')
+        def inspect_page(step):
+            snap=frame()
+            tree=[]
+            for c in Desktop(backend='uia').window(handle=hwnd).descendants():
+                q=c.rectangle()
+                if q.left<230 or q.top<100: continue
+                name=c.window_text().lower()
+                role=next((s for s in ['delay test','show more','show less','scroll to selected','selector','urltest','auto select'] if s in name),'')
+                if c.element_info.control_type=='Button' or role:
+                    tree.append([role,q.left,q.top,q.right,q.bottom])
+            report[tag+step+'_buttons']=tree[:55]
+            for x,y,r,b in [(228,100,1099,799),(1099,180,1279,799)]:
+                ImageDraw.Draw(snap).rectangle((x,y,r,b),fill='black')
+            snap.save(out/(tag+step+'.png'))
+        inspect_page('collapsed')
+        click(im,(1226,148))
+        inspect_page('expanded')
+        im=frame()
+        log(tag+'_proxy_words',[[s,x,y] for s,x,y in words(im) if s in ['trojan','juicity','vless','hysteria2','selector','urltest','anytls','mieru','nowhere','ss']][:25])
         d=ImageDraw.Draw(im)
         d.rectangle((228,105,1100,799),fill='black')
         d.rectangle((1100,180,1279,799),fill='black')
@@ -166,6 +186,65 @@ def paired(label,baseline,current,masks):
     log(label+'_ssim',score)
     return score>=.995
 
+def quit_app(p):
+    # Flutter tray plugin's right click event, then inspect the native menu.
+    mouse.moveTo(820,300)
+    gui.PostMessage(hwnd,wc.WM_USER+1,1,wc.WM_RBUTTONUP)
+    sleep(1)
+    menu=gui.FindWindow('#32768',None)
+    check(menu,'tray_menu')
+    handle=gui.SendMessage(menu,0x01e1,0,0)
+    count=user.GetMenuItemCount(handle)
+    for idx in range(count):
+        title=ctypes.create_unicode_buffer(512)
+        user.GetMenuStringW(handle,idx,title,512,0x400)
+        if title.value.strip().lower().split('\t')[0] in ('exit','quit','退出'):
+            import ctypes.wintypes as wt
+            rect=wt.RECT()
+            check(user.GetMenuItemRect(0,handle,idx,ctypes.byref(rect)),'tray_rect')
+            mouse.click((rect.left+rect.right)//2,(rect.top+rect.bottom)//2)
+            check(p.wait(15)==0,'exit_status')
+            return
+    raise RuntimeError('tray_exit')
+
+def refresh_new():
+    im=nav('covered','profiles','profiles','profiles')
+    previous=profile()[1][3]
+    log('update_start',stamp())
+    mouse.click(1134,69)
+    for _ in range(20):
+        sleep(1)
+        if profile() and profile()[1][3]!=previous: break
+    log('update_end',stamp())
+    log('last_update_changed',bool(profile() and profile()[1][3]!=previous))
+    capture('updated',(228,105,1279,799))
+
+templates={}
+def replay(tag,action,im,point):
+    if tag=='r2':
+        x,y=point
+        templates[action]=(point,np.asarray(im)[y-12:y+12,x-20:x+20].copy())
+    (x,y),ref=templates[action]
+    check(abs(point[0]-x)<4 and abs(point[1]-y)<4,'coordinate')
+    score=cv2.minMaxLoc(cv2.matchTemplate(np.asarray(im)[y-16:y+16,x-24:x+24],ref,cv2.TM_CCOEFF_NORMED))[1]
+    log(tag+'_'+action+'_match',round(score,4))
+    check(score>.88 and ref.std()>5,'r2_template')
+    click(im,(x,y))
+
+def visit(tag,page,title):
+    im=frame()
+    pt=target(im,page,(24,85,210,350))
+    replay(tag,page,im,pt)
+    after=frame()
+    check(any(re.fullmatch(title,s) and 229<x<600 and y<103 for s,x,y in words(after)),'header')
+    return after
+
+def home_copy(tag,im):
+    safe=im.copy()
+    for box in [(235,151,733,230),(236,439,738,545),(753,405,1255,549),(232,711,1279,799)]:
+        ImageDraw.Draw(safe).rectangle(box,fill='black')
+    safe.save(out/(tag+'_dashboard.png'))
+
 def both(p):
     import requests,yaml,matrix,hashlib
     core=inventory('go')
@@ -179,12 +258,26 @@ def both(p):
     log('go_core',old)
     try: matrix.exercise(core,'go',nodes,log)
     except Exception as e: log('go_error',[type(e).__name__,getattr(e,'winerror',None),e.__traceback__.tb_next.tb_lineno])
-    p.terminate()
-    p.wait(15)
+    try:
+        quit_app(p)
+        log('tray_exit',True)
+    except Exception as ex:
+        log('tray_failure',type(ex).__name__)
+        if p.poll() is None:
+            p.terminate()
+            p.wait(15)
     sleep(3)
     p=start('new')
     sleep(4)
     log('new_profile',bool(profile()))
+    try:
+        refresh_new()
+        f,row=profile()
+        revised=yaml.safe_load(next(f.parent.rglob(str(row[0])+'.yaml')).read_bytes())['proxies']
+        log('refresh_same_nodes',nodes==revised)
+        log('updated_count',len(revised))
+        log('updated_missing',[k for k in ['trusttunnel','naive'] if not any(n['type']==k for n in revised)])
+    except Exception as e: log('update_error',type(e).__name__)
     probe_pages('rust')
     core=inventory('rust')
     log('rust_core',digest(core))
