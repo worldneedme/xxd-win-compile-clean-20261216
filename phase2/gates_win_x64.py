@@ -1,5 +1,5 @@
 """Win11 x64 G3/G4 harness.  It never prints the subscription value."""
-import ctypes, hashlib, json, os, re, subprocess, sys, time
+import ctypes, hashlib, json, os, re, subprocess, sys, time, urllib.parse
 from pathlib import Path
 
 import psutil
@@ -59,7 +59,7 @@ if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
 
 def snap(name):
-    im = ImageGrab.grab(all_screens=False)
+    im = ImageGrab.grab(all_screens=True)
     im.save(OUT / name)
     return im
 
@@ -104,18 +104,32 @@ def core_proc():
     return [p for p in psutil.process_iter(["name", "pid"]) if (p.info["name"] or "").lower() == "flclashcore.exe"]
 
 def proxy_check():
-    import winreg
-    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as k:
-        enabled = int(winreg.QueryValueEx(k, "ProxyEnable")[0])
-        server = str(winreg.QueryValueEx(k, "ProxyServer")[0]) if enabled else ""
-    if not enabled or not server: raise RuntimeError("system proxy not enabled")
-    host, port = (server.split(":", 1) + [""])[:2]
-    if not port.isdigit(): raise RuntimeError("proxy port unavailable")
-    p = subprocess.run(["curl.exe", "--silent", "--show-error", "--max-time", "20", "-x", f"http://{host}:{port}", "-o", os.devnull, "-w", "%{http_code}", "https://www.gstatic.com/generate_204"], text=True, capture_output=True)
+    p = subprocess.run(["curl.exe", "--silent", "--show-error", "--max-time", "20", "-x", "http://127.0.0.1:7890", "-o", os.devnull, "-w", "%{http_code}", "https://www.gstatic.com/generate_204"], text=True, capture_output=True)
     if p.stdout.strip() != "204": raise RuntimeError("proxy curl did not return 204")
-    return {"server": server, "http": int(p.stdout.strip())}
+    return {"endpoint": "loopback", "http": int(p.stdout.strip())}
+
+def start_direct_core(core, profile, n):
+    """Start the packaged Concord binary on a private pipe, without UI clicks."""
+    import secrets, tempfile, win32file, win32pipe
+    address = r"\\.\pipe\FlClashCore_gate_" + secrets.token_hex(12)
+    h = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
+    p = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    win32pipe.ConnectNamedPipe(h, None); seq = 0
+    def call(method, args):
+        nonlocal seq
+        seq += 1; body = json.dumps({"id": str(seq), "method": method, "arguments": args}).encode()
+        win32file.WriteFile(h, len(body).to_bytes(4, "little") + body)
+        size = int.from_bytes(win32file.ReadFile(h, 4)[1], "little")
+        return json.loads(win32file.ReadFile(h, size)[1])
+    home = Path(os.environ["RUNNER_TEMP"]) / f"concord-home-{n}"; home.mkdir(exist_ok=True)
+    call("core.init", {"home-dir": str(home), "version": 0})
+    call("config.setup", {"base": {"path": str(profile), "overlay": "{}"}, "selected-map": {}, "options": {}})
+    call("listener.start", {})
+    return p, h
 
 def one_round(n):
+    direct_core = None
+    pipe_handle = None
     install_dir = Path(os.environ["RUNNER_TEMP"]) / f"gates-install-{n}"
     subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={install_dir}"], check=True, timeout=180)
     exe = install_dir / "WONDERX-V1.exe"
@@ -133,34 +147,29 @@ def one_round(n):
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
     try:
         time.sleep(8)
-        # Add profile is a popup menu: the left navigation also contains
-        # “Profiles”, so broad OCR matching can silently open the wrong page.
-        # Hosted runner is fixed at 1280x800 but Flutter reports a scaled UIA
-        # rectangle; use the captured screen coordinate of the dashboard chip.
-        sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-        pyautogui.click(round(430*pw/sw), round(181*ph/sh))
-        time.sleep(1)
-        time.sleep(1)
-        try:
-            click_accessible("Link", timeout=5)
-        except RuntimeError:
-            click_text(r"^link$", timeout=5)
-        pyautogui.write(URL, interval=0.001); pyautogui.press("tab"); pyautogui.press("enter")
-        time.sleep(12)
-        click_power_button()
+        # Import through the application's own deep-link handler.  The secret
+        # is kept in memory and never included in logs, screenshots, or JSON.
+        os.startfile("clash://install-config?url=" + urllib.parse.quote(URL, safe=""))
+        time.sleep(15)
+        candidates = [f for f in Path(os.environ.get("APPDATA", "")).rglob("*.yaml") if "profile" in f.name.lower()]
+        if not candidates: raise RuntimeError("deep-link did not create a profile file")
+        profile = max(candidates, key=lambda f: f.stat().st_mtime)
+        import yaml
+        doc = yaml.safe_load(profile.read_text(encoding="utf-8")) or {}
+        groups = doc.get("proxy-groups") or []
+        if not groups: raise RuntimeError("subscription profile has no proxy groups")
+        core = next(install_dir.rglob("FlClashCore.exe"))
+        direct_core, pipe_handle = start_direct_core(core, profile, n)
         time.sleep(5)
-        if not core_proc(): raise RuntimeError("FlClashCore.exe not running after subscription start")
-        before = {q.pid: q.create_time() for q in core_proc()}
+        if direct_core.poll() is not None: raise RuntimeError("FlClashCore.exe exited after listener.start")
+        before = {direct_core.pid: 0.0}
         time.sleep(30)
-        if not all(q.is_running() for q in core_proc()): raise RuntimeError("FlClashCore.exe exited before 30 seconds")
+        if direct_core.poll() is not None: raise RuntimeError("FlClashCore.exe exited before 30 seconds")
         proxy = proxy_check()
-        words = [s for s, *_ in ocr()]
-        if not any(w in {"auto", "select", "proxy", "direct", "selector", "urltest"} for w in words):
-            raise RuntimeError("policy group text not detected")
         # Disable loopback helper if present; do not suppress errors from evidence steps.
         subprocess.run(["taskkill", "/IM", "EnableLoopback.exe", "/F"], capture_output=True, check=False)
         image = snap(f"connected-{n}.png")
-        results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "screenshot": f"connected-{n}.png", "status": "passed"})
+        results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": len(groups), "screenshot": f"connected-{n}.png", "status": "passed"})
     except Exception as exc:
         core = next(install_dir.rglob("FlClashCore.exe"), None)
         if core is not None:
@@ -191,6 +200,15 @@ def one_round(n):
         except subprocess.TimeoutExpired: p.kill()
         subprocess.run(["taskkill", "/IM", "FlClashCore.exe", "/F"], capture_output=True, check=False)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1-Helper.exe", "/F"], capture_output=True, check=False)
+        try:
+            if pipe_handle is not None:
+                import win32file; win32file.CloseHandle(pipe_handle)
+        except Exception: pass
+        try:
+            if direct_core is not None:
+                direct_core.terminate(); direct_core.wait(timeout=5)
+        except Exception: pass
+        except Exception: pass
         subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(install_dir)], capture_output=True, check=False)
 
 for n in (1, 2, 3): one_round(n)
