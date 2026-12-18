@@ -128,11 +128,9 @@ def one_round(n):
         time.sleep(8)
         # Add profile is a popup menu: the left navigation also contains
         # “Profiles”, so broad OCR matching can silently open the wrong page.
-        win = next(w for w in Desktop(backend="uia").windows()
-                   if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"})
-        r = win.rectangle()
-        pyautogui.click(r.left + int(r.width() * 0.410),
-                        r.top + int(r.height() * 0.225))
+        # The button is rendered as two OCR tokens (“Add”, “profile”); the
+        # exact Add token is unique, unlike the left-nav “Profiles” token.
+        click_text(r"^add$", timeout=10)
         time.sleep(1)
         click_text(r"^link$", timeout=10)
         pyautogui.write(URL, interval=0.001); pyautogui.press("tab"); pyautogui.press("enter")
