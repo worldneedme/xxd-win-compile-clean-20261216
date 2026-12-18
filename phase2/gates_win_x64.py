@@ -78,6 +78,21 @@ def click_text(*patterns, timeout=20):
         time.sleep(.5)
     raise RuntimeError("ocr target not found: " + ",".join(patterns))
 
+def click_power_button():
+    """Click the dashboard power control without matching the refresh/restart text."""
+    # Flutter's dashboard power control is the large blue circular control in
+    # the status card.  Resolve the V1 window at runtime so hosted-runner
+    # chrome/scaling does not change the click target.
+    try:
+        win = next(w for w in Desktop(backend="uia").windows()
+                   if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"})
+        r = win.rectangle()
+        pyautogui.click(r.left + int(r.width() * 0.895),
+                        r.top + int(r.height() * 0.305))
+    except StopIteration:
+        raise RuntimeError("V1 window not found for power control")
+    time.sleep(2)
+
 def core_proc():
     return [p for p in psutil.process_iter(["name", "pid"]) if (p.info["name"] or "").lower() == "flclashcore.exe"]
 
@@ -114,7 +129,7 @@ def one_round(n):
         click_text(r"add|profile|profiles")
         pyautogui.hotkey("ctrl", "a"); pyautogui.write(URL, interval=0.001); pyautogui.press("tab"); pyautogui.press("enter")
         time.sleep(12)
-        click_text(r"start|connect|power|运行|启动")
+        click_power_button()
         time.sleep(5)
         if not core_proc(): raise RuntimeError("FlClashCore.exe not running after subscription start")
         before = {q.pid: q.create_time() for q in core_proc()}
