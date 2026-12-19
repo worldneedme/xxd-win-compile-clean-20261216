@@ -276,7 +276,7 @@ def ui_import_subscription():
     click_text(r"^(Profiles|配置文件|配置)$", timeout=25)
     time.sleep(1)
     # Tesseract often splits the empty-state button into "Add" + "profile".
-    click_text(r"^(Add profile|Add|profile|添加配置|添加订阅)$", timeout=15)
+    click_add_profile_button()
     time.sleep(.8)
     click_text(r"^(Link|URL|链接|订阅链接)$", timeout=15)
     time.sleep(.8)
@@ -285,6 +285,20 @@ def ui_import_subscription():
     click_text(r"^(Confirm|Import|确定|导入)$", timeout=20)
     clear_clipboard()
     time.sleep(20)
+
+def click_add_profile_button():
+    end = time.time() + 15
+    while time.time() < end:
+        for s, x, y, w, h in ocr():
+            if s not in {"add", "profile", "添加配置", "添加订阅"}:
+                continue
+            if 430 <= y <= 530 and 450 <= x <= 800:
+                sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+                pyautogui.click(round((x + w // 2) * pw / sw), round((y + h // 2) * ph / sh))
+                time.sleep(1)
+                return
+        time.sleep(.5)
+    raise RuntimeError("OCR could not locate empty-state Add profile button")
 
 def wait_for_scheme(timeout=25):
     end = time.time() + timeout
