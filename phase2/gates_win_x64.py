@@ -376,6 +376,43 @@ def snap(name):
     im.save(OUT / name)
     return im
 
+def capture_import_diagnostics(n, roots):
+    """Capture popup text, profile paths, and ACLs without subscription data."""
+    def redact(s):
+        return re.sub(r"https?://[^\s\"'<>]+", "<URL-REDACTED>", s)
+    rows = []
+    try:
+        for win in Desktop(backend="uia").windows():
+            title = redact(win.window_text() or "")
+            texts = [redact(c.window_text() or "") for c in win.descendants() if c.window_text()]
+            if title or texts:
+                rows.append({"title": title, "texts": texts[:80]})
+    except Exception as exc:
+        rows.append({"uia_error": type(exc).__name__})
+    (OUT / f"import-popup-uia-{n}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    try:
+        im = ImageGrab.grab(all_screens=False)
+        crop = im.crop((max(0, im.width // 4), max(0, im.height // 5), min(im.width, im.width * 3 // 4), min(im.height, im.height * 4 // 5)))
+        text = redact(pytesseract.image_to_string(crop, config="--psm 11"))
+        (OUT / f"import-popup-ocr-{n}.txt").write_text(text, encoding="utf-8")
+    except Exception:
+        pass
+    paths = []
+    for root in roots:
+        root = Path(root)
+        if not root.exists(): continue
+        for p in root.rglob("*"):
+            if p.is_dir() and p.name.lower() in {"profiles", "imports-temp"}:
+                paths.append(str(p))
+    acl = {}
+    for p in paths[:40]:
+        try:
+            q = subprocess.run(["icacls", p], text=True, capture_output=True, check=False)
+            acl[p] = redact(q.stdout)
+        except Exception as exc:
+            acl[p] = type(exc).__name__
+    (OUT / f"profile-acl-{n}.json").write_text(json.dumps(acl, indent=2), encoding="utf-8")
+
 def validate_g4(path, running):
     """Pixel/OCR gate over the dashboard status card and power control crop."""
     from PIL import Image
@@ -519,12 +556,18 @@ def start_direct_core(core, profile, n):
 def one_round(n):
     direct_core = None
     pipe_handle = None
-    install_dir = Path(os.environ["RUNNER_TEMP"]) / f"gates-install-{n}"
-    install_dir.parent.mkdir(parents=True, exist_ok=True)
-    subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={install_dir}"], check=True, timeout=180)
-    exe = install_dir / "WONDERX-V1.exe"
-    if not exe.exists():
-        exe = next(install_dir.rglob("WONDERX-V1.exe"))
+    subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=180)
+    roots = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")), Path(os.environ.get("LOCALAPPDATA", ".")) / "Programs", Path(os.environ["RUNNER_TEMP"])]
+    exe = None
+    for root in roots:
+        if not root.exists(): continue
+        try:
+            exe = next(root.rglob("WONDERX-V1.exe"), None)
+        except OSError:
+            exe = None
+        if exe: break
+    if exe is None: raise RuntimeError("setup default path did not contain WONDERX-V1.exe")
+    install_dir = exe.parent
     app_out = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stdout.log", "w", encoding="utf-8")
     app_err = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stderr.log", "w", encoding="utf-8")
     restricted = n == 2
@@ -552,6 +595,7 @@ def one_round(n):
         ui_import_subscription()
         profile = find_imported_profile((appdata, localappdata))
         if profile is None:
+            capture_import_diagnostics(n, (appdata, localappdata, TEMP_DIR))
             raise RuntimeError("UI import did not create an app-owned profile")
         groups_count = 1
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
@@ -579,6 +623,7 @@ def one_round(n):
         validate_g4(OUT / f"connected-{n}.png", True)
         results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": groups_count, "screenshot": f"connected-{n}.png", "status": "passed"})
     except Exception as exc:
+        capture_import_diagnostics(n, (USER_APPDATA, USER_LOCALAPPDATA, TEMP_DIR))
         core = next(install_dir.rglob("FlClashCore.exe"), None)
         if core is not None:
             try: direct_legacy_probe(core, n)
