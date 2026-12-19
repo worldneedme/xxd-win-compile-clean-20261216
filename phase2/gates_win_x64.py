@@ -311,7 +311,14 @@ def ui_import_subscription():
                 continue
             for edit in win.descendants(control_type="Edit"):
                 try:
-                    edit.click_input(); edit.set_edit_text(URL); filled = True; break
+                    # Flutter's text controller only receives a change event
+                    # from the interactive edit path; UIA set_edit_text can
+                    # leave the visible value unset in the running app.
+                    edit.click_input()
+                    pyautogui.hotkey("ctrl", "a")
+                    pyautogui.hotkey("ctrl", "v")
+                    filled = True
+                    break
                 except Exception:
                     pass
             if filled: break
