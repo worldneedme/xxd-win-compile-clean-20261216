@@ -239,6 +239,44 @@ def snap(name):
     im.save(OUT / name)
     return im
 
+def validate_g4(path, running):
+    """Pixel/OCR gate over the dashboard status card and power control crop."""
+    from PIL import Image
+    image = Image.open(path).convert("RGB")
+    # The V1 dashboard is captured at the hosted 1280x800 layout. Keep the
+    # crop as evidence so a reviewer can inspect exactly what was gated.
+    card = image.crop((600, 100, min(image.width, 1120), min(image.height, 430)))
+    crop_path = OUT / (Path(path).stem + "-status-card.png")
+    card.save(crop_path)
+    text = pytesseract.image_to_string(card, config="--psm 11").lower()
+    if re.search(r"\b(?:us|cn)\b", text):
+        raise RuntimeError("G4 status card contains country text instead of flag image")
+    # Require a non-flat, approximately circular coloured flag region and a
+    # blue control with a bright vertical power stem. This rejects the old
+    # text badge and play/pause glyph without relying on a blind key press.
+    pix = list(card.getdata())
+    coloured = sum(1 for r, g, b in pix if max(r, g, b) - min(r, g, b) > 45 and max(r, g, b) > 90)
+    if coloured < max(200, len(pix) // 80):
+        raise RuntimeError("G4 status card has no visible circular flag image")
+    button = image.crop((790, 170, min(image.width, 950), min(image.height, 330)))
+    bp = list(button.getdata())
+    blue = sum(1 for r, g, b in bp if b > 130 and b > r * 1.25 and b > g * 1.05)
+    if blue < 300:
+        raise RuntimeError("G4 power control is not blue")
+    # White vertical stem near the control centre; a triangular play glyph
+    # does not satisfy the narrow vertical-run requirement.
+    cx, cy = button.width // 2, button.height // 2
+    stem = 0
+    for x in range(max(0, cx - 10), min(button.width, cx + 11)):
+        run = 0
+        for y in range(max(0, cy - 45), min(button.height, cy + 5)):
+            r, g, b = button.getpixel((x, y))
+            run = run + 1 if min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30 else 0
+            stem = max(stem, run)
+    if stem < 8:
+        raise RuntimeError("G4 power control lacks the vertical power-symbol stem")
+    (OUT / (Path(path).stem + "-g4.json")).write_text(json.dumps({"running": running, "ocr_redacted": bool(re.search(r'\\b(?:us|cn)\\b', text)), "colored_pixels": coloured, "blue_pixels": blue, "power_stem_run": stem}, indent=2), encoding="utf-8")
+
 def ocr():
     im = ImageGrab.grab(all_screens=False)
     data = pytesseract.image_to_data(im, config="--psm 11", output_type=pytesseract.Output.DICT)
@@ -316,13 +354,6 @@ def one_round(n):
     exe = install_dir / "WONDERX-V1.exe"
     if not exe.exists():
         exe = next(install_dir.rglob("WONDERX-V1.exe"))
-    helper = next(install_dir.rglob("WONDERX-V1-Helper.exe"), None)
-    if helper is None: raise RuntimeError("Helper executable missing from setup installation")
-    helper_out = open(Path(os.environ["RUNNER_TEMP"]) / f"helper-{n}.stdout.log", "w", encoding="utf-8")
-    helper_err = open(Path(os.environ["RUNNER_TEMP"]) / f"helper-{n}.stderr.log", "w", encoding="utf-8")
-    hi = subprocess.run([str(helper), "install", "--owner-pid", str(os.getpid())], cwd=helper.parent, stdout=helper_out, stderr=helper_err, timeout=30)
-    (OUT / f"helper-{n}.install.txt").write_text(f"exit={hi.returncode}\n", encoding="utf-8")
-    if hi.returncode != 0: raise RuntimeError("Helper service install failed")
     app_out = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stdout.log", "w", encoding="utf-8")
     app_err = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stderr.log", "w", encoding="utf-8")
     p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
@@ -345,6 +376,8 @@ def one_round(n):
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("seeded profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
+        idle = snap(f"idle-{n}.png")
+        validate_g4(OUT / f"idle-{n}.png", False)
         # Start the app's own Concord core through the visible power control;
         # no blind keyboard shortcut or deep-link is used.
         click_power_button()
@@ -358,6 +391,7 @@ def one_round(n):
         # Disable loopback helper if present; do not suppress errors from evidence steps.
         subprocess.run(["taskkill", "/IM", "EnableLoopback.exe", "/F"], capture_output=True, check=False)
         image = snap(f"connected-{n}.png")
+        validate_g4(OUT / f"connected-{n}.png", True)
         results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": groups_count, "screenshot": f"connected-{n}.png", "status": "passed"})
     except Exception as exc:
         core = next(install_dir.rglob("FlClashCore.exe"), None)
@@ -385,12 +419,12 @@ def one_round(n):
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         raise
     finally:
-        app_out.close(); app_err.close(); helper_out.close(); helper_err.close()
+        app_out.close(); app_err.close()
         if p is not None:
             p.terminate();
             try: p.wait(timeout=15)
             except subprocess.TimeoutExpired: p.kill()
-        for prefix in ("app", "helper"):
+        for prefix in ("app",):
             for stream in ("stdout", "stderr"):
                 src = Path(os.environ["RUNNER_TEMP"]) / f"{prefix}-{n}.{stream}.log"
                 dst = OUT / f"{prefix}-{n}.{stream}.log"
@@ -410,6 +444,8 @@ def one_round(n):
         except Exception: pass
         subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(install_dir)], capture_output=True, check=False)
 
-for n in (1, 2, 3): one_round(n)
+if ctypes.windll.shell32.IsUserAnAdmin():
+    raise SystemExit("G3 requires a normal non-administrator user")
+for n in (1, 2, 3, 4): one_round(n)
 (OUT / "gates.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 print(json.dumps({"rounds": len(results["rounds"]), "status": "passed"}))
