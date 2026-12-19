@@ -330,7 +330,10 @@ def ui_import_subscription():
         pyautogui.hotkey("ctrl", "a")
         pyautogui.write(URL, interval=0.001)
     time.sleep(.4)
-    click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
+    try:
+        click_accessible("Submit", timeout=10)
+    except Exception:
+        click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
     # click_text already clicked the OCR-resolved dialog action. Do not issue
     # a second coordinate click after the modal has changed.
     clear_clipboard()
