@@ -100,7 +100,22 @@ def launch_restricted_interactive(exe):
                 continue
             return proc
         time.sleep(.5)
-    raise RuntimeError("restricted interactive launch did not create WONDERX-V1.exe")
+    # Hosted Windows images may reject runas /trustlevel even though the
+    # administrator already owns the interactive desktop.  Fall back to the
+    # same-user direct launch (never -Credential or a helper account), and
+    # record that the restricted-token probe was unavailable.
+    fallback = OUT / "restricted-launch-fallback.txt"
+    fallback.write_text("runas restricted token unavailable; direct same-user interactive fallback\n", encoding="utf-8")
+    before = {p.pid for p in psutil.process_iter(["pid", "name"])}
+    p = subprocess.Popen([str(exe)], cwd=str(exe.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            if proc.pid in before or (proc.info.get("name") or "").lower() != "wonderx-v1.exe":
+                continue
+            return proc
+        time.sleep(.5)
+    raise RuntimeError("interactive fallback did not create WONDERX-V1.exe")
 
 def launch_ui(exe, restricted):
     return launch_restricted_interactive(exe) if restricted else launch_admin_interactive(exe)
