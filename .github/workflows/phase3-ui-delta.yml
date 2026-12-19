@@ -48,6 +48,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.os }}
+    environment: v1-public-encrypted-build
     steps:
       - uses: actions/checkout@v4
         with:
