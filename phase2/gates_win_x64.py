@@ -310,9 +310,12 @@ def ui_import_subscription():
     if not filled:
         pyautogui.click(round(520 * pw / sw), round(362 * ph / sh))
         time.sleep(.8)
-        set_clipboard(URL)
         pyautogui.hotkey("ctrl", "a")
-        pyautogui.hotkey("ctrl", "v")
+        try:
+            pyautogui.write(URL, interval=0.001)
+        except Exception:
+            set_clipboard(URL)
+            pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
     clear_clipboard()
