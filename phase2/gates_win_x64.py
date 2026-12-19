@@ -260,6 +260,8 @@ def subscription_payload_info(payload):
             pass
     share_link = re.compile(r"(?i)^(?:ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic)://\S+$")
     for candidate in candidates:
+        if re.search(r"(?i)<!doctype\s+html|<html(?:\s|>)", candidate[:4096]):
+            continue
         proxies = _named_yaml_entries(candidate, "proxies")
         groups = _named_yaml_entries(candidate, "proxy-groups")
         if proxies or groups:
@@ -268,7 +270,11 @@ def subscription_payload_info(payload):
         links = [line.strip() for line in candidate.splitlines() if share_link.fullmatch(line.strip())]
         if links:
             return {"usable": True, "importable_entries": len(links), "top_keys": keys, "format": "share-links"}
-    return dict(empty, top_keys=keys, reason="no_importable_entries")
+    signatures = [token for token in (
+        "404 not found", "403 forbidden", "401 unauthorized", "just a moment",
+        "attention required", "cloudflare", "access denied", "expired", "nginx",
+    ) if token in text.lower()]
+    return dict(empty, top_keys=keys, reason="no_importable_entries", html_signatures=signatures)
 
 def subscription_diagnostic(n):
     """Fetch only diagnostic metadata; never print or persist URL/payload."""
@@ -609,6 +615,83 @@ def proxy_check():
     if p.stdout.strip() != "204": raise RuntimeError("proxy curl did not return 204")
     return {"endpoint": "loopback", "http": int(p.stdout.strip())}
 
+def exit_country(n):
+    """Independently resolve only the exit ISO code through the app's proxy."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({
+        "http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890",
+    }))
+    sources = (
+        ("https://www.cloudflare.com/cdn-cgi/trace", "cloudflare"),
+        ("https://ipwho.is/", "ipwhois"),
+        ("https://api.country.is/", "countryis"),
+        ("https://api.ip.sb/geoip", "ipsb"),
+    )
+    attempts = []
+    for url, kind in sources:
+        row = {"source": kind}
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "WONDERX-V1/0.9.6"})
+            with opener.open(req, timeout=20) as response:
+                body = response.read(65536)
+                row["status"] = int(response.status)
+            code = None
+            if kind == "cloudflare":
+                fields = dict(line.split("=", 1) for line in body.decode("utf-8").splitlines() if "=" in line)
+                code = fields.get("loc")
+            else:
+                data = json.loads(body)
+                code = data.get("country_code") or data.get("country")
+            if code and re.fullmatch(r"[A-Za-z]{2}", code):
+                row["country_code"] = code.upper()
+                attempts.append(row)
+                result = {"country_code": code.upper(), "source": kind, "attempts": attempts}
+                (OUT / f"exit-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+                return result
+            row["error"] = "country_code_missing"
+        except Exception as exc:
+            row["error"] = type(exc).__name__
+        attempts.append(row)
+    (OUT / f"exit-country-{n}.json").write_text(json.dumps({"country_code": None, "attempts": attempts}, indent=2), encoding="utf-8")
+    raise RuntimeError("could not verify actual exit country through loopback proxy")
+
+def accessible_flag_codes():
+    """Read only two-letter semantics labels in the dashboard status region."""
+    rows = []
+    for win in Desktop(backend="uia").windows():
+        if (win.window_text() or "").strip().lower() not in {"v1", "wonderx v1"}:
+            continue
+        for element in win.descendants():
+            label = (element.window_text() or "").strip()
+            if not re.fullmatch(r"[A-Za-z]{2}", label):
+                continue
+            try:
+                rect = element.rectangle()
+                if rect.width() > 120 or rect.height() > 120 or rect.left < 500 or rect.top < 40 or rect.top > 520:
+                    continue
+                rows.append({"country_code": label.upper(), "bounds": [rect.left, rect.top, rect.right, rect.bottom]})
+            except Exception:
+                pass
+    return rows
+
+def verify_flag_country(n, expected):
+    """Require the official ipInfo.countryCode semantics label to match exit."""
+    attempts = []
+    deadline = time.time() + 60
+    while time.time() < deadline:
+        try:
+            codes = accessible_flag_codes()
+        except Exception as exc:
+            codes = [{"uia_error": type(exc).__name__}]
+        attempts.append(codes)
+        if any(row.get("country_code") == expected for row in codes):
+            result = {"expected_exit_country": expected, "matched": True, "attempts": attempts}
+            (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+            return
+        time.sleep(2)
+    result = {"expected_exit_country": expected, "matched": False, "attempts": attempts}
+    (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    raise RuntimeError("CountryFlag semantics label did not match actual exit country")
+
 def start_direct_core(core, profile, n):
     """Start the packaged Concord binary on a private pipe, without UI clicks."""
     import secrets, tempfile, win32file, win32pipe
@@ -717,6 +800,8 @@ def one_round(n):
         subprocess.run(["taskkill", "/IM", "EnableLoopback.exe", "/F"], capture_output=True, check=False)
         image = snap(f"connected-{n}.png")
         validate_g4(OUT / f"connected-{n}.png", True)
+        country = exit_country(n)
+        verify_flag_country(n, country["country_code"])
         results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": groups_count, "screenshot": f"connected-{n}.png", "status": "passed"})
     except Exception as exc:
         capture_import_diagnostics(n, (USER_APPDATA, USER_LOCALAPPDATA, TEMP_DIR))

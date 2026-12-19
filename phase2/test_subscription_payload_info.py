@@ -40,6 +40,8 @@ proxies_only = b"""proxies:
 """
 inline = b"proxies: [{name: test-node-a, type: ss, server: 192.0.2.1, port: 443}]\n"
 html = b"<!doctype html><html><head><title>Error</title></head><body>" + b"x" * 5700 + b"</body></html>"
+challenge = b"<!doctype html><html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>"
+misleading_html = b"<html><body><pre>proxies:\n  - name: not-a-real-node\n</pre></body></html>" + b"x" * 64
 share_links = b"ss://Y2hhcmNoYXRyLXNlYW1zOnBhc3N3b3Jk@192.0.2.1:443\nvmess://eyJ2IjoiMiJ9\n"
 
 cases = [
@@ -47,6 +49,8 @@ cases = [
     ("proxies-only", proxies_only, True, "clash-yaml", 1),
     ("inline-proxies", inline, True, "clash-yaml", 1),
     ("html-error", html, False, "unknown", 0),
+    ("cloudflare-challenge", challenge, False, "unknown", 0),
+    ("misleading-html", misleading_html, False, "unknown", 0),
     ("plain-share-links", share_links, True, "share-links", 2),
     ("base64-share-links", base64.b64encode(share_links), True, "share-links", 2),
     ("base64-yaml", base64.b64encode(yaml_payload), True, "clash-yaml", 1),
