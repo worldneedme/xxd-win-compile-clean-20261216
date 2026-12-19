@@ -387,9 +387,17 @@ def click_text(*patterns, timeout=20):
     raise RuntimeError("ocr target not found: " + ",".join(patterns))
 
 def dismiss_startup_error_dialog():
-    """Dismiss only the Windows loader dialog; never use blind keys for UI actions."""
+    """Dismiss only the detected Windows loader dialog; never blind-press keys."""
     end = time.time() + 8
     while time.time() < end:
+        words = {x[0] for x in ocr()}
+        if "application" in words and "error" in words:
+            for text, x, y, w, h in ocr():
+                if text in {"ok", "确定"}:
+                    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+                    pyautogui.click(round((x + w // 2) * pw / sw), round((y + h // 2) * ph / sh))
+                    time.sleep(2)
+                    return True
         for win in Desktop(backend="uia").windows():
             title = (win.window_text() or "").lower()
             if "application error" not in title:
@@ -461,7 +469,16 @@ def one_round(n):
     p = launch_as_standard_user(exe)
     try:
         time.sleep(8)
-        dismiss_startup_error_dialog()
+        if dismiss_startup_error_dialog():
+            try:
+                if not p.is_running():
+                    p = launch_as_standard_user(exe)
+                    time.sleep(8)
+                    dismiss_startup_error_dialog()
+            except psutil.NoSuchProcess:
+                p = launch_as_standard_user(exe)
+                time.sleep(8)
+                dismiss_startup_error_dialog()
         # Record runtime scheme registration for the Rust-layer audit, then
         # stop the initialized app before seeding its real stores.
         schemes_before = wait_for_scheme()
