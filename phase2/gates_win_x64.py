@@ -87,8 +87,9 @@ def launch_as_standard_user(exe):
     fn = ctypes.windll.advapi32.CreateProcessWithLogonW
     fn.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(SI), ctypes.POINTER(PI)]
     fn.restype = ctypes.c_bool
-    launch_cwd = str(USER_LOCALAPPDATA if USER_LOCALAPPDATA and USER_LOCALAPPDATA.exists() else Path(os.environ.get("SystemRoot", "C:\\Windows")))
-    if not fn(GATES_USER, ".", GATES_PASSWORD, 1, None, cmd, 0, None, launch_cwd, ctypes.byref(si), ctypes.byref(pi)):
+    # NULL current-directory avoids localized/late-created profile path
+    # failures on Hosted Windows; the executable path remains absolute.
+    if not fn(GATES_USER, ".", GATES_PASSWORD, 1, None, cmd, 0, None, None, ctypes.byref(si), ctypes.byref(pi)):
         raise ctypes.WinError()
     ctypes.windll.kernel32.CloseHandle(pi.hThread); ctypes.windll.kernel32.CloseHandle(pi.hProcess)
     return psutil.Process(pi.dwProcessId)
