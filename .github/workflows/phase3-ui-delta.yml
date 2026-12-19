@@ -32,7 +32,7 @@ jobs:
               {'platform': 'android', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
               {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
               {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
-              {'platform': 'linux', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
+              {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
           if requested in ('', 'all'):
@@ -40,7 +40,12 @@ jobs:
           else:
               wanted = {x.strip() for x in requested.split(',') if x.strip()}
               selected = [x for x in all_platforms if f"{x['platform']}/{x['arch']}" in wanted]
-          print('matrix=' + json.dumps({'include': selected}, separators=(',', ':')))
+          # Windows arm64 has its own MSVC/ARM64 packaging job below. Keep it
+          # in the required five-platform plan, but out of this desktop/Android
+          # matrix so it is never built twice or sent through the Linux branch.
+          matrix = [x for x in selected if x['platform'] != 'windows']
+          print('matrix=' + json.dumps({'include': matrix}, separators=(',', ':')))
+          print('required=' + json.dumps([f"{x['platform']}/{x['arch']}" for x in selected], separators=(',', ':')))
           PY
   concord-matrix:
     needs: prepare
@@ -58,6 +63,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           submodules: recursive
+      - name: Record exact parent source provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD); requested=$(git rev-parse "${SOURCE_REF}^{commit}")
+          test "$actual" = "$requested"
+          mkdir -p dist
+          printf 'source_repository=worldneedme/xxdmanfl0609\nsource_sha=%s\nsource_ref=%s\n' "$actual" "$SOURCE_REF" | tee dist/SOURCE-PROVENANCE.txt
       - name: Assemble fixed Concord pipeline
         shell: bash
         run: |
@@ -202,6 +215,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           submodules: recursive
+      - name: Record exact parent source provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD); requested=$(git rev-parse "${SOURCE_REF}^{commit}")
+          test "$actual" = "$requested"
+          mkdir -p dist
+          printf 'source_repository=worldneedme/xxdmanfl0609\nsource_sha=%s\nsource_ref=%s\n' "$actual" "$SOURCE_REF" | tee dist/SOURCE-PROVENANCE.txt
       - uses: subosito/flutter-action@v2
         with: {flutter-version: '3.50.1', channel: master, cache: true}
       - name: Build approved Concord Windows amd64
@@ -248,6 +269,14 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
           submodules: recursive
+      - name: Record exact parent source provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          actual=$(git rev-parse HEAD); requested=$(git rev-parse "${SOURCE_REF}^{commit}")
+          test "$actual" = "$requested"
+          mkdir -p dist
+          printf 'source_repository=worldneedme/xxdmanfl0609\nsource_sha=%s\nsource_ref=%s\n' "$actual" "$SOURCE_REF" | tee dist/SOURCE-PROVENANCE.txt
       - name: Assemble and build Concord arm64
         shell: bash
         env:
