@@ -292,6 +292,8 @@ def ui_import_subscription():
         # click the editable center of the Link row, not its label.
         sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
         pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
+    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+    pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
     pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
