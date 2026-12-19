@@ -474,7 +474,8 @@ def one_round(n):
     pipe_handle = None
     # Install into the disposable user's profile so a normal user can load
     # Flutter DLLs; RUNNER_TEMP is ACL'd for the workflow administrator.
-    install_dir = USER_LOCALAPPDATA / "WONDERX-Gates" / f"install-{n}"
+    public_root = Path(os.environ.get("PUBLIC", r"C:\Users\Public"))
+    install_dir = public_root / "WONDERX-Gates" / f"install-{n}"
     install_dir.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={install_dir}"], check=True, timeout=180)
     exe = install_dir / "WONDERX-V1.exe"
