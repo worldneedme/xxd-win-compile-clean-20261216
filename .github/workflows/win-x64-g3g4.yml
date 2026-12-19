@@ -1,4 +1,4 @@
-name: Win x64 Concord G3 G4
+name: Win Concord G3 G4
 on:
   workflow_dispatch:
     inputs:
@@ -7,17 +7,24 @@ on:
         required: true
         default: '50322964354'
         type: string
+      arch:
+        description: Windows package architecture
+        required: true
+        default: amd64
+        type: choice
+        options: [amd64, arm64]
 permissions:
   actions: read
   contents: read
 jobs:
   gates:
-    runs-on: windows-2025
+    runs-on: ${{ inputs.arch == 'arm64' && 'windows-11-arm' || 'windows-2025' }}
     timeout-minutes: 180
     environment: v1-public-encrypted-build
     env:
       SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
       EVIDENCE_DIR: evidence
+      ARCH: ${{ inputs.arch }}
     steps:
       - uses: actions/checkout@v4
       - name: Download setup artifact only
@@ -26,7 +33,7 @@ jobs:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
           run-id: ${{ inputs.source_run }}
-          name: phase3-concord-windows-amd64
+          name: phase3-concord-windows-${{ inputs.arch }}
           path: build
       - name: Test subscription payload classifier
         shell: pwsh
@@ -44,13 +51,13 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'V1_LIVE_SUBSCRIPTION_URL is missing' }
-          $setup = Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
+          $setup = Get-ChildItem build -Filter "*windows-${env:ARCH}-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw 'setup.exe artifact missing' }
           python phase2/gates_win_x64.py $setup.FullName
       - name: Upload private gate evidence
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: win-x64-g3-g4-${{ inputs.source_run }}
+          name: win-${{ inputs.arch }}-g3-g4-${{ inputs.source_run }}
           retention-days: 14
           path: evidence/
