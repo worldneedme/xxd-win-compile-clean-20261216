@@ -20,6 +20,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      has_matrix: ${{ steps.plan.outputs.has_matrix }}
     steps:
       - id: plan
         env:
@@ -45,9 +46,11 @@ jobs:
           # matrix so it is never built twice or sent through the Linux branch.
           matrix = [x for x in selected if x['platform'] != 'windows']
           print('matrix=' + json.dumps({'include': matrix}, separators=(',', ':')))
+          print('has_matrix=' + ('true' if matrix else 'false'))
           print('required=' + json.dumps([f"{x['platform']}/{x['arch']}" for x in selected], separators=(',', ':')))
           PY
   concord-matrix:
+    if: ${{ needs.prepare.outputs.has_matrix == 'true' }}
     needs: prepare
     strategy:
       fail-fast: false
