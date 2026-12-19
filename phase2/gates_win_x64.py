@@ -470,7 +470,10 @@ def start_direct_core(core, profile, n):
 def one_round(n):
     direct_core = None
     pipe_handle = None
-    install_dir = Path(os.environ["RUNNER_TEMP"]) / f"gates-install-{n}"
+    # Install into the disposable user's profile so a normal user can load
+    # Flutter DLLs; RUNNER_TEMP is ACL'd for the workflow administrator.
+    install_dir = USER_LOCALAPPDATA / "WONDERX-Gates" / f"install-{n}"
+    install_dir.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={install_dir}"], check=True, timeout=180)
     exe = install_dir / "WONDERX-V1.exe"
     if not exe.exists():
