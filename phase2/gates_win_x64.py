@@ -68,7 +68,9 @@ def ensure_standard_user():
     # Hosted Windows images normally run the workflow account as Administrator;
     # create a disposable ordinary Users account for the actual UI/core run.
     subprocess.run(["net", "user", GATES_USER, GATES_PASSWORD, "/add", "/y"], check=True, capture_output=True)
-    subprocess.run(["net", "localgroup", "Users", GATES_USER, "/add"], check=True, capture_output=True)
+    # `net user /add` creates a non-administrator account with the default
+    # Users-group membership.  Do not hard-code the localized group name
+    # (Hosted Windows images may expose it as a non-English name).
     drive = os.environ.get("SystemDrive", "C:")
     profile = Path(drive) / "Users" / GATES_USER
     USER_APPDATA = profile / "AppData" / "Roaming"
