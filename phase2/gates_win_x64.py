@@ -280,9 +280,16 @@ def ui_import_subscription():
     time.sleep(.8)
     click_text(r"^(Link|URL|链接|订阅链接)$", timeout=15)
     time.sleep(.8)
+    # The dialog's OCR label is left-aligned; focus the editable portion of
+    # the same row before pasting, rather than the label itself.
+    for s, x, y, w, h in ocr():
+        if s in {"link", "url", "链接", "订阅链接"} and 300 <= y <= 430:
+            sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+            pyautogui.click(round((x + max(w + 180, 220)) * pw / sw), round((y + h // 2) * ph / sh))
+            break
     pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
-    click_text(r"^(Confirm|Import|确定|导入)$", timeout=20)
+    click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
     clear_clipboard()
     time.sleep(20)
 
