@@ -1,5 +1,6 @@
 name: Win x64 Official UI Port Evidence
-on: workflow_dispatch
+'on':
+  workflow_dispatch:
 permissions: {actions: read, contents: read}
 jobs:
   evidence:
