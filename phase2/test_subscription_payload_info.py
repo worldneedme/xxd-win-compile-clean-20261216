@@ -2,16 +2,18 @@
 import ast
 import base64
 import binascii
+import hashlib
 import re
 from pathlib import Path
 
 source = Path(__file__).with_name("gates_win_x64.py").read_text(encoding="utf-8")
 tree = ast.parse(source, filename="gates_win_x64.py")
-names = {"_named_yaml_entries", "subscription_payload_info", "safe_error"}
+names = {"_named_yaml_entries", "subscription_payload_info", "response_content_metadata", "safe_error", "routable_node_selection"}
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
 assert {node.name for node in functions} == names
-namespace = {"base64": base64, "binascii": binascii, "re": re}
-exec(compile(ast.Module(body=functions, type_ignores=[]), "gates_win_x64.py", "exec"), namespace)
+fixed_errors = next(node for node in tree.body if isinstance(node, ast.Assign) and any(isinstance(target, ast.Name) and target.id == "FIXED_ERROR_MESSAGES" for target in node.targets))
+namespace = {"base64": base64, "binascii": binascii, "hashlib": hashlib, "re": re}
+exec(compile(ast.Module(body=functions + [fixed_errors], type_ignores=[]), "gates_win_x64.py", "exec"), namespace)
 classify = namespace["subscription_payload_info"]
 
 yaml_payload = b"""mixed-port: 7890
@@ -65,18 +67,56 @@ for name, payload, usable, fmt, entries in cases:
         raise AssertionError(f"{name}: expected {expected}, got {actual}; metadata={row}")
 print(f"subscription classifier: {len(cases)} hosted cases passed")
 
+mime_metadata = namespace["response_content_metadata"]({"Content-Type": "text/html; charset=utf-8"})
+assert mime_metadata == {"content_type_class": "html", "content_type_sha256": hashlib.sha256(b"text/html").hexdigest()}
+assert "text/html" not in str(mime_metadata)
+print("MIME metadata redaction: hosted synthetic case passed")
+
+select_node = namespace["routable_node_selection"]
+fictional_names = ["测试甲", "测试乙", "测试丙", "测试丁", "测试戊"]
+fictional_profile = {
+    "proxies": [{"name": name, "type": "ss"} for name in fictional_names],
+    "proxy-groups": [{"name": "路由组", "type": "select", "proxies": fictional_names}],
+    "rules": ["MATCH,路由组"],
+}
+for round_number, expected_index in ((1, 0), (2, 1), (3, 2), (4, 4)):
+    selected = select_node(fictional_profile, round_number)
+    assert selected["node"] == fictional_names[expected_index]
+    assert selected["metadata"] == {
+        "round": round_number, "candidate_count": 5, "node_index": expected_index,
+        "group_type": "select", "status": "parsed",
+    }
+for invalid in (
+    dict(fictional_profile, **{"proxy-groups": [{"name": "路由组", "type": "url-test", "proxies": fictional_names}]}),
+    dict(fictional_profile, proxies=[{"name": "node-a", "type": "ss"}], **{"proxy-groups": [{"name": "路由组", "type": "select", "proxies": ["node-a"]}]}),
+    dict(fictional_profile, rules=["MATCH,DIRECT"]),
+):
+    try:
+        select_node(invalid, 1)
+    except RuntimeError as exc:
+        assert str(exc).startswith("MATCH ")
+    else:
+        raise AssertionError("invalid routable node selection was accepted")
+print("routable Chinese-node selection: hosted synthetic cases passed")
+
 safe_error = namespace["safe_error"]
-assert safe_error(RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")) == "G4 "
+assert safe_error(RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")) == "G4 running Bloom control lacks the card-coloured centre disc"
 assert safe_error(RuntimeError("https://invalid.example/secret node-name")) == "RuntimeError"
+assert safe_error(RuntimeError("G4 https://invalid.example/secret node-name")) == "RuntimeError"
 for forbidden in (
     'f"import-popup-ocr-{n}.txt"',
     'f"failure-{n}.png"',
     'f"{prefix}-{n}.{stream}.log"',
     '"cmdline": redact_value',
+    '"command_raw"',
+    '"db": str(db)', '"content_type":',
+    'f"direct-legacy-{n}-error.txt"',
     "dst.write_bytes(raw)",
     "app_out = open(",
 ):
     assert forbidden not in source, f"raw-evidence regression: {forbidden}"
 assert "screenshot withheld because OCR contains URL text" in source
 assert "try: clear_clipboard()" in source
+assert '"withheld_files": withheld' in source
+assert 'print(json.dumps({"status": "failed", "error": safe_error(exc)}))' in source
 print("evidence redaction regression checks passed")

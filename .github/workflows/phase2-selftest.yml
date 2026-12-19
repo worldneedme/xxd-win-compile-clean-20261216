@@ -4,9 +4,15 @@ on:
 permissions:
   contents: read
 jobs:
-  subscription-classifier:
+  harness-self-test:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Run stdlib classifier cases
+      - name: Run stdlib classifier and redaction cases
         run: python3 phase2/test_subscription_payload_info.py
+      - name: Run synthetic evidence-verifier cases
+        run: python3 phase2/test_evidence_redaction.py
+      - name: Install synthetic image-test dependency
+        run: python3 -m pip install --disable-pip-version-check pillow
+      - name: Run synthetic G4 pixel cases
+        run: python3 phase2/test_g4_pixels.py

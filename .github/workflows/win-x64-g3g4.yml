@@ -45,7 +45,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           choco install tesseract --no-progress -y
-          python -m pip install --disable-pip-version-check pyautogui pywinauto pytesseract pillow psutil
+          python -m pip install --disable-pip-version-check pyautogui pywinauto pytesseract pillow psutil pyyaml
       - name: Run four real setup.exe rounds
         shell: pwsh
         run: |
@@ -54,8 +54,13 @@ jobs:
           $setup = Get-ChildItem build -Filter "*windows-${env:ARCH}-setup.exe" | Select-Object -First 1
           if (-not $setup) { throw 'setup.exe artifact missing' }
           python phase2/gates_win_x64.py $setup.FullName
-      - name: Upload private gate evidence
+      - name: Verify evidence redaction and failed-round screenshot omission
+        id: verify_evidence
         if: always()
+        shell: pwsh
+        run: python phase2/verify_evidence.py
+      - name: Upload private gate evidence
+        if: always() && steps.verify_evidence.outcome == 'success'
         uses: actions/upload-artifact@v4
         with:
           name: win-${{ inputs.arch }}-g3-g4-${{ inputs.source_run }}

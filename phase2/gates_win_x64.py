@@ -158,7 +158,7 @@ def scheme_check():
     import winreg
     out = []
     for scheme in ("clash", "clashmeta", "flclash"):
-        item = {"scheme": scheme, "registered": False, "has_url_protocol": False, "command_basename": None, "command_raw": None}
+        item = {"scheme": scheme, "registered": False, "has_url_protocol": False, "command_basename_sha256": None}
         try:
             with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, scheme) as key:
                 item["registered"] = True
@@ -169,9 +169,9 @@ def scheme_check():
                 try:
                     with winreg.OpenKey(key, r"shell\\open\\command") as command:
                         raw, _ = winreg.QueryValueEx(command, None)
-                        raw = re.sub(r"https?://[^\s\"']+", "<URL-REDACTED>", str(raw))
-                        item["command_raw"] = raw
-                        item["command_basename"] = Path(raw.split('"')[-2] if '"' in raw else raw.split()[0]).name
+                        raw = str(raw)
+                        basename = Path(raw.split('"')[-2] if '"' in raw else raw.split()[0]).name
+                        item["command_basename_sha256"] = hashlib.sha256(basename.encode("utf-8")).hexdigest()
                 except (OSError, IndexError):
                     pass
         except OSError:
@@ -213,13 +213,6 @@ def clear_clipboard():
         try: user32.EmptyClipboard()
         finally: user32.CloseClipboard()
 
-def redact_value(value):
-    if isinstance(value, str):
-        return re.sub(r"https?://[^\s\"'<>]+", "<URL-REDACTED>", value)
-    if isinstance(value, list): return [redact_value(v) for v in value]
-    if isinstance(value, dict): return {k: redact_value(v) for k, v in value.items()}
-    return value
-
 FIXED_SIGNATURES = {
     "add_profile": ("add profile", "添加配置", "添加订阅"),
     "yaml_or_mapping_error": ("yaml", "mapping", "映射", "格式错误"),
@@ -235,16 +228,46 @@ def fixed_signatures(text):
     lowered = text.lower()
     return [name for name, tokens in FIXED_SIGNATURES.items() if any(token.lower() in lowered for token in tokens)]
 
+FIXED_ERROR_MESSAGES = {
+    "interactive fallback did not create WONDERX-V1.exe",
+    "clipboard allocation failed", "clipboard open failed", "clipboard set failed",
+    "subscription diagnostic did not obtain an importable HTTP 200 payload",
+    "OCR could not locate empty-state Add profile button",
+    "screenshot withheld because UIA contains subscription text",
+    "screenshot withheld because OCR contains URL text",
+    "G4 running flag bounds are missing", "G4 running flag bounds are not square",
+    "G4 running flag crop has no visible flag colors",
+    "G4 running flag crop is not a visible circle-clipped flag",
+    "G4 dark theme was not actually active", "G4 light theme was not actually active",
+    "G4 power control lacks saturated exact 0xFF007AFF pixels",
+    "G4 running Bloom control lacks the card-coloured centre disc",
+    "G4 running power glyph did not interpolate to blue",
+    "G4 idle power control lacks the white vertical power-symbol stem",
+    "owned UI text target not found", "owned UI search field not found",
+    "owned UI application window not found",
+    "MATCH rule does not identify a proxy group", "MATCH group is not manually selectable",
+    "MATCH group has no Chinese proxy nodes", "proxy curl did not return 204",
+    "could not verify actual exit country through loopback proxy",
+    "CountryFlag semantics label did not match actual exit country",
+    "setup default path did not contain WONDERX-V1.exe",
+    "UI import did not create a new app-owned profile and database row",
+    "UI-imported profile does not contain importable entries",
+    "UI-imported profile file was not retained", "subscription profile has no proxy groups",
+    "selected Chinese node label is not visible on Dashboard",
+    "FlClashCore.exe did not remain alive after power-on",
+    "FlClashCore.exe did not remain alive for 30 seconds",
+    "at least two distinct actual exit regions are required",
+}
+
 def safe_error(exc):
-    """Keep known fixed harness errors; never persist arbitrary exception text."""
+    """Keep only allowlisted fixed errors; never persist arbitrary exception text."""
     message = str(exc)
-    prefixes = (
-        "subscription diagnostic", "UI import", "UI-imported", "G4 ",
-        "proxy curl", "could not verify actual exit country", "CountryFlag ",
-        "FlClashCore.exe", "setup default", "interactive fallback", "OCR ",
-        "accessible target", "ocr target", "screenshot",
-    )
-    return next((prefix for prefix in prefixes if message.startswith(prefix)), type(exc).__name__)
+    if message in FIXED_ERROR_MESSAGES:
+        return message
+    for prefix in ("ocr target not found:", "accessible target not found:"):
+        if message.startswith(prefix):
+            return prefix
+    return type(exc).__name__
 
 def file_signature(path):
     try:
@@ -311,6 +334,27 @@ def subscription_payload_info(payload):
     ) if token in text.lower()]
     return dict(empty, top_keys=keys, reason="no_importable_entries", html_signatures=signatures)
 
+def response_content_metadata(headers):
+    """Retain only a fixed MIME class and a hash of the server value."""
+    value = (headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if value in ("text/html", "application/html"):
+        classification = "html"
+    elif "yaml" in value:
+        classification = "yaml"
+    elif value == "application/json":
+        classification = "json"
+    elif value == "text/plain":
+        classification = "plain"
+    elif value == "application/octet-stream":
+        classification = "binary"
+    elif not value:
+        classification = "missing"
+    else:
+        classification = "other"
+    return {"content_type_class": classification,
+            "content_type_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest()}
+
+
 def subscription_diagnostic(n):
     """Fetch only diagnostic metadata; never print or persist URL/payload."""
     ua = "WONDERX-V1/0.9.6 (2026-12-19; windows) flclash-x nowhere/1"
@@ -321,14 +365,16 @@ def subscription_diagnostic(n):
         try:
             with urllib.request.urlopen(req, timeout=30) as response:
                 payload = response.read()
-                row.update({"status": int(response.status), "content_type": (response.headers.get("Content-Type") or "").split(";")[0], "bytes": len(payload)})
+                row.update({"status": int(response.status), "bytes": len(payload)})
+                row.update(response_content_metadata(response.headers))
                 row.update(subscription_payload_info(payload))
                 row["usable"] = int(response.status) == 200 and row["usable"]
                 if row["usable"]:
                     attempts.append(row)
                     break
         except urllib.error.HTTPError as exc:
-            row.update({"status": int(exc.code), "content_type": (exc.headers.get("Content-Type") or "").split(";")[0], "bytes": 0, "usable": False})
+            row.update({"status": int(exc.code), "bytes": 0, "usable": False})
+            row.update(response_content_metadata(exc.headers))
         except Exception as exc:
             row.update({"error": type(exc).__name__, "usable": False})
         attempts.append(row)
@@ -454,9 +500,9 @@ def profile_database_state(roots):
             try:
                 with sqlite3.connect(str(db), timeout=5) as conn:
                     count = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
-                rows.append({"db": str(db), "profiles": int(count)})
+                rows.append({"db_sha256": hashlib.sha256(str(db).encode("utf-8")).hexdigest(), "profiles": int(count)})
             except Exception as exc:
-                rows.append({"db": str(db), "error": type(exc).__name__})
+                rows.append({"db_sha256": hashlib.sha256(str(db).encode("utf-8")).hexdigest(), "error": type(exc).__name__})
     return rows
 
 def snap(name):
@@ -515,41 +561,96 @@ def capture_import_diagnostics(n, roots):
         if len(acl) >= 40: break
     (OUT / f"profile-acl-{n}.json").write_text(json.dumps(acl, indent=2), encoding="utf-8")
 
-def validate_g4(path, running):
+def validate_g4(path, running, expected_dark=None, flag_bounds=None):
     """Pixel/OCR gate for the flag and official idle/running Bloom states."""
     from PIL import Image
     image = Image.open(path).convert("RGB")
-    # The V1 dashboard is captured at the hosted 1280x800 layout. Keep the
+    # The V1 dashboard is captured at the hosted 1024x768 layout. Keep the
     # crop as evidence so a reviewer can inspect exactly what was gated.
     card = image.crop((600, 100, min(image.width, 1120), min(image.height, 430)))
     crop_path = OUT / (Path(path).stem + "-status-card.png")
     card.save(crop_path)
     text = pytesseract.image_to_string(card, config="--psm 11").lower()
     country_text = bool(re.search(r"\b(?:us|cn)\b", text))
-    if country_text:
-        raise RuntimeError("G4 status card contains country text instead of flag image")
     pix = list(card.getdata())
     coloured = sum(1 for r, g, b in pix if max(r, g, b) - min(r, g, b) > 45 and max(r, g, b) > 90)
-    if coloured < max(200, len(pix) // 80):
-        raise RuntimeError("G4 status card has no visible circular flag image")
+    flag_metrics = {"required": running}
+    if running:
+        if not flag_bounds or len(flag_bounds) != 4:
+            raise RuntimeError("G4 running flag bounds are missing")
+        left, top, right, bottom = [int(v) for v in flag_bounds]
+        if right - left < 8 or bottom - top < 8 or not (.75 <= (right - left) / (bottom - top) <= 1.25):
+            raise RuntimeError("G4 running flag bounds are not square")
+        flag = image.crop((max(0, left), max(0, top), min(image.width, right), min(image.height, bottom)))
+        flag.save(OUT / (Path(path).stem + "-flag.png"))
+        fp = list(flag.getdata())
+        flag_colored = sum(1 for r, g, b in fp if max(r, g, b) - min(r, g, b) > 45 and max(r, g, b) > 90)
+        if flag_colored < max(12, len(fp) // 50):
+            raise RuntimeError("G4 running flag crop has no visible flag colors")
+        # Circle-clipped official assets retain the surrounding badge colour
+        # at their square corners. Compare inner and just-outer corner patches.
+        def patch_median(x0, y0, x1, y1):
+            values = [flag.getpixel((x, y)) for y in range(max(0, y0), min(flag.height, y1)) for x in range(max(0, x0), min(flag.width, x1))]
+            return tuple(sorted(v[c] for v in values)[len(values) // 2] for c in range(3)) if values else None
+        outer = image.crop((max(0, left - 4), max(0, top - 4), min(image.width, right + 4), min(image.height, bottom + 4)))
+        corner_deltas = []
+        signal_deltas = []
+        background = patch_median(0, 0, max(1, flag.width // 5), max(1, flag.height // 5))
+        inner_corners = ((2, 2), (flag.width - 5, 2), (2, flag.height - 5), (flag.width - 5, flag.height - 5))
+        outer_corners = ((0, 0), (outer.width - 3, 0), (0, outer.height - 3), (outer.width - 3, outer.height - 3))
+        for (x, y), (ox, oy) in zip(inner_corners, outer_corners):
+            inner = patch_median(x, y, x + 3, y + 3)
+            values = [outer.getpixel((ox + dx, oy + dy)) for dx in range(3) for dy in range(3)]
+            surrounding = tuple(sorted(v[c] for v in values)[4] for c in range(3))
+            if inner and surrounding:
+                corner_deltas.append(sum(abs(inner[c] - surrounding[c]) for c in range(3)) / 3)
+        signal_patches = [
+            (flag.width // 2 - 2, flag.height // 2 - 2, flag.width // 2 + 2, flag.height // 2 + 2),
+            (flag.width // 2 - 2, 2, flag.width // 2 + 2, 6),
+            (flag.width // 2 - 2, flag.height - 6, flag.width // 2 + 2, flag.height - 2),
+            (2, flag.height // 2 - 2, 6, flag.height // 2 + 2),
+            (flag.width - 6, flag.height // 2 - 2, flag.width - 2, flag.height // 2 + 2),
+        ]
+        for x0, y0, x1, y1 in signal_patches:
+            sample = patch_median(x0, y0, x1, y1)
+            if sample and background:
+                signal_deltas.append(sum(abs(sample[c] - background[c]) for c in range(3)) / 3)
+        mean_corner_delta = sum(corner_deltas) / len(corner_deltas) if corner_deltas else 999
+        signal_delta = max(signal_deltas, default=0)
+        if mean_corner_delta > 35 or signal_delta < 12:
+            raise RuntimeError("G4 running flag crop is not a visible circle-clipped flag")
+        flag_metrics.update({"colored_pixels": flag_colored, "bounds": [left, top, right, bottom],
+                             "mean_corner_delta": round(mean_corner_delta, 2), "signal_delta": round(signal_delta, 2)})
     button = image.crop((790, 170, min(image.width, 950), min(image.height, 330)))
     button.save(OUT / (Path(path).stem + "-power-control.png"))
     bp = list(button.getdata())
+    edge_luma = sorted(
+        (r * 299 + g * 587 + b * 114) // 1000
+        for y in range(button.height) for x in range(button.width)
+        if x < 15 or x >= button.width - 15 or y < 15 or y >= button.height - 15
+        for r, g, b in [button.getpixel((x, y))]
+        if max(r, g, b) - min(r, g, b) < 45
+    )
+    card_luma = edge_luma[len(edge_luma) // 2] if edge_luma else None
+    if expected_dark is True and (card_luma is None or card_luma >= 120):
+        raise RuntimeError("G4 dark theme was not actually active")
+    if expected_dark is False and (card_luma is None or card_luma <= 150):
+        raise RuntimeError("G4 light theme was not actually active")
     is_blue = lambda r, g, b: b > 130 and b > r * 1.25 and b > g * 1.05
     blue = sum(1 for r, g, b in bp if is_blue(r, g, b))
     primary_blue = sum(1 for r, g, b in bp if r < 100 and 70 < g < 190 and b > 180 and b > g * 1.15)
-    if blue < 300 or primary_blue < 80:
-        raise RuntimeError("G4 power control is not saturated theme blue")
+    exact_primary = sum(1 for r, g, b in bp if (r, g, b) == (0, 122, 255))
+    if blue < 300 or primary_blue < 80 or exact_primary < 20:
+        raise RuntimeError("G4 power control lacks saturated exact 0xFF007AFF pixels")
     cx, cy = button.width // 2, button.height // 2
 
-    def vertical_stem(predicate):
-        longest = 0
-        for x in range(max(0, cx - 10), min(button.width, cx + 11)):
-            run = 0
-            for y in range(max(0, cy - 45), min(button.height, cy + 8)):
-                run = run + 1 if predicate(*button.getpixel((x, y))) else 0
-                longest = max(longest, run)
-        return longest
+    def glyph_segment(predicate):
+        # The official, unscaled power glyph's solid vertical stem occupies
+        # centre columns 0/1 and rows -12..-2 at the hosted 1024x768 layout.
+        return sum(
+            1 for dx in (0, 1) for dy in range(-12, -1)
+            if predicate(*button.getpixel((cx + dx, cy + dy)))
+        )
 
     neutral_center = 0
     for dx in range(-20, 21):
@@ -567,18 +668,21 @@ def validate_g4(path, running):
     if running:
         if neutral_center < 180:
             raise RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")
-        stem = vertical_stem(is_blue)
-        if stem < 4:
+        stem = glyph_segment(is_blue)
+        if stem < 16:
             raise RuntimeError("G4 running power glyph did not interpolate to blue")
     else:
-        stem = vertical_stem(lambda r, g, b: min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30)
-        if stem < 4:
+        stem = glyph_segment(lambda r, g, b: min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30)
+        if stem < 16:
             raise RuntimeError("G4 idle power control lacks the white vertical power-symbol stem")
     (OUT / (Path(path).stem + "-g4.json")).write_text(json.dumps({
-        "running": running, "country_text_detected": country_text,
-        "colored_pixels": coloured, "blue_pixels": blue,
-        "primary_blue_pixels": primary_blue, "center_disc_neutral_pixels": neutral_center,
-        "power_stem_run": stem, "running_icon_blue": bool(running and stem >= 4),
+        "running": running, "country_text_observed_in_broad_crop": country_text,
+        "flag": flag_metrics, "broad_crop_colored_pixels": coloured, "blue_pixels": blue,
+        "primary_blue_pixels": primary_blue, "exact_primary_pixels": exact_primary,
+        "center_disc_neutral_pixels": neutral_center,
+        "expected_dark": expected_dark, "card_edge_luma": card_luma,
+        "theme_verified": expected_dark is None or (card_luma < 120 if expected_dark else card_luma > 150),
+        "power_glyph_segment_pixels": stem, "running_icon_blue": bool(running and stem >= 16),
     }, indent=2), encoding="utf-8")
 
 def ocr():
@@ -656,6 +760,145 @@ def click_accessible(label, timeout=10):
         time.sleep(.5)
     raise RuntimeError("accessible target not found: " + label)
 
+def owned_windows():
+    return [w for w in Desktop(backend="uia").windows()
+            if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"}]
+
+
+def owned_text_elements(pattern, regex=False):
+    """Find visible app-owned text in memory; never include it in errors/evidence."""
+    found = []
+    matcher = re.compile(pattern, re.I) if regex else None
+    for win in owned_windows():
+        try:
+            elements = [win] + list(win.descendants())
+        except Exception:
+            continue
+        for element in elements:
+            try:
+                if not element.is_visible():
+                    continue
+                text = (element.window_text() or "").strip()
+                if (matcher.fullmatch(text) if matcher else text == pattern):
+                    found.append(element)
+            except Exception:
+                continue
+    return found
+
+
+def click_owned_text(pattern, timeout=15, regex=False, last=False):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        found = owned_text_elements(pattern, regex=regex)
+        if found:
+            element = found[-1] if last else found[0]
+            rect = element.rectangle()
+            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            return
+        time.sleep(.4)
+    raise RuntimeError("owned UI text target not found")
+
+
+def owned_edit(timeout=10):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        found = []
+        for win in owned_windows():
+            try:
+                found.extend(e for e in win.descendants(control_type="Edit") if e.is_visible())
+            except Exception:
+                pass
+        if found:
+            return found[-1]
+        time.sleep(.3)
+    raise RuntimeError("owned UI search field not found")
+
+
+def paste_owned_edit(text):
+    edit = owned_edit()
+    rect = edit.rectangle()
+    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    pyautogui.hotkey("ctrl", "a")
+    set_clipboard(text)
+    try:
+        pyautogui.hotkey("ctrl", "v")
+    finally:
+        clear_clipboard()
+
+
+def choose_routable_chinese_node(profile, n):
+    """Read the imported profile and return an in-memory UI target."""
+    import yaml
+    data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
+    return routable_node_selection(data, n)
+
+
+def routable_node_selection(data, n):
+    """Select through MATCH without retaining node/group names in metadata."""
+    proxies = {p.get("name"): p for p in (data.get("proxies") or []) if isinstance(p, dict) and p.get("name")}
+    groups = [g for g in (data.get("proxy-groups") or []) if isinstance(g, dict) and g.get("name")]
+    match_target = None
+    for rule in reversed(data.get("rules") or []):
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) >= 2 and parts[0].upper() == "MATCH":
+            match_target = parts[1]
+            break
+    group = next((g for g in groups if g.get("name") == match_target), None)
+    if group is None:
+        raise RuntimeError("MATCH rule does not identify a proxy group")
+    group_type = str(group.get("type") or "").lower()
+    if group_type not in ("select", "selector"):
+        raise RuntimeError("MATCH group is not manually selectable")
+    names = list(dict.fromkeys(
+        name for name in (group.get("proxies") or [])
+        if name in proxies and re.search(r"[\u3400-\u9fff]", str(name))
+    ))
+    if not names:
+        raise RuntimeError("MATCH group has no Chinese proxy nodes")
+    if len(names) <= 4:
+        index = (n - 1) % len(names)
+    else:
+        index = ((n - 1) * (len(names) - 1)) // 3
+    metadata = {"round": n, "candidate_count": len(names), "node_index": index,
+                "group_type": group_type, "status": "parsed"}
+    return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata}
+
+
+def select_node_ui(selection):
+    click_owned_text(r"(Proxies|代理|节点)", regex=True, timeout=20)
+    time.sleep(1.5)
+    windows = owned_windows()
+    if not windows:
+        raise RuntimeError("owned UI application window not found")
+    windows[0].set_focus()
+    pyautogui.hotkey("ctrl", "f")
+    time.sleep(1)
+    paste_owned_edit(selection["node"])
+    time.sleep(2)
+    click_owned_text(re.escape(selection["group"]), timeout=15)
+    time.sleep(1.5)
+    click_owned_text(re.escape(selection["node"]), timeout=15, last=True)
+    time.sleep(1.5)
+    # Clearing the query restores all groups; moving to Dashboard closes search.
+    edit = owned_edit()
+    rect = edit.rectangle()
+    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.press("backspace")
+    time.sleep(1)
+
+
+def selected_node_visible(name):
+    for win in owned_windows():
+        try:
+            for element in [win] + list(win.descendants()):
+                if element.is_visible() and (element.window_text() or "").strip() == name:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
 def core_proc():
     return [p for p in psutil.process_iter(["name", "pid"]) if (p.info["name"] or "").lower() == "flclashcore.exe"]
 
@@ -715,7 +958,7 @@ def accessible_flag_codes():
                 continue
             try:
                 rect = element.rectangle()
-                if rect.width() > 120 or rect.height() > 120 or rect.left < 500 or rect.top < 40 or rect.top > 520:
+                if not (8 <= rect.width() <= 120 and 8 <= rect.height() <= 120) or not (.75 <= rect.width() / rect.height() <= 1.25) or rect.top < 40 or rect.top > 520:
                     continue
                 rows.append({"country_code": label.upper(), "bounds": [rect.left, rect.top, rect.right, rect.bottom]})
             except Exception:
@@ -732,10 +975,11 @@ def verify_flag_country(n, expected):
         except Exception as exc:
             codes = [{"uia_error": type(exc).__name__}]
         attempts.append(codes)
-        if any(row.get("country_code") == expected for row in codes):
+        matched = next((row for row in codes if row.get("country_code") == expected), None)
+        if matched:
             result = {"expected_exit_country": expected, "matched": True, "attempts": attempts}
             (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-            return
+            return matched
         time.sleep(2)
     result = {"expected_exit_country": expected, "matched": False, "attempts": attempts}
     (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
@@ -800,13 +1044,14 @@ def one_round(n):
         roots = (appdata, localappdata)
         profiles_before = imported_profile_paths(roots)
         database_before = profile_database_state(roots)
-        before_counts = {row["db"]: row.get("profiles", 0) for row in database_before if "db" in row}
+        before_counts = {row["db_sha256"]: row.get("profiles", 0) for row in database_before if "db_sha256" in row}
         ui_import_subscription()
         new_profiles = imported_profile_paths(roots) - profiles_before
         database_after = profile_database_state(roots)
         database_created = any(
-            row.get("profiles", 0) > before_counts.get(row.get("db"), 0)
+            row.get("profiles", 0) > before_counts.get(row.get("db_sha256"), 0)
             for row in database_after
+            if "db_sha256" in row
         )
         profile = find_imported_profile(roots, new_profiles)
         import_state = {"new_profile_files": len(new_profiles), "database_row_created": database_created,
@@ -826,46 +1071,80 @@ def one_round(n):
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("UI-imported profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
+        selection = choose_routable_chinese_node(profile, n)
+        selection_metadata = selection["metadata"]
+        (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+        select_node_ui(selection)
+        selection_metadata["status"] = "clicked"
+        (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
         try:
             click_accessible("Dashboard", timeout=15)
         except Exception:
             click_text(r"^(Dashboard|仪表盘|主页)$", timeout=15)
         time.sleep(2)
+        if not selected_node_visible(selection["node"]):
+            raise RuntimeError("selected Chinese node label is not visible on Dashboard")
+        selection_metadata["status"] = "verified"
+        (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
         idle = snap(f"idle-{n}.png")
-        validate_g4(OUT / f"idle-{n}.png", False)
+        validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
         # Start the app's own Concord core through the visible power control;
         # no blind keyboard shortcut or deep-link is used.
         click_power_button()
         time.sleep(15)
         if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
         core = next(install_dir.rglob("FlClashCore.exe"))
-        before = {item.pid: 0.0 for item in core_proc()}
+        before = {item.pid for item in core_proc()}
         time.sleep(30)
-        if not core_proc(): raise RuntimeError("FlClashCore.exe exited before 30 seconds")
+        surviving = sorted(before & {item.pid for item in core_proc()})
+        if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
         proxy = proxy_check()
+        surviving = sorted(set(surviving) & {item.pid for item in core_proc()})
+        if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
         # Disable loopback helper if present; do not suppress errors from evidence steps.
         subprocess.run(["taskkill", "/IM", "EnableLoopback.exe", "/F"], capture_output=True, check=False)
-        image = snap(f"connected-{n}.png")
-        validate_g4(OUT / f"connected-{n}.png", True)
+        g3_state = {"round": n, "setup": SETUP.name, "real_ui_import": True,
+                    "new_profile_files": len(new_profiles), "database_row_created": database_created,
+                    "core_alive_seconds": 30, "core_pids_before": sorted(before),
+                    "core_pids": surviving, "proxy": proxy, "status": "passed"}
+        (OUT / f"g3-{n}.json").write_text(json.dumps(g3_state, indent=2), encoding="utf-8")
         country = exit_country(n)
-        verify_flag_country(n, country["country_code"])
-        results["rounds"].append({"round": n, "core_pids": sorted(before), "proxy": proxy, "policy_groups": groups_count, "screenshot": f"connected-{n}.png", "status": "passed"})
+        matched_flag = verify_flag_country(n, country["country_code"])
+        image = snap(f"connected-{n}.png")
+        validate_g4(OUT / f"connected-{n}.png", True, n >= 3, matched_flag["bounds"])
+        results["rounds"].append({"round": n, "theme": "dark" if n >= 3 else "light",
+                    "core_pids": surviving, "proxy": proxy, "policy_groups": groups_count,
+                    "idle": f"idle-{n}.png", "screenshot": f"connected-{n}.png",
+                    "g3": f"g3-{n}.json", "idle_g4": f"idle-{n}-g4.json",
+                    "running_g4": f"connected-{n}-g4.json", "country": country["country_code"],
+                    "node_selection": selection_metadata, "status": "passed"})
+        print(f"round {n} passed: theme={'dark' if n >= 3 else 'light'}, exit_country={country['country_code']}")
     except Exception as exc:
+        withheld = 0
+        for prefix in ("idle", "connected"):
+            for image_path in OUT.glob(f"{prefix}-{n}*.png"):
+                try:
+                    image_path.unlink()
+                    withheld += 1
+                except OSError:
+                    pass
+        (OUT / f"failure-screenshot-{n}.json").write_text(json.dumps({
+            "omitted": True, "withheld_files": withheld,
+            "reason": "failure screen may contain subscription URLs or non-evidence node text",
+            "alternative": "fixed-signature UIA/OCR, profile/database, process, and pixel JSON diagnostics",
+        }, indent=2), encoding="utf-8")
         capture_import_diagnostics(n, (USER_APPDATA, USER_LOCALAPPDATA, TEMP_DIR))
         core = next(install_dir.rglob("FlClashCore.exe"), None)
         if core is not None:
             try: direct_legacy_probe(core, n)
-            except Exception as probe_exc: (OUT / f"direct-legacy-{n}-error.txt").write_text(type(probe_exc).__name__ + ": " + str(probe_exc), encoding="utf-8")
-        (OUT / f"failure-screenshot-{n}.json").write_text(json.dumps({
-            "omitted": True,
-            "reason": "failure screen may contain subscription URLs or non-evidence node text",
-            "alternative": "fixed-signature UIA/OCR, profile/database, process, and pixel JSON diagnostics",
-        }, indent=2), encoding="utf-8")
+            except Exception as probe_exc: (OUT / f"direct-legacy-{n}-error.json").write_text(json.dumps({"error": safe_error(probe_exc)}), encoding="utf-8")
         state = {"round": n, "error": safe_error(exc), "error_type": type(exc).__name__, "processes": []}
-        for q in psutil.process_iter(["name", "pid", "cmdline"]):
+        for q in psutil.process_iter(["name", "pid"]):
             name = q.info.get("name") or ""
-            if any(x in name.lower() for x in ("wonderx", "flclash", "helper")):
-                state["processes"].append({"name": name, "pid": q.info.get("pid")})
+            lowered = name.lower()
+            process_class = next((kind for kind, token in (("application", "wonderx"), ("core", "flclash"), ("helper", "helper")) if token in lowered), None)
+            if process_class:
+                state["processes"].append({"class": process_class, "pid": q.info.get("pid")})
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         appdata = USER_APPDATA
         log_diagnostics = []
@@ -877,7 +1156,7 @@ def one_round(n):
                     log_diagnostics.append(row)
         state["appdata_log_diagnostics"] = log_diagnostics
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-        raise
+        raise RuntimeError(safe_error(exc)) from None
     finally:
         try: clear_clipboard()
         except Exception: pass
@@ -905,9 +1184,24 @@ def set_dark(dark):
         subprocess.run(["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", name, "/t", "REG_DWORD", "/d", v, "/f"], capture_output=True, check=False)
 
 # Rounds 1-2 light theme, rounds 3-4 Windows dark theme (Hark UI review needs both).
-for n in (1, 2, 3, 4):
-    set_dark(n >= 3)
-    one_round(n)
-set_dark(False)
+try:
+    for n in (1, 2, 3, 4):
+        set_dark(n >= 3)
+        one_round(n)
+    countries = [row["country"] for row in results["rounds"]]
+    (OUT / "exit-region-summary.json").write_text(json.dumps({
+        "round_count": len(countries), "countries": countries,
+        "distinct_country_count": len(set(countries)),
+    }, indent=2), encoding="utf-8")
+    if len(set(countries)) < 2:
+        raise RuntimeError("at least two distinct actual exit regions are required")
+except Exception as exc:
+    results["status"] = "failed"
+    results["error"] = safe_error(exc)
+    (OUT / "gates.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+    print(json.dumps({"status": "failed", "error": safe_error(exc)}))
+    sys.exit(1)
+finally:
+    set_dark(False)
 (OUT / "gates.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 print(json.dumps({"rounds": len(results["rounds"]), "status": "passed"}))
