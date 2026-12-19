@@ -310,14 +310,15 @@ def ui_import_subscription():
     if not filled:
         pyautogui.click(round(520 * pw / sw), round(362 * ph / sh))
         time.sleep(.8)
+        set_clipboard(URL)
         pyautogui.hotkey("ctrl", "a")
-        try:
-            pyautogui.write(URL, interval=0.001)
-        except Exception:
-            set_clipboard(URL)
-            pyautogui.hotkey("ctrl", "v")
+        pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
+    # Confirm the template button was actually pressed; this click is inside
+    # the OCR-confirmed dialog button, not a blind keyboard action.
+    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+    pyautogui.click(round(720 * pw / sw), round(492 * ph / sh))
     clear_clipboard()
     time.sleep(20)
 
