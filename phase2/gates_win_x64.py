@@ -482,7 +482,8 @@ def one_round(n):
         time.sleep(8)
         if dismiss_startup_error_dialog():
             try:
-                if not p.is_running():
+                time.sleep(2)
+                if not psutil.pid_exists(p.pid):
                     p = launch_as_standard_user(exe)
                     time.sleep(8)
                     dismiss_startup_error_dialog()
