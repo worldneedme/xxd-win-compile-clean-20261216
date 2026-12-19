@@ -628,6 +628,11 @@ def one_round(n):
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("UI-imported profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
+        try:
+            click_accessible("Dashboard", timeout=15)
+        except Exception:
+            click_text(r"^(Dashboard|仪表盘|主页)$", timeout=15)
+        time.sleep(2)
         idle = snap(f"idle-{n}.png")
         validate_g4(OUT / f"idle-{n}.png", False)
         # Start the app's own Concord core through the visible power control;
