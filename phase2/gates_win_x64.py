@@ -275,7 +275,8 @@ def ui_import_subscription():
     set_clipboard(URL)
     click_text(r"^(Profiles|配置文件|配置)$", timeout=25)
     time.sleep(1)
-    click_text(r"(Add profile|添加配置|添加订阅)", timeout=15)
+    # Tesseract often splits the empty-state button into "Add" + "profile".
+    click_text(r"^(Add profile|Add|profile|添加配置|添加订阅)$", timeout=15)
     time.sleep(.8)
     click_text(r"^(Link|URL|链接|订阅链接)$", timeout=15)
     time.sleep(.8)
