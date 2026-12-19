@@ -461,8 +461,8 @@ def one_round(n):
     finally:
         app_out.close(); app_err.close()
         if p is not None:
-        try: p.terminate()
-        except psutil.NoSuchProcess: pass
+            try: p.terminate()
+            except psutil.NoSuchProcess: pass
             try: p.wait(timeout=15)
             except subprocess.TimeoutExpired: p.kill()
         for prefix in ("app",):
