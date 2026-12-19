@@ -746,6 +746,15 @@ def one_round(n):
         except Exception: pass
         subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(install_dir)], capture_output=True, check=False)
 
-for n in (1, 2, 3, 4): one_round(n)
+def set_dark(dark):
+    v = "0" if dark else "1"
+    for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+        subprocess.run(["reg", "add", r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "/v", name, "/t", "REG_DWORD", "/d", v, "/f"], capture_output=True, check=False)
+
+# Rounds 1-2 light theme, rounds 3-4 Windows dark theme (Hark UI review needs both).
+for n in (1, 2, 3, 4):
+    set_dark(n >= 3)
+    one_round(n)
+set_dark(False)
 (OUT / "gates.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 print(json.dumps({"rounds": len(results["rounds"]), "status": "passed"}))
