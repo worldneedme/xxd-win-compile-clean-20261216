@@ -209,6 +209,7 @@ jobs:
         run: |
           set -euo pipefail
           git checkout -q --detach "$BASE_SHA"
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml lib/common/package.dart | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python tools/phase3/bump_version.py
@@ -226,6 +227,7 @@ jobs:
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
           test -s "$(find dist -name '*windows-amd64-setup.exe' -print -quit)"
           core=$(find build -type f -name FlClashCore.exe -print -quit); test -s "$core"; strings "$core" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"; ! grep -Eiq 'mihomo|metacubex/mihomo|runtime.goexit' "$RUNNER_TEMP/concord.strings"; if command -v go >/dev/null 2>&1; then ! go version -m "$core"; fi
+          appso=$(find build -type f -path '*/data/app.so' -print -quit); test -s "$appso"; appsha=$(sha256sum "$appso" | awk '{print $1}'); test "$appsha" != 'e8b021d7a887b1a3e72271feab6ab1574d6226d793f9c6c929714362c2dbcab7'; flag=$(find build -type f -path '*/data/flutter_assets/assets/images/flags/US.svg' -print -quit); test -s "$flag"; printf 'UI_APP_SO_SHA=%s\nUI_FLAG=%s\n' "$appsha" "$flag" | tee dist/UI-HARD-GATE.txt
           sha256sum dist/* | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
@@ -252,7 +254,7 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal
           rustup target add aarch64-pc-windows-msvc --toolchain 1.100.0
           git checkout -q --detach "$BASE_SHA"
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/views/dashboard/widgets/current_outbound.dart | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python tools/phase3/bump_version.py
@@ -275,7 +277,7 @@ jobs:
           cp "$PWD/concord/target/aarch64-pc-windows-msvc/release/concord.exe" concord/target/release/concord.exe
           export WONDERX_CONCORD_BINARY="$PWD/concord/target/release/concord.exe"
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
-          mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; sha256sum "$setup" "$zip" | tee dist/SHA256SUMS.txt
+          mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; appso=$(find build -type f -path '*/data/app.so' -print -quit); test -s "$appso"; appsha=$(sha256sum "$appso" | awk '{print $1}'); test "$appsha" != 'e8b021d7a887b1a3e72271feab6ab1574d6226d793f9c6c929714362c2dbcab7'; flag=$(find build -type f -path '*/data/flutter_assets/assets/images/flags/US.svg' -print -quit); test -s "$flag"; printf 'UI_APP_SO_SHA=%s\nUI_FLAG=%s\n' "$appsha" "$flag" | tee dist/UI-HARD-GATE.txt; sha256sum "$setup" "$zip" | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with: {name: phase3-concord-windows-arm64, path: dist/}
   report:
