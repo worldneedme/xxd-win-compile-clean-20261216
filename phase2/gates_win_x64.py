@@ -77,6 +77,12 @@ def launch_admin_interactive(exe):
 
 def launch_restricted_interactive(exe):
     """Use the same user's interactive desktop with a restricted token."""
+    # A previous round can leave the single-instance UI alive for a short
+    # period after terminate().  Reuse that same interactive process instead
+    # of treating the single-instance launcher's successful no-op as failure.
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        if (proc.info.get("name") or "").lower() == "wonderx-v1.exe":
+            return proc
     before = {p.pid for p in psutil.process_iter(["pid", "name"])}
     subprocess.Popen(["runas", "/trustlevel:0x20000", str(exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 20
@@ -106,6 +112,9 @@ def launch_restricted_interactive(exe):
     # record that the restricted-token probe was unavailable.
     fallback = OUT / "restricted-launch-fallback.txt"
     fallback.write_text("runas restricted token unavailable; direct same-user interactive fallback\n", encoding="utf-8")
+    for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+        if (proc.info.get("name") or "").lower() == "wonderx-v1.exe":
+            return proc
     before = {p.pid for p in psutil.process_iter(["pid", "name"])}
     p = subprocess.Popen([str(exe)], cwd=str(exe.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 20
