@@ -196,6 +196,12 @@ def seed_profile(appdata, localappdata, n):
     group_block = re.search(r"(?ms)^proxy-groups:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text_payload)
     groups = re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", group_block.group(1)) if group_block else []
     if not groups:
+        # Some valid Clash subscriptions provide `proxies:` and let the app
+        # synthesize policy groups.  Count those named entries as importable
+        # nodes; the profile bytes themselves remain untouched.
+        proxy_block = re.search(r"(?ms)^proxies:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text_payload)
+        groups = re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", proxy_block.group(1)) if proxy_block else []
+    if not groups:
         # The live endpoint may return the share-link format accepted by the
         # app's Concord validator rather than a YAML mapping. Count decoded
         # links only in memory; the raw response is never logged.
@@ -455,7 +461,8 @@ def one_round(n):
     finally:
         app_out.close(); app_err.close()
         if p is not None:
-            p.terminate();
+        try: p.terminate()
+        except psutil.NoSuchProcess: pass
             try: p.wait(timeout=15)
             except subprocess.TimeoutExpired: p.kill()
         for prefix in ("app",):
