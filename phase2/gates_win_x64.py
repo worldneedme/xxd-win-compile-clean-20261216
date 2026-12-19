@@ -57,42 +57,29 @@ if not URL.startswith("https://"): raise SystemExit("subscription secret missing
 _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
-GATES_USER = "wonderx-gates-user"
-GATES_PASSWORD = None
-USER_APPDATA = None
-USER_LOCALAPPDATA = None
+USER_APPDATA = Path(os.environ.get("APPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Roaming"))
+USER_LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Local"))
 
-def ensure_standard_user():
-    global GATES_PASSWORD, USER_APPDATA, USER_LOCALAPPDATA
-    GATES_PASSWORD = "Wg!" + secrets.token_urlsafe(18)
-    # Hosted Windows images normally run the workflow account as Administrator;
-    # create a disposable ordinary Users account for the actual UI/core run.
-    subprocess.run(["net", "user", GATES_USER, GATES_PASSWORD, "/add", "/y"], check=True, capture_output=True)
-    # `net user /add` creates a non-administrator account with the default
-    # Users-group membership.  Do not hard-code the localized group name
-    # (Hosted Windows images may expose it as a non-English name).
-    drive = os.environ.get("SystemDrive", "C:")
-    profile = Path(drive) / "Users" / GATES_USER
-    USER_APPDATA = profile / "AppData" / "Roaming"
-    USER_LOCALAPPDATA = profile / "AppData" / "Local"
+def launch_admin_interactive(exe):
+    """Launch directly on the runner's existing administrator desktop."""
+    p = subprocess.Popen([str(exe)], cwd=str(exe.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return psutil.Process(p.pid)
 
-def launch_as_standard_user(exe):
-    """Launch in the interactive desktop as the disposable non-admin user."""
-    class SI(ctypes.Structure):
-        _fields_ = [("cb", ctypes.c_ulong), ("lpReserved", ctypes.c_wchar_p), ("lpDesktop", ctypes.c_wchar_p), ("lpTitle", ctypes.c_wchar_p), ("dwX", ctypes.c_ulong), ("dwY", ctypes.c_ulong), ("dwXSize", ctypes.c_ulong), ("dwYSize", ctypes.c_ulong), ("dwXCountChars", ctypes.c_ulong), ("dwYCountChars", ctypes.c_ulong), ("dwFillAttribute", ctypes.c_ulong), ("dwFlags", ctypes.c_ulong), ("wShowWindow", ctypes.c_ushort), ("cbReserved2", ctypes.c_ushort), ("lpReserved2", ctypes.c_void_p), ("hStdInput", ctypes.c_void_p), ("hStdOutput", ctypes.c_void_p), ("hStdError", ctypes.c_void_p)]
-    class PI(ctypes.Structure):
-        _fields_ = [("hProcess", ctypes.c_void_p), ("hThread", ctypes.c_void_p), ("dwProcessId", ctypes.c_ulong), ("dwThreadId", ctypes.c_ulong)]
-    si, pi = SI(), PI(); si.cb = ctypes.sizeof(si); si.lpDesktop = r"winsta0\default"
-    cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(exe)]))
-    fn = ctypes.windll.advapi32.CreateProcessWithLogonW
-    fn.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(SI), ctypes.POINTER(PI)]
-    fn.restype = ctypes.c_bool
-    # NULL current-directory avoids localized/late-created profile path
-    # failures on Hosted Windows; the executable path remains absolute.
-    if not fn(GATES_USER, ".", GATES_PASSWORD, 1, None, cmd, 0, None, None, ctypes.byref(si), ctypes.byref(pi)):
-        raise ctypes.WinError()
-    ctypes.windll.kernel32.CloseHandle(pi.hThread); ctypes.windll.kernel32.CloseHandle(pi.hProcess)
-    return psutil.Process(pi.dwProcessId)
+def launch_restricted_interactive(exe):
+    """Use the same user's interactive desktop with a restricted token."""
+    before = {p.pid for p in psutil.process_iter(["pid", "name"])}
+    subprocess.Popen(["runas", "/trustlevel:0x20000", str(exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            if proc.pid in before or (proc.info.get("name") or "").lower() != "wonderx-v1.exe":
+                continue
+            return proc
+        time.sleep(.5)
+    raise RuntimeError("restricted interactive launch did not create WONDERX-V1.exe")
+
+def launch_ui(exe, restricted):
+    return launch_restricted_interactive(exe) if restricted else launch_admin_interactive(exe)
 
 def redacted_tree(roots, name, limit=12000):
     """Record only relative names and byte sizes; never read file contents."""
@@ -472,29 +459,27 @@ def start_direct_core(core, profile, n):
 def one_round(n):
     direct_core = None
     pipe_handle = None
-    # Install into the disposable user's profile so a normal user can load
-    # Flutter DLLs; RUNNER_TEMP is ACL'd for the workflow administrator.
-    install_dir = USER_LOCALAPPDATA / "WONDERX-Gates" / f"install-{n}"
+    install_dir = Path(os.environ["RUNNER_TEMP"]) / f"gates-install-{n}"
     install_dir.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", f"/DIR={install_dir}"], check=True, timeout=180)
-    subprocess.run(["icacls", str(install_dir), "/grant", f"{GATES_USER}:(OI)(CI)F", "/T"], capture_output=True, check=False)
     exe = install_dir / "WONDERX-V1.exe"
     if not exe.exists():
         exe = next(install_dir.rglob("WONDERX-V1.exe"))
     app_out = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stdout.log", "w", encoding="utf-8")
     app_err = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stderr.log", "w", encoding="utf-8")
-    p = launch_as_standard_user(exe)
+    restricted = n == 2
+    p = launch_ui(exe, restricted)
     try:
         time.sleep(8)
         if dismiss_startup_error_dialog():
             try:
                 time.sleep(2)
                 if not psutil.pid_exists(p.pid):
-                    p = launch_as_standard_user(exe)
+                    p = launch_ui(exe, restricted)
                     time.sleep(8)
                     dismiss_startup_error_dialog()
             except psutil.NoSuchProcess:
-                p = launch_as_standard_user(exe)
+                p = launch_ui(exe, restricted)
                 time.sleep(8)
                 dismiss_startup_error_dialog()
         # Record runtime scheme registration for the Rust-layer audit, then
@@ -510,7 +495,7 @@ def one_round(n):
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
-        p = launch_as_standard_user(exe)
+        p = launch_ui(exe, restricted)
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("seeded profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
@@ -583,10 +568,6 @@ def one_round(n):
         except Exception: pass
         subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(install_dir)], capture_output=True, check=False)
 
-ensure_standard_user()
-try:
-    for n in (1, 2, 3, 4): one_round(n)
-finally:
-    subprocess.run(["net", "user", GATES_USER, "/delete"], capture_output=True, check=False)
+for n in (1, 2, 3, 4): one_round(n)
 (OUT / "gates.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 print(json.dumps({"rounds": len(results["rounds"]), "status": "passed"}))
