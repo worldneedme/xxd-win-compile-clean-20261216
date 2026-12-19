@@ -86,6 +86,20 @@ def launch_restricted_interactive(exe):
                 continue
             return proc
         time.sleep(.5)
+    # Some hosted images do not accept an executable with spaces as the
+    # runas target; retry through the same user's interactive cmd/start path.
+    before = {p.pid for p in psutil.process_iter(["pid", "name"])}
+    subprocess.Popen(
+        ["runas", "/trustlevel:0x20000", "cmd.exe", "/c", "start", "", str(exe)],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    )
+    deadline = time.time() + 20
+    while time.time() < deadline:
+        for proc in psutil.process_iter(["pid", "name", "cmdline"]):
+            if proc.pid in before or (proc.info.get("name") or "").lower() != "wonderx-v1.exe":
+                continue
+            return proc
+        time.sleep(.5)
     raise RuntimeError("restricted interactive launch did not create WONDERX-V1.exe")
 
 def launch_ui(exe, restricted):
