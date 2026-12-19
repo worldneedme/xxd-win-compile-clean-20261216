@@ -390,6 +390,17 @@ def dismiss_startup_error_dialog():
     """Dismiss only the detected Windows loader dialog; never blind-press keys."""
     end = time.time() + 8
     while time.time() < end:
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.restype = ctypes.c_void_p
+        user32.FindWindowExW.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
+        hwnd = user32.FindWindowW(None, "WONDERX-V1.exe - Application Error")
+        if hwnd:
+            button = user32.FindWindowExW(hwnd, None, "Button", "OK")
+            if button:
+                user32.SendMessageW(button, 0x00F5, 0, 0)  # BM_CLICK
+                time.sleep(2)
+                return True
         words = {x[0] for x in ocr()}
         if "application" in words and "error" in words:
             for text, x, y, w, h in ocr():
