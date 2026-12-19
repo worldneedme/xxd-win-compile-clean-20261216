@@ -294,7 +294,24 @@ def ui_import_subscription():
         pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
     sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
     pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
-    pyautogui.hotkey("ctrl", "v")
+    filled = False
+    try:
+        for win in Desktop(backend="uia").windows():
+            if (win.window_text() or "").lower() != "v1":
+                continue
+            for edit in win.descendants(control_type="Edit"):
+                try:
+                    edit.click_input(); edit.set_edit_text(URL); filled = True; break
+                except Exception:
+                    pass
+            if filled: break
+    except Exception:
+        pass
+    if not filled:
+        pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
+        time.sleep(.8)
+        pyautogui.hotkey("ctrl", "a")
+        pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
     clear_clipboard()
