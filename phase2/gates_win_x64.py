@@ -340,6 +340,11 @@ def ui_import_subscription():
     time.sleep(20)
 
 def click_add_profile_button():
+    try:
+        click_accessible("Add profile", timeout=3)
+        return
+    except Exception:
+        pass
     end = time.time() + 15
     while time.time() < end:
         for s, x, y, w, h in ocr():
