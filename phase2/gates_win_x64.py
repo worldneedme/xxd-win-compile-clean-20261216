@@ -248,6 +248,54 @@ def seed_profile(appdata, localappdata, n):
     prefs.write_text(json.dumps(pref_map, separators=(",", ":")), encoding="utf-8")
     return profile_path, len(groups)
 
+def subscription_diagnostic(n):
+    """Fetch only diagnostic metadata; never print or persist URL/payload."""
+    ua = "WONDERX-V1/0.9.6 (2026-12-19; windows) flclash-x nowhere/1"
+    attempts = []
+    for attempt in range(1, 4):
+        row = {"attempt": attempt}
+        req = urllib.request.Request(URL, headers={"User-Agent": ua, "Accept": "application/yaml,text/yaml,*/*"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as response:
+                payload = response.read()
+                row.update({"status": int(response.status), "content_type": (response.headers.get("Content-Type") or "").split(";")[0], "bytes": len(payload)})
+                text_payload = payload.decode("utf-8-sig", errors="replace")
+                keys = []
+                for line in text_payload.splitlines()[:3]:
+                    line = line.strip()
+                    if ":" in line and not line.startswith(("-", "#")):
+                        key = line.split(":", 1)[0].strip()
+                        if re.fullmatch(r"[A-Za-z0-9_-]+", key): keys.append(key)
+                row["top_keys"] = keys
+                if int(response.status) == 200 and len(payload) >= 32:
+                    row["usable"] = True
+                    attempts.append(row)
+                    break
+        except urllib.error.HTTPError as exc:
+            row.update({"status": int(exc.code), "content_type": (exc.headers.get("Content-Type") or "").split(";")[0], "bytes": 0})
+        except Exception as exc:
+            row.update({"error": type(exc).__name__})
+        attempts.append(row)
+        time.sleep(1.5)
+    (OUT / f"subscription-diagnostic-{n}.json").write_text(json.dumps({"user_agent": ua, "attempts": attempts}, indent=2), encoding="utf-8")
+    if not any(x.get("usable") for x in attempts):
+        raise RuntimeError("subscription diagnostic did not obtain HTTP 200 payload")
+
+def ui_import_subscription():
+    """Use the ordinary user's visible Profiles UI; URL enters only clipboard."""
+    set_clipboard(URL)
+    click_text(r"^(Profiles|配置文件|配置)$", timeout=25)
+    time.sleep(1)
+    click_text(r"(Add profile|添加配置|添加订阅)", timeout=15)
+    time.sleep(.8)
+    click_text(r"^(Link|URL|链接|订阅链接)$", timeout=15)
+    time.sleep(.8)
+    pyautogui.hotkey("ctrl", "v")
+    time.sleep(.4)
+    click_text(r"^(Confirm|Import|确定|导入)$", timeout=20)
+    clear_clipboard()
+    time.sleep(20)
+
 def wait_for_scheme(timeout=25):
     end = time.time() + timeout
     last = scheme_check()
@@ -405,10 +453,10 @@ def one_round(n):
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
         appdata = USER_APPDATA
         localappdata = USER_LOCALAPPDATA
-        p.terminate()
-        try: p.wait(timeout=15)
-        except subprocess.TimeoutExpired: p.kill()
-        profile, groups_count = seed_profile(appdata, localappdata, n)
+        subscription_diagnostic(n)
+        ui_import_subscription()
+        profile = find_imported_profile((appdata, localappdata))
+        groups_count = 1 if profile is not None else 0
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
