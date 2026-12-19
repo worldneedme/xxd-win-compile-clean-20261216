@@ -1,10 +1,5 @@
 name: Win x64 Official UI Port Evidence
-on:
-  workflow_dispatch:
-    inputs:
-      source_run:
-        required: true
-        type: string
+on: workflow_dispatch
 permissions: {actions: read, contents: read}
 jobs:
   evidence:
@@ -17,7 +12,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
-          run-id: ${{ inputs.source_run }}
+          run-id: 50514602149
           name: phase3-concord-windows-amd64
           path: v1
       - name: Download official FlClash 0.9.6 setup
@@ -45,6 +40,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ui-official-port-${{ inputs.source_run }}
+          name: ui-official-port-50514602149
           path: evidence/ui-official-port
           retention-days: 14
