@@ -287,6 +287,11 @@ def ui_import_subscription():
             sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
             pyautogui.click(round((x + max(w + 180, 220)) * pw / sw), round((y + h // 2) * ph / sh))
             break
+    else:
+        # Stable fallback for the fixed 1024x768 hosted dialog template:
+        # click the editable center of the Link row, not its label.
+        sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+        pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
     pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
