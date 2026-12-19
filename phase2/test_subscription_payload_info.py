@@ -7,7 +7,7 @@ from pathlib import Path
 
 source = Path(__file__).with_name("gates_win_x64.py").read_text(encoding="utf-8")
 tree = ast.parse(source, filename="gates_win_x64.py")
-names = {"_named_yaml_entries", "subscription_payload_info"}
+names = {"_named_yaml_entries", "subscription_payload_info", "safe_error"}
 functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
 assert {node.name for node in functions} == names
 namespace = {"base64": base64, "binascii": binascii, "re": re}
@@ -64,3 +64,19 @@ for name, payload, usable, fmt, entries in cases:
     if actual != expected:
         raise AssertionError(f"{name}: expected {expected}, got {actual}; metadata={row}")
 print(f"subscription classifier: {len(cases)} hosted cases passed")
+
+safe_error = namespace["safe_error"]
+assert safe_error(RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")) == "G4 "
+assert safe_error(RuntimeError("https://invalid.example/secret node-name")) == "RuntimeError"
+for forbidden in (
+    'f"import-popup-ocr-{n}.txt"',
+    'f"failure-{n}.png"',
+    'f"{prefix}-{n}.{stream}.log"',
+    '"cmdline": redact_value',
+    "dst.write_bytes(raw)",
+    "app_out = open(",
+):
+    assert forbidden not in source, f"raw-evidence regression: {forbidden}"
+assert "screenshot withheld because OCR contains URL text" in source
+assert "try: clear_clipboard()" in source
+print("evidence redaction regression checks passed")

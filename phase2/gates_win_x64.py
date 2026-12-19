@@ -1,4 +1,4 @@
-"""Win11 x64 G3/G4 harness.  It never prints the subscription value."""
+"""Windows G3/G4 harness. It never prints or persists the subscription value."""
 import base64, binascii, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
@@ -39,9 +39,10 @@ def direct_legacy_probe(core, n):
             base = str(Path(td) / "blank.yaml"); Path(base).write_text("{}", encoding="utf-8")
             for method, args in [("core.init", {"home-dir": td, "version": 0}), ("config.setup", {"base": {"path": base, "overlay": "{}"}, "selected-map": {}, "options": {}})]:
                 result["stages"].append(method)
-                result[method] = call(method, args)
+                response = call(method, args)
+                result[method] = {"top_keys": sorted(response) if isinstance(response, dict) else []}
     except Exception as exc:
-        result["error"] = type(exc).__name__ + ": " + str(exc)
+        result["error"] = safe_error(exc)
     finally:
         if timeout_timer is not None: timeout_timer.cancel()
         try: win32file.CloseHandle(h)
@@ -130,7 +131,7 @@ def launch_ui(exe, restricted):
     return launch_restricted_interactive(exe) if restricted else launch_admin_interactive(exe)
 
 def redacted_tree(roots, name, limit=12000):
-    """Record only relative names and byte sizes; never read file contents."""
+    """Record hashed relative paths and byte sizes; never read file contents."""
     rows = []
     skip = {"node_modules", ".git", "target", "Cache", "Caches", "CrashDumps"}
     for label, root in roots:
@@ -142,7 +143,8 @@ def redacted_tree(roots, name, limit=12000):
             for fn in files:
                 p = Path(base) / fn
                 try:
-                    rows.append({"root": label, "path": str(p.relative_to(root)), "size": p.stat().st_size})
+                    relative = str(p.relative_to(root))
+                    rows.append({"root": label, "path_sha256": hashlib.sha256(relative.encode("utf-8")).hexdigest(), "size": p.stat().st_size})
                 except (OSError, ValueError):
                     pass
                 if len(rows) >= limit:
@@ -217,6 +219,39 @@ def redact_value(value):
     if isinstance(value, list): return [redact_value(v) for v in value]
     if isinstance(value, dict): return {k: redact_value(v) for k, v in value.items()}
     return value
+
+FIXED_SIGNATURES = {
+    "add_profile": ("add profile", "添加配置", "添加订阅"),
+    "yaml_or_mapping_error": ("yaml", "mapping", "映射", "格式错误"),
+    "http_404": ("404", "not found"),
+    "http_401_403": ("401", "403", "unauthorized", "forbidden", "access denied"),
+    "cloudflare": ("cloudflare", "just a moment", "attention required"),
+    "expiry": ("expired", "expiry", "已过期", "到期"),
+    "import_error": ("import failed", "import error", "导入失败", "exception"),
+    "application_error": ("application error", "应用程序错误"),
+}
+
+def fixed_signatures(text):
+    lowered = text.lower()
+    return [name for name, tokens in FIXED_SIGNATURES.items() if any(token.lower() in lowered for token in tokens)]
+
+def safe_error(exc):
+    """Keep known fixed harness errors; never persist arbitrary exception text."""
+    message = str(exc)
+    prefixes = (
+        "subscription diagnostic", "UI import", "UI-imported", "G4 ",
+        "proxy curl", "could not verify actual exit country", "CountryFlag ",
+        "FlClashCore.exe", "setup default", "interactive fallback", "OCR ",
+        "accessible target", "ocr target", "screenshot",
+    )
+    return next((prefix for prefix in prefixes if message.startswith(prefix)), type(exc).__name__)
+
+def file_signature(path):
+    try:
+        raw = Path(path).read_bytes()
+        return {"bytes": len(raw), "signatures": fixed_signatures(raw.decode("utf-8", "ignore"))}
+    except OSError as exc:
+        return {"error": type(exc).__name__}
 
 def _named_yaml_entries(text, key):
     """Count entries without retaining or reporting names/node contents."""
@@ -303,7 +338,7 @@ def subscription_diagnostic(n):
         raise RuntimeError("subscription diagnostic did not obtain an importable HTTP 200 payload")
 
 def ui_import_subscription():
-    """Use the ordinary user's visible Profiles UI; URL enters only clipboard."""
+    """Use the visible Profiles UI; URL never enters argv or evidence."""
     set_clipboard(URL)
     click_text(r"^(Profiles|配置文件|配置)$", timeout=25)
     time.sleep(1)
@@ -426,44 +461,58 @@ def profile_database_state(roots):
 
 def snap(name):
     im = ImageGrab.grab(all_screens=True)
+    if name.startswith(("idle-", "connected-")):
+        try:
+            texts = [c.window_text() or "" for win in Desktop(backend="uia").windows() for c in win.descendants()]
+            if any(URL and URL in text for text in texts):
+                raise RuntimeError("screenshot withheld because UIA contains subscription text")
+        except RuntimeError:
+            raise
+        except Exception:
+            pass
+        ocr_text = pytesseract.image_to_string(im, config="--psm 11")
+        if re.search(r"https?://", ocr_text, re.I):
+            raise RuntimeError("screenshot withheld because OCR contains URL text")
     im.save(OUT / name)
     return im
 
 def capture_import_diagnostics(n, roots):
-    """Capture popup text, profile paths, and ACLs without subscription data."""
-    def redact(s):
-        return re.sub(r"https?://[^\s\"'<>]+", "<URL-REDACTED>", s)
+    """Record counts/fixed signatures only; never persist UI text or node names."""
     rows = []
     try:
         for win in Desktop(backend="uia").windows():
-            title = redact(win.window_text() or "")
-            texts = [redact(c.window_text() or "") for c in win.descendants() if c.window_text()]
-            if title or texts:
-                rows.append({"title": title, "texts": texts[:80]})
+            texts = [c.window_text() or "" for c in win.descendants() if c.window_text()]
+            if texts:
+                rows.append({"text_count": len(texts), "signatures": fixed_signatures("\n".join(texts))})
     except Exception as exc:
         rows.append({"uia_error": type(exc).__name__})
     (OUT / f"import-popup-uia-{n}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    ocr_state = {"captured": False, "signatures": []}
     try:
         im = ImageGrab.grab(all_screens=False)
         crop = im.crop((max(0, im.width // 4), max(0, im.height // 5), min(im.width, im.width * 3 // 4), min(im.height, im.height * 4 // 5)))
-        text = redact(pytesseract.image_to_string(crop, config="--psm 11"))
-        (OUT / f"import-popup-ocr-{n}.txt").write_text(text, encoding="utf-8")
-    except Exception:
-        pass
-    paths = []
+        text = pytesseract.image_to_string(crop, config="--psm 11")
+        ocr_state = {"captured": True, "text_characters": len(text), "signatures": fixed_signatures(text)}
+    except Exception as exc:
+        ocr_state["error"] = type(exc).__name__
+    (OUT / f"import-popup-ocr-{n}.json").write_text(json.dumps(ocr_state, indent=2), encoding="utf-8")
+    acl = []
     for root in roots:
         root = Path(root)
         if not root.exists(): continue
         for p in root.rglob("*"):
-            if p.is_dir() and p.name.lower() in {"profiles", "imports-temp"}:
-                paths.append(str(p))
-    acl = {}
-    for p in paths[:40]:
-        try:
-            q = subprocess.run(["icacls", p], text=True, capture_output=True, check=False)
-            acl[p] = redact(q.stdout)
-        except Exception as exc:
-            acl[p] = type(exc).__name__
+            if not p.is_dir() or p.name.lower() not in {"profiles", "imports-temp"}:
+                continue
+            row = {"path_sha256": hashlib.sha256(str(p).encode("utf-8")).hexdigest()}
+            try:
+                q = subprocess.run(["icacls", str(p)], text=True, capture_output=True, check=False)
+                row["acl_lines"] = len(q.stdout.splitlines())
+                row["returncode"] = q.returncode
+            except Exception as exc:
+                row["error"] = type(exc).__name__
+            acl.append(row)
+            if len(acl) >= 40: break
+        if len(acl) >= 40: break
     (OUT / f"profile-acl-{n}.json").write_text(json.dumps(acl, indent=2), encoding="utf-8")
 
 def validate_g4(path, running):
@@ -726,8 +775,6 @@ def one_round(n):
         if exe: break
     if exe is None: raise RuntimeError("setup default path did not contain WONDERX-V1.exe")
     install_dir = exe.parent
-    app_out = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stdout.log", "w", encoding="utf-8")
-    app_err = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stderr.log", "w", encoding="utf-8")
     restricted = n == 2
     p = launch_ui(exe, restricted)
     try:
@@ -809,40 +856,36 @@ def one_round(n):
         if core is not None:
             try: direct_legacy_probe(core, n)
             except Exception as probe_exc: (OUT / f"direct-legacy-{n}-error.txt").write_text(type(probe_exc).__name__ + ": " + str(probe_exc), encoding="utf-8")
-        snap(f"failure-{n}.png")
-        state = {"round": n, "error": type(exc).__name__ + ": " + str(exc), "processes": []}
+        (OUT / f"failure-screenshot-{n}.json").write_text(json.dumps({
+            "omitted": True,
+            "reason": "failure screen may contain subscription URLs or non-evidence node text",
+            "alternative": "fixed-signature UIA/OCR, profile/database, process, and pixel JSON diagnostics",
+        }, indent=2), encoding="utf-8")
+        state = {"round": n, "error": safe_error(exc), "error_type": type(exc).__name__, "processes": []}
         for q in psutil.process_iter(["name", "pid", "cmdline"]):
             name = q.info.get("name") or ""
             if any(x in name.lower() for x in ("wonderx", "flclash", "helper")):
-                state["processes"].append({"name": name, "pid": q.info.get("pid"), "cmdline": redact_value(q.info.get("cmdline"))})
+                state["processes"].append({"name": name, "pid": q.info.get("pid")})
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         appdata = USER_APPDATA
-        copied = []
+        log_diagnostics = []
         if appdata.exists():
             for f in appdata.rglob("*"):
                 if f.is_file() and re.search(r"(log|stderr|stdout|core|helper|manifest)", f.name, re.I):
-                    dst = OUT / f"appdata-{n}-{len(copied)}-{f.name}"
-                    try:
-                        raw = re.sub(rb"https?://[^\s\"'<>]+", b"<URL-REDACTED>", f.read_bytes())
-                        dst.write_bytes(raw); copied.append(str(f))
-                    except OSError: pass
-        state["appdata_files"] = copied
+                    row = {"name_sha256": hashlib.sha256(f.name.encode("utf-8")).hexdigest()}
+                    row.update(file_signature(f))
+                    log_diagnostics.append(row)
+        state["appdata_log_diagnostics"] = log_diagnostics
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         raise
     finally:
-        app_out.close(); app_err.close()
+        try: clear_clipboard()
+        except Exception: pass
         if p is not None:
             try: p.terminate()
             except psutil.NoSuchProcess: pass
             try: p.wait(timeout=15)
             except subprocess.TimeoutExpired: p.kill()
-        for prefix in ("app",):
-            for stream in ("stdout", "stderr"):
-                src = Path(os.environ["RUNNER_TEMP"]) / f"{prefix}-{n}.{stream}.log"
-                dst = OUT / f"{prefix}-{n}.{stream}.log"
-                try:
-                    dst.write_bytes(re.sub(rb"https?://[^\s\"'<>]+", b"<URL-REDACTED>", src.read_bytes()))
-                except OSError: pass
         subprocess.run(["taskkill", "/IM", "FlClashCore.exe", "/F"], capture_output=True, check=False)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1-Helper.exe", "/F"], capture_output=True, check=False)
