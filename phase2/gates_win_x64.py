@@ -308,8 +308,9 @@ def ui_import_subscription():
     except Exception:
         pass
     if not filled:
-        pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
+        pyautogui.click(round(520 * pw / sw), round(362 * ph / sh))
         time.sleep(.8)
+        set_clipboard(URL)
         pyautogui.hotkey("ctrl", "a")
         pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
