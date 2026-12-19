@@ -53,6 +53,10 @@ def direct_legacy_probe(core, n):
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 SETUP = Path(sys.argv[1]).resolve()
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
+TEMP_DIR = Path(os.environ.get("RUNNER_TEMP", ".")) / "wonderx-temp"
+TEMP_DIR.mkdir(parents=True, exist_ok=True)
+os.environ["TEMP"] = str(TEMP_DIR)
+os.environ["TMP"] = str(TEMP_DIR)
 if not URL.startswith("https://"): raise SystemExit("subscription secret missing or not https")
 _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
