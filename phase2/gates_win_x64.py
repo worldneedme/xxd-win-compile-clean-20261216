@@ -371,6 +371,20 @@ def find_imported_profile(roots):
         return None
     return max(candidates, key=lambda f: f.stat().st_mtime)
 
+def profile_database_state(roots):
+    rows = []
+    for root in roots:
+        root = Path(root)
+        if not root.exists(): continue
+        for db in root.rglob("database.sqlite"):
+            try:
+                with sqlite3.connect(str(db), timeout=5) as conn:
+                    count = conn.execute("SELECT COUNT(*) FROM profiles").fetchone()[0]
+                rows.append({"db": str(db), "profiles": int(count)})
+            except Exception as exc:
+                rows.append({"db": str(db), "error": type(exc).__name__})
+    return rows
+
 def snap(name):
     im = ImageGrab.grab(all_screens=True)
     im.save(OUT / name)
@@ -595,6 +609,7 @@ def one_round(n):
         ui_import_subscription()
         profile = find_imported_profile((appdata, localappdata))
         if profile is None:
+            (OUT / f"profile-database-state-{n}.json").write_text(json.dumps(profile_database_state((appdata, localappdata)), indent=2), encoding="utf-8")
             capture_import_diagnostics(n, (appdata, localappdata, TEMP_DIR))
             raise RuntimeError("UI import did not create an app-owned profile")
         groups_count = 1
