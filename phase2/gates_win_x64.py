@@ -386,6 +386,20 @@ def click_text(*patterns, timeout=20):
         time.sleep(.5)
     raise RuntimeError("ocr target not found: " + ",".join(patterns))
 
+def dismiss_startup_error_dialog():
+    """Dismiss only the Windows loader dialog; never use blind keys for UI actions."""
+    end = time.time() + 8
+    while time.time() < end:
+        for win in Desktop(backend="uia").windows():
+            title = (win.window_text() or "").lower()
+            if "application error" not in title:
+                continue
+            for c in win.descendants():
+                if (c.window_text() or "").strip().lower() in {"ok", "确定"}:
+                    c.click_input(); time.sleep(2); return True
+        time.sleep(.4)
+    return False
+
 def click_power_button():
     """Click the dashboard power control without matching the refresh/restart text."""
     # Flutter's dashboard power control is the large blue circular control in
@@ -447,6 +461,7 @@ def one_round(n):
     p = launch_as_standard_user(exe)
     try:
         time.sleep(8)
+        dismiss_startup_error_dialog()
         # Record runtime scheme registration for the Rust-layer audit, then
         # stop the initialized app before seeding its real stores.
         schemes_before = wait_for_scheme()
