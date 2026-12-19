@@ -1,5 +1,5 @@
 """Win11 x64 G3/G4 harness.  It never prints the subscription value."""
-import base64, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
+import base64, binascii, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import psutil
@@ -218,72 +218,57 @@ def redact_value(value):
     if isinstance(value, dict): return {k: redact_value(v) for k, v in value.items()}
     return value
 
-def seed_profile(appdata, localappdata, n):
-    """Seed the same persisted stores used by the app's own URL importer.
+def _named_yaml_entries(text, key):
+    """Count entries without retaining or reporting names/node contents."""
+    block = re.search(r"(?ms)^" + re.escape(key) + r":\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text)
+    count = len(re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", block.group(1))) if block else 0
+    inline = re.search(r"(?m)^" + re.escape(key) + r":\s*(\[[^\r\n]*\])\s*$", text)
+    if inline:
+        count += len(re.findall(r"(?:^|[,{]\s*)name:\s*[^,}\r\n]+", inline.group(1)))
+    return count
 
-    The URL and downloaded bytes stay in memory/appdata only.  Nothing here
-    puts the URL in argv, logs, or evidence.
+def subscription_payload_info(payload):
+    """Validate importable content, independently of HTTP MIME labels.
+
+    Valid Clash YAML is sometimes served as text/html, so MIME type is not a
+    rejection criterion. An HTML error page with no proxies, groups, or
+    supported share links is never usable. Only counts and top-level key names
+    are returned; payload text, URLs, and node names are never returned.
     """
-    req = urllib.request.Request(URL, headers={"User-Agent": "WONDERX-V1/0.9.6"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        payload = response.read()
+    empty = {"usable": False, "importable_entries": 0, "top_keys": [], "format": "unknown"}
     if len(payload) < 32:
-        raise RuntimeError("subscription response was unexpectedly small")
-    text_payload = payload.decode("utf-8", errors="replace")
-    group_block = re.search(r"(?ms)^proxy-groups:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text_payload)
-    groups = re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", group_block.group(1)) if group_block else []
-    if not groups:
-        # Some valid Clash subscriptions provide `proxies:` and let the app
-        # synthesize policy groups.  Count those named entries as importable
-        # nodes; the profile bytes themselves remain untouched.
-        proxy_block = re.search(r"(?ms)^proxies:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text_payload)
-        groups = re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", proxy_block.group(1)) if proxy_block else []
-    if not groups:
-        # The live endpoint may return the share-link format accepted by the
-        # app's Concord validator rather than a YAML mapping. Count decoded
-        # links only in memory; the raw response is never logged.
+        return dict(empty, reason="payload_too_small")
+    try:
+        text = payload.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return dict(empty, reason="not_utf8")
+    keys = []
+    for line in text.splitlines()[:80]:
+        if not line or line[0].isspace() or line.startswith(("-", "#")) or ":" not in line:
+            continue
+        key = line.split(":", 1)[0].strip()
+        if re.fullmatch(r"[A-Za-z0-9_-]+", key):
+            keys.append(key)
+    candidates = [text]
+    compact = "".join(text.split())
+    if compact and re.fullmatch(r"[A-Za-z0-9+/]+={0,2}", compact):
         try:
-            decoded = base64.b64decode(text_payload + "=" * (-len(text_payload) % 4)).decode("utf-8", errors="ignore")
-            groups = [line for line in decoded.splitlines() if "://" in line]
-        except Exception:
-            groups = []
-    if not groups:
-        raise RuntimeError("subscription response contained no importable entries")
-    db = next((p for root in (appdata, localappdata) if root.exists() for p in root.rglob("database.sqlite")), None)
-    if db is None:
-        raise RuntimeError("app database was not created")
-    home = db.parent
-    profiles = home / "profiles"
-    profiles.mkdir(parents=True, exist_ok=True)
-    profile_id = 1900000000000000001 + n
-    profile_path = profiles / f"{profile_id}.yaml"
-    profile_path.write_bytes(payload)
-    with sqlite3.connect(str(db), timeout=20) as conn:
-        conn.execute(
-            "INSERT OR REPLACE INTO profiles "
-            "(id,type,label,url,extend_type,auto_update_duration_millis,auto_update,selected_map,unfold_set) "
-            "VALUES (?,?,?,?,?,?,?,?,?)",
-            (profile_id, "url", "seed", URL, "standard", 86400000, 1, "{}", "[]"),
-        )
-        conn.commit()
-    prefs = home / "shared_preferences.json"
-    pref_map = {}
-    if prefs.exists():
-        try:
-            pref_map = json.loads(prefs.read_text(encoding="utf-8"))
-        except Exception:
-            pref_map = {}
-    config = {"currentProfileId": profile_id}
-    old_config = pref_map.get("config")
-    if isinstance(old_config, str):
-        try:
-            config = json.loads(old_config)
-            config["currentProfileId"] = profile_id
-        except Exception:
+            decoded = base64.b64decode(compact + "=" * (-len(compact) % 4), validate=True).decode("utf-8-sig")
+            if decoded != text:
+                candidates.append(decoded)
+        except (binascii.Error, ValueError, UnicodeDecodeError):
             pass
-    pref_map["config"] = json.dumps(config, separators=(",", ":"))
-    prefs.write_text(json.dumps(pref_map, separators=(",", ":")), encoding="utf-8")
-    return profile_path, len(groups)
+    share_link = re.compile(r"(?i)^(?:ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic)://\S+$")
+    for candidate in candidates:
+        proxies = _named_yaml_entries(candidate, "proxies")
+        groups = _named_yaml_entries(candidate, "proxy-groups")
+        if proxies or groups:
+            return {"usable": True, "importable_entries": groups or proxies, "top_keys": keys,
+                    "format": "clash-yaml", "proxy_entries": proxies, "policy_group_entries": groups}
+        links = [line.strip() for line in candidate.splitlines() if share_link.fullmatch(line.strip())]
+        if links:
+            return {"usable": True, "importable_entries": len(links), "top_keys": keys, "format": "share-links"}
+    return dict(empty, top_keys=keys, reason="no_importable_entries")
 
 def subscription_diagnostic(n):
     """Fetch only diagnostic metadata; never print or persist URL/payload."""
@@ -296,27 +281,20 @@ def subscription_diagnostic(n):
             with urllib.request.urlopen(req, timeout=30) as response:
                 payload = response.read()
                 row.update({"status": int(response.status), "content_type": (response.headers.get("Content-Type") or "").split(";")[0], "bytes": len(payload)})
-                text_payload = payload.decode("utf-8-sig", errors="replace")
-                keys = []
-                for line in text_payload.splitlines()[:3]:
-                    line = line.strip()
-                    if ":" in line and not line.startswith(("-", "#")):
-                        key = line.split(":", 1)[0].strip()
-                        if re.fullmatch(r"[A-Za-z0-9_-]+", key): keys.append(key)
-                row["top_keys"] = keys
-                if int(response.status) == 200 and len(payload) >= 32:
-                    row["usable"] = True
+                row.update(subscription_payload_info(payload))
+                row["usable"] = int(response.status) == 200 and row["usable"]
+                if row["usable"]:
                     attempts.append(row)
                     break
         except urllib.error.HTTPError as exc:
-            row.update({"status": int(exc.code), "content_type": (exc.headers.get("Content-Type") or "").split(";")[0], "bytes": 0})
+            row.update({"status": int(exc.code), "content_type": (exc.headers.get("Content-Type") or "").split(";")[0], "bytes": 0, "usable": False})
         except Exception as exc:
-            row.update({"error": type(exc).__name__})
+            row.update({"error": type(exc).__name__, "usable": False})
         attempts.append(row)
         time.sleep(1.5)
     (OUT / f"subscription-diagnostic-{n}.json").write_text(json.dumps({"user_agent": ua, "attempts": attempts}, indent=2), encoding="utf-8")
     if not any(x.get("usable") for x in attempts):
-        raise RuntimeError("subscription diagnostic did not obtain HTTP 200 payload")
+        raise RuntimeError("subscription diagnostic did not obtain an importable HTTP 200 payload")
 
 def ui_import_subscription():
     """Use the ordinary user's visible Profiles UI; URL enters only clipboard."""
@@ -406,9 +384,9 @@ def wait_for_scheme(timeout=25):
         time.sleep(.5)
     return last
 
-def find_imported_profile(roots):
-    """Find the app-owned profile path; filenames are not assumed to contain 'profile'."""
-    candidates = []
+def imported_profile_paths(roots):
+    """Return app-owned profile paths without reading their contents."""
+    candidates = set()
     for root in roots:
         root = Path(root)
         if not root.exists():
@@ -416,8 +394,12 @@ def find_imported_profile(roots):
         for ext in ("*.yaml", "*.yml"):
             for f in root.rglob(ext):
                 if "profiles" in {part.lower() for part in f.parts}:
-                    try: candidates.append(f)
-                    except OSError: pass
+                    candidates.add(f)
+    return candidates
+
+def find_imported_profile(roots, candidates=None):
+    """Find the newest app-owned profile; filenames need no special marker."""
+    candidates = imported_profile_paths(roots) if candidates is None else set(candidates)
     if not candidates:
         return None
     return max(candidates, key=lambda f: f.stat().st_mtime)
@@ -479,7 +461,7 @@ def capture_import_diagnostics(n, roots):
     (OUT / f"profile-acl-{n}.json").write_text(json.dumps(acl, indent=2), encoding="utf-8")
 
 def validate_g4(path, running):
-    """Pixel/OCR gate over the dashboard status card and power control crop."""
+    """Pixel/OCR gate for the flag and official idle/running Bloom states."""
     from PIL import Image
     image = Image.open(path).convert("RGB")
     # The V1 dashboard is captured at the hosted 1280x800 layout. Keep the
@@ -488,33 +470,61 @@ def validate_g4(path, running):
     crop_path = OUT / (Path(path).stem + "-status-card.png")
     card.save(crop_path)
     text = pytesseract.image_to_string(card, config="--psm 11").lower()
-    if re.search(r"\b(?:us|cn)\b", text):
+    country_text = bool(re.search(r"\b(?:us|cn)\b", text))
+    if country_text:
         raise RuntimeError("G4 status card contains country text instead of flag image")
-    # Require a non-flat, approximately circular coloured flag region and a
-    # blue control with a bright vertical power stem. This rejects the old
-    # text badge and play/pause glyph without relying on a blind key press.
     pix = list(card.getdata())
     coloured = sum(1 for r, g, b in pix if max(r, g, b) - min(r, g, b) > 45 and max(r, g, b) > 90)
     if coloured < max(200, len(pix) // 80):
         raise RuntimeError("G4 status card has no visible circular flag image")
     button = image.crop((790, 170, min(image.width, 950), min(image.height, 330)))
+    button.save(OUT / (Path(path).stem + "-power-control.png"))
     bp = list(button.getdata())
-    blue = sum(1 for r, g, b in bp if b > 130 and b > r * 1.25 and b > g * 1.05)
-    if blue < 300:
-        raise RuntimeError("G4 power control is not blue")
-    # White vertical stem near the control centre; a triangular play glyph
-    # does not satisfy the narrow vertical-run requirement.
+    is_blue = lambda r, g, b: b > 130 and b > r * 1.25 and b > g * 1.05
+    blue = sum(1 for r, g, b in bp if is_blue(r, g, b))
+    primary_blue = sum(1 for r, g, b in bp if r < 100 and 70 < g < 190 and b > 180 and b > g * 1.15)
+    if blue < 300 or primary_blue < 80:
+        raise RuntimeError("G4 power control is not saturated theme blue")
     cx, cy = button.width // 2, button.height // 2
-    stem = 0
-    for x in range(max(0, cx - 10), min(button.width, cx + 11)):
-        run = 0
-        for y in range(max(0, cy - 45), min(button.height, cy + 5)):
+
+    def vertical_stem(predicate):
+        longest = 0
+        for x in range(max(0, cx - 10), min(button.width, cx + 11)):
+            run = 0
+            for y in range(max(0, cy - 45), min(button.height, cy + 8)):
+                run = run + 1 if predicate(*button.getpixel((x, y))) else 0
+                longest = max(longest, run)
+        return longest
+
+    neutral_center = 0
+    for dx in range(-20, 21):
+        for dy in range(-20, 21):
+            if dx * dx + dy * dy > 400:
+                continue
+            x, y = cx + dx, cy + dy
+            if not (0 <= x < button.width and 0 <= y < button.height):
+                continue
             r, g, b = button.getpixel((x, y))
-            run = run + 1 if min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30 else 0
-            stem = max(stem, run)
-    if stem < 8:
-        raise RuntimeError("G4 power control lacks the vertical power-symbol stem")
-    (OUT / (Path(path).stem + "-g4.json")).write_text(json.dumps({"running": running, "ocr_redacted": bool(re.search(r'\\b(?:us|cn)\\b', text)), "colored_pixels": coloured, "blue_pixels": blue, "power_stem_run": stem}, indent=2), encoding="utf-8")
+            # Light card centres are near-white; dark card centres are dark
+            # neutral grey. The saturated blue cookie/glyph is excluded.
+            if max(r, g, b) - min(r, g, b) < 45 and (min(r, g, b) > 170 or max(r, g, b) < 110):
+                neutral_center += 1
+    if running:
+        if neutral_center < 180:
+            raise RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")
+        stem = vertical_stem(is_blue)
+        if stem < 4:
+            raise RuntimeError("G4 running power glyph did not interpolate to blue")
+    else:
+        stem = vertical_stem(lambda r, g, b: min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30)
+        if stem < 4:
+            raise RuntimeError("G4 idle power control lacks the white vertical power-symbol stem")
+    (OUT / (Path(path).stem + "-g4.json")).write_text(json.dumps({
+        "running": running, "country_text_detected": country_text,
+        "colored_pixels": coloured, "blue_pixels": blue,
+        "primary_blue_pixels": primary_blue, "center_disc_neutral_pixels": neutral_center,
+        "power_stem_run": stem, "running_icon_blue": bool(running and stem >= 4),
+    }, indent=2), encoding="utf-8")
 
 def ocr():
     im = ImageGrab.grab(all_screens=False)
@@ -650,21 +660,36 @@ def one_round(n):
                 p = launch_ui(exe, restricted)
                 time.sleep(8)
                 dismiss_startup_error_dialog()
-        # Record runtime scheme registration for the Rust-layer audit, then
-        # stop the initialized app before seeding its real stores.
+        # Record runtime scheme registration, then use the visible Profiles
+        # UI to import a new app-owned profile (never seed the database).
         schemes_before = wait_for_scheme()
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
         appdata = USER_APPDATA
         localappdata = USER_LOCALAPPDATA
         subscription_diagnostic(n)
+        roots = (appdata, localappdata)
+        profiles_before = imported_profile_paths(roots)
+        database_before = profile_database_state(roots)
+        before_counts = {row["db"]: row.get("profiles", 0) for row in database_before if "db" in row}
         ui_import_subscription()
-        profile = find_imported_profile((appdata, localappdata))
-        if profile is None:
-            (OUT / f"profile-database-state-{n}.json").write_text(json.dumps(profile_database_state((appdata, localappdata)), indent=2), encoding="utf-8")
+        new_profiles = imported_profile_paths(roots) - profiles_before
+        database_after = profile_database_state(roots)
+        database_created = any(
+            row.get("profiles", 0) > before_counts.get(row.get("db"), 0)
+            for row in database_after
+        )
+        profile = find_imported_profile(roots, new_profiles)
+        import_state = {"new_profile_files": len(new_profiles), "database_row_created": database_created,
+                        "before": database_before, "after": database_after}
+        (OUT / f"profile-import-state-{n}.json").write_text(json.dumps(import_state, indent=2), encoding="utf-8")
+        if profile is None or not database_created:
             capture_import_diagnostics(n, (appdata, localappdata, TEMP_DIR))
-            raise RuntimeError("UI import did not create an app-owned profile")
-        groups_count = 1
-        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
+            raise RuntimeError("UI import did not create a new app-owned profile and database row")
+        profile_info = subscription_payload_info(profile.read_bytes())
+        if not profile_info["usable"]:
+            raise RuntimeError("UI-imported profile does not contain importable entries")
+        groups_count = profile_info["importable_entries"]
+        redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-import-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
         p = launch_ui(exe, restricted)

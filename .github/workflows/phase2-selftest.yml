@@ -1,0 +1,12 @@
+name: Phase2 harness self-test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  subscription-classifier:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run stdlib classifier cases
+        run: python3 phase2/test_subscription_payload_info.py

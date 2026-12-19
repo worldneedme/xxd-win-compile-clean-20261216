@@ -28,18 +28,18 @@ jobs:
           run-id: ${{ inputs.source_run }}
           name: phase3-concord-windows-amd64
           path: build
+      - name: Test subscription payload classifier
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python phase2/test_subscription_payload_info.py
       - name: Install harness dependencies
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           choco install tesseract --no-progress -y
           python -m pip install --disable-pip-version-check pyautogui pywinauto pytesseract pillow psutil
-      - name: Route canonical subscription host to origin
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Add-Content -Path "$env:SystemRoot\System32\drivers\etc\hosts" -Value "96.44.160.154 sub1.wonderx.link"
-      - name: Run three real setup.exe rounds
+      - name: Run four real setup.exe rounds
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
