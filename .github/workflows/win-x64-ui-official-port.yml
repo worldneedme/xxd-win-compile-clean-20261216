@@ -1,0 +1,50 @@
+name: Win x64 Official UI Port Evidence
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+permissions: {actions: read, contents: read}
+jobs:
+  evidence:
+    runs-on: windows-2025
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download V1 setup artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-windows-amd64
+          path: v1
+      - name: Download official FlClash 0.9.6 setup
+        shell: pwsh
+        env: {GH_TOKEN: ${{ github.token }}}
+        run: |
+          $ErrorActionPreference='Stop'
+          gh release download v0.9.6 -R concord-net/FlClash -p 'FlClash-0.9.6-windows-amd64-setup.exe' -D official
+          if (-not (Test-Path official/FlClash-0.9.6-windows-amd64-setup.exe)) { throw 'official setup missing' }
+      - name: Install screenshot tooling
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip install --disable-pip-version-check pywinauto pyautogui pillow psutil
+      - name: Install both packages and capture real UI states
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $v1=(Get-ChildItem v1 -Filter '*windows-amd64-setup.exe' | Select-Object -First 1).FullName
+          $off=(Resolve-Path official/FlClash-0.9.6-windows-amd64-setup.exe).Path
+          if (-not $v1) { throw 'V1 setup missing' }
+          Start-Process -FilePath $off -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          Start-Process -FilePath $v1 -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-' -Wait
+          python tools/win_ui_official_capture.py $off $v1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ui-official-port-${{ inputs.source_run }}
+          path: evidence/ui-official-port
+          retention-days: 14
