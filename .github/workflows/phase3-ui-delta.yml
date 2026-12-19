@@ -31,8 +31,8 @@ jobs:
           all_platforms = [
               {'platform': 'android', 'arch': 'arm64-v8a', 'os': 'ubuntu-24.04'},
               {'platform': 'android', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
-              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
-              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
+              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-13'},
+              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-14'},
               {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
@@ -79,10 +79,10 @@ jobs:
         run: |
           set -euo pipefail
           git rev-parse --verify HEAD >/dev/null
-          git diff --name-only "$BASE_SHA" -- lib | tee "$RUNNER_TEMP/lib-diff.txt"
-          if grep -vE '^(lib/common/package\.dart|lib/common/file\.dart|lib/common/path\.dart|lib/models/profile\.dart|lib/views/dashboard/widgets/current_outbound\.dart)$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
+          git diff --name-only "$BASE_SHA" -- lib pubspec.yaml assets/images/flags | tee "$RUNNER_TEMP/lib-diff.txt"
+          if grep -vE '^(lib/common/package\.dart|lib/common/file\.dart|lib/common/path\.dart|lib/models/profile\.dart|lib/views/dashboard/widgets/current_outbound\.dart|pubspec\.yaml|assets/images/flags/[A-Z]{2}\.svg)$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
           git checkout -q --detach "$BASE_SHA"
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python3 tools/phase3/bump_version.py
