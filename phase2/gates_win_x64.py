@@ -57,6 +57,7 @@ TEMP_DIR = Path(os.environ.get("RUNNER_TEMP", ".")) / "wonderx-temp"
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["TEMP"] = str(TEMP_DIR)
 os.environ["TMP"] = str(TEMP_DIR)
+subprocess.run(["icacls", str(TEMP_DIR), "/grant", "*S-1-1-0:(OI)(CI)F", "/T"], capture_output=True, check=False)
 if not URL.startswith("https://"): raise SystemExit("subscription secret missing or not https")
 _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
