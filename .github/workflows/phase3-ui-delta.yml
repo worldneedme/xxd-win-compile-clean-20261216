@@ -64,7 +64,7 @@ jobs:
           git diff --name-only "$BASE_SHA" -- lib | tee "$RUNNER_TEMP/lib-diff.txt"
           if grep -vE '^(lib/common/package\.dart|lib/views/dashboard/widgets/current_outbound\.dart)$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
           git checkout -q --detach "$BASE_SHA"
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python3 tools/phase3/bump_version.py
@@ -209,7 +209,7 @@ jobs:
         run: |
           set -euo pipefail
           git checkout -q --detach "$BASE_SHA"
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml lib/common/package.dart lib/common/file.dart lib/models/profile.dart | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python tools/phase3/bump_version.py
@@ -255,7 +255,7 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal
           rustup target add aarch64-pc-windows-msvc --toolchain 1.100.0
           git checkout -q --detach "$BASE_SHA"
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python tools/phase3/bump_version.py
