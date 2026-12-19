@@ -53,17 +53,22 @@ def direct_legacy_probe(core, n):
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 SETUP = Path(sys.argv[1]).resolve()
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
-TEMP_DIR = Path(os.environ.get("RUNNER_TEMP", ".")) / "wonderx-temp"
+USER_APPDATA = Path(os.environ.get("APPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Roaming"))
+USER_LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Local"))
+TEMP_DIR = USER_LOCALAPPDATA / "WONDERX V1" / "imports-temp"
 TEMP_DIR.mkdir(parents=True, exist_ok=True)
 os.environ["TEMP"] = str(TEMP_DIR)
 os.environ["TMP"] = str(TEMP_DIR)
-subprocess.run(["icacls", str(TEMP_DIR), "/grant", "*S-1-1-0:(OI)(CI)F", "/T"], capture_output=True, check=False)
+os.environ["TMPDIR"] = str(TEMP_DIR)
+try:
+    current_user = subprocess.check_output(["whoami"], text=True, stderr=subprocess.DEVNULL).strip()
+    subprocess.run(["icacls", str(TEMP_DIR), "/inheritance:e", "/grant", f"{current_user}:(OI)(CI)F", "/T"], capture_output=True, check=False)
+except Exception:
+    pass
 if not URL.startswith("https://"): raise SystemExit("subscription secret missing or not https")
 _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
-USER_APPDATA = Path(os.environ.get("APPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Roaming"))
-USER_LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Local"))
 
 def launch_admin_interactive(exe):
     """Launch directly on the runner's existing administrator desktop."""
@@ -546,13 +551,15 @@ def one_round(n):
         subscription_diagnostic(n)
         ui_import_subscription()
         profile = find_imported_profile((appdata, localappdata))
-        groups_count = 1 if profile is not None else 0
+        if profile is None:
+            raise RuntimeError("UI import did not create an app-owned profile")
+        groups_count = 1
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
         p = launch_ui(exe, restricted)
         time.sleep(15)
-        if not profile.exists(): raise RuntimeError("seeded profile file was not retained")
+        if not profile.exists(): raise RuntimeError("UI-imported profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
         idle = snap(f"idle-{n}.png")
         validate_g4(OUT / f"idle-{n}.png", False)
