@@ -1,5 +1,5 @@
 """Win11 x64 G3/G4 harness.  It never prints the subscription value."""
-import base64, ctypes, hashlib, json, os, re, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
+import base64, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
 from pathlib import Path
 
 import psutil
@@ -57,6 +57,38 @@ if not URL.startswith("https://"): raise SystemExit("subscription secret missing
 _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
+GATES_USER = "wonderx-gates-user"
+GATES_PASSWORD = None
+USER_APPDATA = None
+USER_LOCALAPPDATA = None
+
+def ensure_standard_user():
+    global GATES_PASSWORD, USER_APPDATA, USER_LOCALAPPDATA
+    GATES_PASSWORD = "Wg!" + secrets.token_urlsafe(18)
+    # Hosted Windows images normally run the workflow account as Administrator;
+    # create a disposable ordinary Users account for the actual UI/core run.
+    subprocess.run(["net", "user", GATES_USER, GATES_PASSWORD, "/add", "/y"], check=True, capture_output=True)
+    subprocess.run(["net", "localgroup", "Users", GATES_USER, "/add"], check=True, capture_output=True)
+    drive = os.environ.get("SystemDrive", "C:")
+    profile = Path(drive) / "Users" / GATES_USER
+    USER_APPDATA = profile / "AppData" / "Roaming"
+    USER_LOCALAPPDATA = profile / "AppData" / "Local"
+
+def launch_as_standard_user(exe):
+    """Launch in the interactive desktop as the disposable non-admin user."""
+    class SI(ctypes.Structure):
+        _fields_ = [("cb", ctypes.c_ulong), ("lpReserved", ctypes.c_wchar_p), ("lpDesktop", ctypes.c_wchar_p), ("lpTitle", ctypes.c_wchar_p), ("dwX", ctypes.c_ulong), ("dwY", ctypes.c_ulong), ("dwXSize", ctypes.c_ulong), ("dwYSize", ctypes.c_ulong), ("dwXCountChars", ctypes.c_ulong), ("dwYCountChars", ctypes.c_ulong), ("dwFillAttribute", ctypes.c_ulong), ("dwFlags", ctypes.c_ulong), ("wShowWindow", ctypes.c_ushort), ("cbReserved2", ctypes.c_ushort), ("lpReserved2", ctypes.c_void_p), ("hStdInput", ctypes.c_void_p), ("hStdOutput", ctypes.c_void_p), ("hStdError", ctypes.c_void_p)]
+    class PI(ctypes.Structure):
+        _fields_ = [("hProcess", ctypes.c_void_p), ("hThread", ctypes.c_void_p), ("dwProcessId", ctypes.c_ulong), ("dwThreadId", ctypes.c_ulong)]
+    si, pi = SI(), PI(); si.cb = ctypes.sizeof(si); si.lpDesktop = r"winsta0\default"
+    cmd = ctypes.create_unicode_buffer(subprocess.list2cmdline([str(exe)]))
+    fn = ctypes.windll.advapi32.CreateProcessWithLogonW
+    fn.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_ulong, ctypes.c_void_p, ctypes.c_wchar_p, ctypes.POINTER(SI), ctypes.POINTER(PI)]
+    fn.restype = ctypes.c_bool
+    if not fn(GATES_USER, ".", GATES_PASSWORD, 1, None, cmd, 0, None, str(exe.parent), ctypes.byref(si), ctypes.byref(pi)):
+        raise ctypes.WinError()
+    ctypes.windll.kernel32.CloseHandle(pi.hThread); ctypes.windll.kernel32.CloseHandle(pi.hProcess)
+    return psutil.Process(pi.dwProcessId)
 
 def redacted_tree(roots, name, limit=12000):
     """Record only relative names and byte sizes; never read file contents."""
@@ -356,15 +388,15 @@ def one_round(n):
         exe = next(install_dir.rglob("WONDERX-V1.exe"))
     app_out = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stdout.log", "w", encoding="utf-8")
     app_err = open(Path(os.environ["RUNNER_TEMP"]) / f"app-{n}.stderr.log", "w", encoding="utf-8")
-    p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
+    p = launch_as_standard_user(exe)
     try:
         time.sleep(8)
         # Record runtime scheme registration for the Rust-layer audit, then
         # stop the initialized app before seeding its real stores.
         schemes_before = wait_for_scheme()
         (OUT / f"scheme-before-{n}.json").write_text(json.dumps(schemes_before, indent=2), encoding="utf-8")
-        appdata = Path(os.environ.get("APPDATA", ""))
-        localappdata = Path(os.environ.get("LOCALAPPDATA", ""))
+        appdata = USER_APPDATA
+        localappdata = USER_LOCALAPPDATA
         p.terminate()
         try: p.wait(timeout=15)
         except subprocess.TimeoutExpired: p.kill()
@@ -372,7 +404,7 @@ def one_round(n):
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-seed-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
-        p = subprocess.Popen([str(exe)], cwd=exe.parent, stdout=app_out, stderr=app_err)
+        p = launch_as_standard_user(exe)
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("seeded profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
@@ -405,7 +437,7 @@ def one_round(n):
             if any(x in name.lower() for x in ("wonderx", "flclash", "helper")):
                 state["processes"].append({"name": name, "pid": q.info.get("pid"), "cmdline": redact_value(q.info.get("cmdline"))})
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-        appdata = Path(os.environ.get("APPDATA", ""))
+        appdata = USER_APPDATA
         copied = []
         if appdata.exists():
             for f in appdata.rglob("*"):
@@ -444,8 +476,10 @@ def one_round(n):
         except Exception: pass
         subprocess.run(["cmd", "/c", "rmdir", "/s", "/q", str(install_dir)], capture_output=True, check=False)
 
-if ctypes.windll.shell32.IsUserAnAdmin():
-    raise SystemExit("G3 requires a normal non-administrator user")
-for n in (1, 2, 3, 4): one_round(n)
+ensure_standard_user()
+try:
+    for n in (1, 2, 3, 4): one_round(n)
+finally:
+    subprocess.run(["net", "user", GATES_USER, "/delete"], capture_output=True, check=False)
 (OUT / "gates.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
 print(json.dumps({"rounds": len(results["rounds"]), "status": "passed"}))
