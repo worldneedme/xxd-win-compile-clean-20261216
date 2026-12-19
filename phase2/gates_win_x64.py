@@ -331,10 +331,8 @@ def ui_import_subscription():
         pyautogui.write(URL, interval=0.001)
     time.sleep(.4)
     click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
-    # Confirm the template button was actually pressed; this click is inside
-    # the OCR-confirmed dialog button, not a blind keyboard action.
-    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-    pyautogui.click(round(720 * pw / sw), round(492 * ph / sh))
+    # click_text already clicked the OCR-resolved dialog action. Do not issue
+    # a second coordinate click after the modal has changed.
     clear_clipboard()
     time.sleep(20)
 
