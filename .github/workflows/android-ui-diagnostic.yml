@@ -47,11 +47,18 @@ jobs:
         run: |
           set -euo pipefail
           image='system-images;android-35;google_apis;x86_64'
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          test -n "$sdkmanager"
+          tools_dir=$(dirname "$sdkmanager")
+          export PATH="$tools_dir:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          printf '%s\n' "$tools_dir" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          set +o pipefail
           yes | sdkmanager --licenses >/dev/null
+          set -o pipefail
           sdkmanager 'platform-tools' 'emulator' "$image" >/dev/null
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package "$image" --device 'pixel_6' >/dev/null
-          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >/dev/null 2>&1 &
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
           adb wait-for-device
       - name: Install Python image tooling
         shell: bash
