@@ -7,6 +7,12 @@ import pyperclip
 def click(x, y):
     pyautogui.click(x, y); time.sleep(2)
 
+def theme(dark):
+    value = 0 if dark else 1
+    subprocess.run(["powershell", "-NoProfile", "-Command",
+                    f"Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme {value}; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' SystemUsesLightTheme {value}"], check=False)
+    time.sleep(4)
+
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument('--url',required=True); ap.add_argument('--out',required=True)
     args=ap.parse_args(); out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
@@ -25,12 +31,11 @@ def main():
     click(x, int(h*.86)); click(x, int(h*.38)); click(x, int(h*.47)); click(x, int(h*.52))
     pyautogui.write(args.url, interval=0.001); click(int(w*.72), int(h*.70)); time.sleep(20)
     for dark,name in ((False,'light'),(True,'dark')):
-        # fixed settings/theme control then return to dashboard
-        click(int(w*.94), int(h*.94)); click(int(w*.78), int(h*.32)); click(int(w*.50), int(h*.86)); time.sleep(5)
+        theme(dark)
         pyautogui.screenshot(str(out/f'{name}-idle.png'))
-        click(int(w*.78), int(h*.48)); time.sleep(12)
+        click(int(w*.85), int(h*.315)); time.sleep(12)  # Dashboard power button
         pyautogui.screenshot(str(out/f'{name}-running.png'))
-        click(int(w*.78), int(h*.48)); time.sleep(4)
+        click(int(w*.85), int(h*.315)); time.sleep(4)
     (out/'README.txt').write_text('Official concord-net/FlClash v0.9.6 Windows amd64 Release; fixed-coordinate screenshots; no OCR or gates.\n')
 
 if __name__ == '__main__': main()
