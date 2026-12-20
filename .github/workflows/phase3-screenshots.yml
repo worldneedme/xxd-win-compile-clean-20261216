@@ -219,15 +219,11 @@ jobs:
           sleep 8
           adb exec-out screencap -p > "screenshots/Android-x86_64/startup.png"
           adb shell input tap 540 1400; sleep 2
-          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity >/dev/null
-          sleep 5
           adb shell input tap 540 2260; sleep 2
           adb shell input tap 540 520; sleep 2
           adb shell input tap 540 820; sleep 2
           adb shell input tap 540 650
           adb shell input text "${SUBSCRIPTION_URL//:/%3A}"; adb shell input tap 900 1850; sleep 20
-          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity >/dev/null
-          sleep 5
           capture(){ adb exec-out screencap -p > "screenshots/Android-x86_64/$1.png"; }
           adb shell cmd uimode night no; sleep 2; capture light-idle; adb shell input tap 880 590; sleep 12; capture light-running
           adb shell input tap 880 590; adb shell cmd uimode night yes; sleep 3; capture dark-idle; adb shell input tap 880 590; sleep 12; capture dark-running
