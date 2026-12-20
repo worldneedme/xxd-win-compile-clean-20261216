@@ -144,8 +144,13 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           if [ '${{ matrix.platform }}' = android ]; then
-            test -n "${KEYSTORE_BASE64:-}"; test -n "${KEY_ALIAS:-}"; test -n "${STORE_PASSWORD:-}"; test -n "${KEY_PASSWORD:-}"
-            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore.jks
+            for name in KEYSTORE_BASE64 KEY_ALIAS STORE_PASSWORD KEY_PASSWORD; do
+              if [ -z "${!name:-}" ]; then echo "Required Android signing input is empty: $name" >&2; exit 1; fi
+            done
+            if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore.jks; then
+              echo 'Android keystore base64 decoding failed' >&2; exit 1
+            fi
+            if [ ! -s android/app/keystore.jks ]; then echo 'Decoded Android keystore is empty' >&2; exit 1; fi
             {
               printf 'keyAlias=%s\n' "$KEY_ALIAS"
               printf 'storePassword=%s\n' "$STORE_PASSWORD"
