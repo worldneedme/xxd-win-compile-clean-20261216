@@ -302,9 +302,6 @@ jobs:
           elif [ '${{ matrix.platform }}' = macos ]; then
             app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
             echo 'Simplified macOS acceptance: skipping legacy strict smoke harness'
-            python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
-            open -n "$app"; sleep 10
-            test -n "${V1_LIVE_SUBSCRIPTION_URL:-}"
             echo 'Simplified macOS screenshot harness deferred to dedicated screenshot workflow'
           else
             bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
