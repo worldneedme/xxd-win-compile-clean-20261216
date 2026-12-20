@@ -58,6 +58,8 @@ jobs:
           timeout 300 sdkmanager 'platform-tools' 'emulator' "$image" >/dev/null
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | timeout 30 avdmanager create avd --force --name acceptance --package "$image" --device 'pixel_6' >/dev/null
+          sudo chmod a+rw /dev/kvm
+          test -w /dev/kvm
           emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
           if ! timeout 180 adb wait-for-device; then
             tail -40 "$RUNNER_TEMP/emulator.log" >&2
