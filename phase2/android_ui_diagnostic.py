@@ -76,14 +76,20 @@ def main():
             if installed.returncode != 0:
                 raise RuntimeError("APK installation failed")
         abi = adb("shell", "getprop", "ro.product.cpu.abilist", timeout=10)
+        abi_text = abi.stdout.decode("utf-8", "replace")
         result["abi_list_sha256"] = hashlib.sha256(abi.stdout).hexdigest()
-        result["abi_list_length"] = len(abi.stdout.decode("utf-8", "replace").strip().split(","))
+        result["abi_list_length"] = len(abi_text.strip().split(","))
+        result["emulator_abi_classes"] = [name for name in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if name in abi_text.split(",")]
         talkback = adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15)
         result["talkback_available"] = talkback.returncode == 0 and bool(talkback.stdout.strip())
         if result["talkback_available"]:
             adb("shell", "settings", "put", "secure", "accessibility_enabled", "1", timeout=10)
             adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
                 "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
+        enabled = adb("shell", "settings", "get", "secure", "enabled_accessibility_services", timeout=10)
+        accessibility = adb("shell", "settings", "get", "secure", "accessibility_enabled", timeout=10)
+        result["talkback_enabled"] = "com.google.android.marvin.talkback/.TalkBackService" in enabled.stdout.decode("utf-8", "replace")
+        result["accessibility_enabled"] = accessibility.stdout.decode("utf-8", "replace").strip() == "1"
         launched = adb("shell", "monkey", "-p", "com.follow.clash", "-c", "android.intent.category.LAUNCHER", "1", timeout=20)
         if launched.returncode != 0:
             raise RuntimeError("application launch failed")
