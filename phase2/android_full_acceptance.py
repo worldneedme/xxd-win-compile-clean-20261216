@@ -164,7 +164,7 @@ def main():
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
     installed=adb("install", "-r", args.apk, timeout=180)
     if installed.returncode: raise RuntimeError("APK installation failed")
-    launch(); dismiss_startup(); import_profile(args.url)
+    launch(); screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
