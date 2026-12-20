@@ -465,8 +465,19 @@ def ui_import_subscription(n):
 
     set_clipboard(URL)
     stage("profiles")
-    click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
-    time.sleep(1)
+    method = click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
+    try:
+        page_bounds = wait_for_content_page("Profiles", timeout=8)
+    except RuntimeError:
+        # ARM64 hosted OCR and UIA trees can expose different parts of the
+        # Flutter semantics tree. Use the other visible path, then require the
+        # content header rather than assuming that a click changed the page.
+        click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
+        method += "+ocr-page-retry"
+        page_bounds = wait_for_content_page("Profiles", timeout=12)
+    (OUT / f"ui-import-navigation-{n}.json").write_text(json.dumps({
+        "page": "Profiles", "method": method, "content_header_bounds": page_bounds,
+    }, indent=2), encoding="utf-8")
     # Tesseract often splits the empty-state button into "Add" + "profile".
     stage("add-profile")
     click_add_profile_button()
@@ -523,17 +534,20 @@ def ui_import_subscription(n):
 
 def click_add_profile_button():
     try:
-        click_accessible("Add profile", timeout=3)
+        click_accessible("Add profile", timeout=15)
         return
     except Exception:
         pass
-    end = time.time() + 15
+    end = time.time() + 20
     while time.time() < end:
+        sw, sh = ImageGrab.grab().size
         for s, x, y, w, h in ocr():
             if s not in {"add", "profile", "添加配置", "添加订阅"}:
                 continue
-            if 430 <= y <= 530 and 450 <= x <= 800:
-                sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+            # Use the visible content region, not a Win-x64-only fixed pixel
+            # rectangle; windows-11-arm uses a different window/display size.
+            if x >= sw * .25 and sw * .18 <= y <= sh * .90 and x <= sw * .90:
+                pw, ph = pyautogui.size()
                 pyautogui.click(round((x + w // 2) * pw / sw), round((y + h // 2) * ph / sh))
                 time.sleep(1)
                 return
@@ -882,20 +896,77 @@ def click_power_button(n=None, expected_running=None, attempt=1):
     time.sleep(2)
 
 def click_accessible(label, timeout=10):
+    """Click the visible app-owned semantic by physical coordinates.
+
+    Flutter often exposes the label on a Text child while its parent owns the
+    press handler. click_input() on that child can therefore be a no-op. Use
+    the largest visible app window, prefer Button semantics, and click the
+    labelled bounds so the parent receives the same physical press as a user.
+    """
     end = time.time() + timeout
     while time.time() < end:
-        for win in Desktop(backend="uia").windows():
-            if (win.window_text() or "").strip().lower() not in {"v1", "wonderx v1"}:
+        candidates = []
+        for win in owned_windows():
+            try:
+                if not win.is_visible():
+                    continue
+                wr = win.rectangle()
+                area = max(0, wr.width()) * max(0, wr.height())
+                elements = win.descendants()
+            except Exception:
                 continue
-            for c in win.descendants():
-                if (c.window_text() or "").strip().lower() == label.lower():
-                    c.click_input(); time.sleep(1); return
+            for c in elements:
+                try:
+                    if not c.is_visible() or (c.window_text() or "").strip().lower() != label.lower():
+                        continue
+                    rect = c.rectangle()
+                    if rect.width() <= 0 or rect.height() <= 0:
+                        continue
+                    control = str(c.element_info.control_type)
+                    priority = 0 if control == "Button" else 1
+                    candidates.append((-area, priority, c, rect))
+                except Exception:
+                    continue
+        if candidates:
+            candidates.sort(key=lambda row: (row[0], row[1]))
+            rect = candidates[0][3]
+            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            time.sleep(1)
+            return
         time.sleep(.5)
     raise RuntimeError("accessible target not found: " + label)
 
 def owned_windows():
     return [w for w in Desktop(backend="uia").windows()
             if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"}]
+
+
+def wait_for_content_page(label, timeout=12):
+    """Distinguish the content header from the similarly named side navigation."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for win in owned_windows():
+            try:
+                if not win.is_visible():
+                    continue
+                wr = win.rectangle()
+                elements = [win] + list(win.descendants())
+            except Exception:
+                continue
+            for element in elements:
+                try:
+                    if (element.window_text() or "").strip().lower() != label.lower():
+                        continue
+                    rect = element.rectangle()
+                    if rect.left < wr.left + wr.width() * .25:
+                        continue
+                    if rect.top > wr.top + wr.height() * .30:
+                        continue
+                    return [rect.left, rect.top, rect.right, rect.bottom]
+                except Exception:
+                    continue
+        time.sleep(.4)
+    raise RuntimeError("owned UI content page did not open")
 
 
 def owned_text_elements(pattern, regex=False, contains=False, content_only=False):
