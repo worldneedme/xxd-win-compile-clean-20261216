@@ -5,6 +5,7 @@ import binascii
 import hashlib
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 source = Path(__file__).with_name("gates_win_x64.py").read_text(encoding="utf-8")
 tree = ast.parse(source, filename="gates_win_x64.py")
@@ -159,4 +160,44 @@ assert calls == [("uia", "Profiles", 5), ("uia", "Link", 5), ("ocr", "link-patte
 assert 'ui_import_subscription(n)' in source
 assert 'stage("wait-for-profile")' in source
 assert '"fixed_labels": labels' in source
-print("Windows UIA-first import fallback and fixed-stage regressions passed")
+assert 'page_bounds = wait_for_content_page("Profiles"' in source
+
+# Hosted synthetic UIA regression: a labelled Text child must be pressed by
+# coordinates, Button semantics win within the same app window, and the side
+# navigation label must not be mistaken for the Profiles content header.
+class FakeRect:
+    def __init__(self, left, top, right, bottom):
+        self.left, self.top, self.right, self.bottom = left, top, right, bottom
+    def width(self): return self.right - self.left
+    def height(self): return self.bottom - self.top
+
+class FakeElement:
+    def __init__(self, text, rect, control="Text"):
+        self.text, self.rect = text, rect
+        self.element_info = SimpleNamespace(control_type=control)
+    def is_visible(self): return True
+    def window_text(self): return self.text
+    def rectangle(self): return self.rect
+
+class FakeWindow(FakeElement):
+    def __init__(self, elements):
+        super().__init__("V1", FakeRect(0, 0, 1000, 800), "Window")
+        self.elements = elements
+    def descendants(self): return self.elements
+
+side = FakeElement("Profiles", FakeRect(10, 100, 110, 140))
+button = FakeElement("Profiles", FakeRect(400, 300, 600, 360), "Button")
+header = FakeElement("Profiles", FakeRect(400, 50, 520, 80))
+window = FakeWindow([side, button, header])
+clicks = []
+uia_namespace = {
+    "owned_windows": lambda: [window],
+    "pyautogui": SimpleNamespace(click=lambda x, y: clicks.append((x, y))),
+    "time": SimpleNamespace(time=lambda: 0, sleep=lambda _: None),
+}
+uia_nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in {"click_accessible", "wait_for_content_page"}]
+exec(compile(ast.Module(body=uia_nodes, type_ignores=[]), "gates_win_x64.py", "exec"), uia_namespace)
+uia_namespace["click_accessible"]("Profiles", timeout=5)
+assert clicks == [(500, 330)]
+assert uia_namespace["wait_for_content_page"]("Profiles", timeout=5) == [400, 50, 520, 80]
+print("Windows UIA-first import fallback, coordinate, content-page, and fixed-stage regressions passed")
