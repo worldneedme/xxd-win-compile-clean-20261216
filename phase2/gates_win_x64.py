@@ -235,6 +235,17 @@ def fixed_signatures(text):
     lowered = text.lower()
     return [name for name, tokens in FIXED_SIGNATURES.items() if any(token.lower() in lowered for token in tokens)]
 
+FIXED_UI_LABELS = {
+    "v1", "wonderx v1", "dashboard", "proxies", "proxy", "profiles", "profile", "settings",
+    "add", "add profile", "link", "url", "submit", "confirm", "import", "cancel", "ok", "retry",
+    "start", "stop", "running", "not running", "仪表盘", "代理", "配置", "配置文件", "设置",
+    "添加", "添加配置", "链接", "订阅链接", "确定", "导入", "取消", "重试", "运行中", "未运行",
+}
+
+def fixed_ui_label(value):
+    label = value.strip()
+    return label if label.lower() in FIXED_UI_LABELS else None
+
 FIXED_ERROR_MESSAGES = {
     "interactive fallback did not create WONDERX-V1.exe",
     "clipboard allocation failed", "clipboard open failed", "clipboard set failed",
@@ -437,16 +448,33 @@ def subscription_diagnostic(n):
     if not any(x.get("usable") for x in attempts):
         raise RuntimeError("subscription diagnostic did not obtain an importable HTTP 200 payload")
 
-def ui_import_subscription():
+def click_ui_label(label, pattern, timeout):
+    """Prefer app-owned UIA semantics, with OCR only as a hosted fallback."""
+    try:
+        click_accessible(label, timeout=min(5, timeout))
+        return "uia"
+    except Exception:
+        click_text(pattern, timeout=timeout)
+        return "ocr"
+
+
+def ui_import_subscription(n):
     """Use the visible Profiles UI; URL never enters argv or evidence."""
+    def stage(value):
+        (OUT / f"ui-import-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
+
     set_clipboard(URL)
-    click_text(r"^(Profiles|配置文件|配置)$", timeout=25)
+    stage("profiles")
+    click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
     time.sleep(1)
     # Tesseract often splits the empty-state button into "Add" + "profile".
+    stage("add-profile")
     click_add_profile_button()
     time.sleep(.8)
-    click_text(r"^(Link|URL|链接|订阅链接)$", timeout=15)
+    stage("link")
+    click_ui_label("Link", r"^(Link|URL|链接|订阅链接)$", timeout=15)
     time.sleep(.8)
+    stage("input")
     # The dialog's OCR label is left-aligned; focus the editable portion of
     # the same row before pasting, rather than the label itself.
     for s, x, y, w, h in ocr():
@@ -463,9 +491,7 @@ def ui_import_subscription():
     pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
     filled = False
     try:
-        for win in Desktop(backend="uia").windows():
-            if (win.window_text() or "").lower() != "v1":
-                continue
+        for win in owned_windows():
             for edit in win.descendants(control_type="Edit"):
                 try:
                     # Flutter's text controller receives individual key events
@@ -487,13 +513,12 @@ def ui_import_subscription():
         pyautogui.hotkey("ctrl", "a")
         pyautogui.write(URL, interval=0.001)
     time.sleep(.4)
-    try:
-        click_accessible("Submit", timeout=10)
-    except Exception:
-        click_text(r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
-    # click_text already clicked the OCR-resolved dialog action. Do not issue
-    # a second coordinate click after the modal has changed.
+    stage("submit")
+    click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
+    # The selected click method already activated the dialog action. Do not
+    # issue a second coordinate click after the modal has changed.
     clear_clipboard()
+    stage("wait-for-profile")
     time.sleep(20)
 
 def click_add_profile_button():
@@ -583,16 +608,44 @@ def capture_import_diagnostics(n, roots):
         for win in Desktop(backend="uia").windows():
             texts = [c.window_text() or "" for c in win.descendants() if c.window_text()]
             if texts:
-                rows.append({"text_count": len(texts), "signatures": fixed_signatures("\n".join(texts))})
+                labels = []
+                for element in win.descendants():
+                    label = fixed_ui_label(element.window_text() or "")
+                    if not label:
+                        continue
+                    try:
+                        rect = element.rectangle()
+                        bounds = [rect.left, rect.top, rect.right, rect.bottom]
+                    except Exception:
+                        bounds = None
+                    labels.append({"label": label, "bounds": bounds})
+                    if len(labels) >= 40:
+                        break
+                rows.append({"text_count": len(texts), "signatures": fixed_signatures("\n".join(texts)),
+                             "fixed_labels": labels})
     except Exception as exc:
         rows.append({"uia_error": type(exc).__name__})
     (OUT / f"import-popup-uia-{n}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
-    ocr_state = {"captured": False, "signatures": []}
+    ocr_state = {"captured": False, "signatures": [], "fixed_labels": [], "url_like_withheld": False}
     try:
         im = ImageGrab.grab(all_screens=False)
         crop = im.crop((max(0, im.width // 4), max(0, im.height // 5), min(im.width, im.width * 3 // 4), min(im.height, im.height * 4 // 5)))
-        text = pytesseract.image_to_string(crop, config="--psm 11")
-        ocr_state = {"captured": True, "text_characters": len(text), "signatures": fixed_signatures(text)}
+        data = pytesseract.image_to_data(crop, config="--psm 11", output_type=pytesseract.Output.DICT)
+        words = [value.strip() for value in data.get("text", []) if value.strip()]
+        ocr_state["captured"] = True
+        ocr_state["text_characters"] = sum(len(value) for value in words)
+        ocr_state["signatures"] = fixed_signatures(" ".join(words))
+        ocr_state["url_like_withheld"] = any(re.search(r"(?i)(?:https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic)://", value) for value in words)
+        for index, value in enumerate(data.get("text", [])):
+            label = fixed_ui_label(value or "")
+            if not label:
+                continue
+            ocr_state["fixed_labels"].append({"label": label, "bounds": [
+                int(data["left"][index]), int(data["top"][index]),
+                int(data["left"][index]) + int(data["width"][index]),
+                int(data["top"][index]) + int(data["height"][index])]})
+            if len(ocr_state["fixed_labels"]) >= 80:
+                break
     except Exception as exc:
         ocr_state["error"] = type(exc).__name__
     (OUT / f"import-popup-ocr-{n}.json").write_text(json.dumps(ocr_state, indent=2), encoding="utf-8")
@@ -1446,7 +1499,7 @@ def one_round(n):
         profiles_before = imported_profile_paths(roots)
         database_before = profile_database_state(roots)
         before_counts = {row["db_sha256"]: row.get("profiles", 0) for row in database_before if "db_sha256" in row}
-        ui_import_subscription()
+        ui_import_subscription(n)
         new_profiles = imported_profile_paths(roots) - profiles_before
         database_after = profile_database_state(roots)
         database_created = any(
