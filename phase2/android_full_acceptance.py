@@ -260,9 +260,27 @@ def main():
         raise RuntimeError("application process did not remain alive after explicit and monkey launch")
     time.sleep(5)
     if not application_pids():
-        (out/"launch-failure.json").write_text(json.dumps({"stage":"process_retention", "attempts":launch_rows,
-            "logcat":logcat_meta(pids)}, indent=2))
-        raise RuntimeError("application process was not retained after launch")
+        # A first Flutter/native start can exit while Android is still
+        # finishing the hosted image's accessibility setup. Reuse the proven
+        # explicit-start path once, then the diagnostic's monkey fallback,
+        # before classifying the launch as a real retention failure.
+        recovered = False
+        for method in ("explicit_activity_retry", "monkey_package_retry"):
+            started = (launch_explicit_activity()[1] if method.startswith("explicit")
+                       else adb("shell", "monkey", "-p", PKG, "1", timeout=30))
+            time.sleep(3)
+            retry_pids = application_pids()
+            launch_rows.append({"method":method, "returncode":int(started.returncode),
+                                "stdout_length":len(started.stdout), "stdout_sha256":hashlib.sha256(started.stdout).hexdigest(),
+                                "stderr_length":len(started.stderr), "stderr_sha256":hashlib.sha256(started.stderr).hexdigest(),
+                                "pid_visible":bool(retry_pids)})
+            if retry_pids:
+                time.sleep(5)
+                if application_pids(): recovered = True; break
+        if not recovered:
+            (out/"launch-failure.json").write_text(json.dumps({"stage":"process_retention", "attempts":launch_rows,
+                "logcat":logcat_meta(pids)}, indent=2))
+            raise RuntimeError("application process was not retained after launch")
     ensure_foreground()
     time.sleep(2)
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
