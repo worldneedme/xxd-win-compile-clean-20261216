@@ -1099,10 +1099,17 @@ def choose_routable_chinese_node(profile, n):
     """Read the imported profile and return an in-memory UI target."""
     import yaml
     data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
-    return routable_node_selection(data, n)
+    override = os.environ.get("GATE_ROUND1_BASE_INDEX", "").strip()
+    base_index = None
+    if n == 1 and override:
+        try:
+            base_index = int(override, 10)
+        except ValueError:
+            raise RuntimeError("round 1 base index is not an integer") from None
+    return routable_node_selection(data, n, base_index)
 
 
-def routable_node_selection(data, n):
+def routable_node_selection(data, n, base_index=None):
     """Select through MATCH without retaining node/group names in metadata."""
     proxies = {p.get("name"): p for p in (data.get("proxies") or []) if isinstance(p, dict) and p.get("name")}
     groups = [g for g in (data.get("proxy-groups") or []) if isinstance(g, dict) and g.get("name")]
@@ -1128,16 +1135,13 @@ def routable_node_selection(data, n):
         index = (n - 1) % len(names)
     else:
         index = ((n - 1) * (len(names) - 1)) // 3
-    override = os.environ.get("GATE_ROUND1_BASE_INDEX", "").strip()
-    if n == 1 and override:
-        try:
-            index = int(override, 10)
-        except ValueError:
-            raise RuntimeError("round 1 base index is not an integer") from None
-        if not 0 <= index < len(names):
+    if base_index is not None:
+        if isinstance(base_index, bool) or not isinstance(base_index, int):
+            raise RuntimeError("round 1 base index is not an integer")
+        if not 0 <= base_index < len(names):
             raise RuntimeError("round 1 base index is outside Chinese proxy candidates")
+        index = base_index
     metadata = {"round": n, "candidate_count": len(names), "node_index": index,
-                "base_index": index,
                 "group_type": group_type, "status": "parsed"}
     return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata,
             "candidate_names": [str(name) for name in names], "base_index": index}
@@ -1342,7 +1346,9 @@ def accessible_flag_codes():
 def verify_flag_country(n, expected):
     """Require the official ipInfo.countryCode semantics label to match exit."""
     attempts = []
+    refresh_controls = []
     deadline = time.time() + 60
+    last_refresh = 0.0
     while time.time() < deadline:
         try:
             codes = accessible_flag_codes()
@@ -1351,11 +1357,23 @@ def verify_flag_country(n, expected):
         attempts.append(codes)
         matched = next((row for row in codes if row.get("country_code") == expected), None)
         if matched:
-            result = {"expected_exit_country": expected, "matched": True, "attempts": attempts}
+            result = {"expected_exit_country": expected, "matched": True, "attempts": attempts,
+                      "refresh_controls": refresh_controls}
             (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
             return matched
+        # The official country badge sits inside PressRegion(onTap: _refresh).
+        # Refresh stale probe state through that visible control; never accept
+        # a mismatched country and never retry a different node for this gate.
+        visible = next((row for row in codes if row.get("country_code") and row.get("bounds")), None)
+        now = time.time()
+        if visible is not None and now - last_refresh >= 12:
+            left, top, right, bottom = visible["bounds"]
+            pyautogui.click((left + right) // 2, (top + bottom) // 2)
+            refresh_controls.append({"method": "official-country-flag-press", "bounds": visible["bounds"]})
+            last_refresh = now
         time.sleep(2)
-    result = {"expected_exit_country": expected, "matched": False, "attempts": attempts}
+    result = {"expected_exit_country": expected, "matched": False, "attempts": attempts,
+              "refresh_controls": refresh_controls}
     (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     raise RuntimeError("CountryFlag semantics label did not match actual exit country")
 
@@ -1460,6 +1478,7 @@ def one_round(n):
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
         base_selection = choose_routable_chinese_node(profile, n)
         selection_metadata = dict(base_selection["metadata"])
+        selection_metadata["base_index"] = base_selection["base_index"]
         selection_metadata["attempts"] = []
         (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
         candidate_names = base_selection["candidate_names"]
