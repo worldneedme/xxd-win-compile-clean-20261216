@@ -67,10 +67,10 @@ def match_template(image, template, min_scale=0.5, max_scale=2.0,
 
 
 def normalized_power(image, center, scale=1.0):
-    """Normalize the 1.5x crop around 56px logical control bounds to 160px."""
+    """Match Win x64: crop 160px around a 56px logical control, then resize."""
     from PIL import Image
     cx, cy = center
-    side = 84.0 * scale
+    side = 160.0 * scale
     box = (int(round(cx - side / 2)), int(round(cy - side / 2)),
            int(round(cx + side / 2)), int(round(cy + side / 2)))
     if box[0] < 0 or box[1] < 0 or box[2] > image.width or box[3] > image.height:
