@@ -163,6 +163,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p screenshots/Android-x86_64
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           image='system-images;android-35;google_apis;x86_64'; yes | sdkmanager --licenses >/dev/null
           sdkmanager platform-tools emulator "$image" >/dev/null
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
