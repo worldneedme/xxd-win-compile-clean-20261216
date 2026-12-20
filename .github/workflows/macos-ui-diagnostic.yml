@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-Accessibility pillow pytesseract
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-Accessibility pyobjc-framework-ApplicationServices pillow pytesseract
           if ! command -v tesseract >/dev/null; then brew install tesseract; fi
       - name: Mount exact package and launch fresh app
         shell: bash
