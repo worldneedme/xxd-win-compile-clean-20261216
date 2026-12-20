@@ -1168,15 +1168,26 @@ def select_node_ui(selection, n):
             "query_commitment_verified": True}
 
 
-def selected_node_visible(name):
+def selected_node_match_counts(name):
+    """Accept a unique exact label, or a unique summary containing the node."""
+    exact = 0
+    containing = 0
     for win in owned_windows():
         try:
-            for element in [win] + list(win.descendants()):
-                if element.is_visible() and (element.window_text() or "").strip() == name:
-                    return True
+            elements = [win] + list(win.descendants())
         except Exception:
             continue
-    return False
+        for element in elements:
+            try:
+                if not element.is_visible():
+                    continue
+                text = (element.window_text() or "").strip()
+                exact += text == name
+                containing += bool(text) and name in text
+            except Exception:
+                continue
+    return {"exact_matches": exact, "containing_matches": containing,
+            "verified": exact == 1 or (exact == 0 and containing == 1)}
 
 
 def core_proc():
@@ -1434,7 +1445,10 @@ def one_round(n):
             except Exception:
                 click_text(r"^(Dashboard|仪表盘|主页)$", timeout=15)
             time.sleep(2)
-            if not selected_node_visible(selection["node"]):
+            dashboard_matches = selected_node_match_counts(selection["node"])
+            selection_metadata["dashboard_matches"] = dashboard_matches
+            if not dashboard_matches["verified"]:
+                capture_owned_ui_state(n, "dashboard-selected", {"node_target": selection["node"]})
                 raise RuntimeError("selected Chinese node label is not visible on Dashboard")
             selection_metadata["status"] = "verified"
             attempt_metadata["status"] = "dashboard_verified"
