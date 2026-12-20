@@ -16,7 +16,6 @@ jobs:
     timeout-minutes: 60
     env:
       EVIDENCE_DIR: evidence
-      ANDROID_AVD_HOME: ${{ runner.temp }}/avd
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -28,6 +27,8 @@ jobs:
           path: build
       - name: Start hosted x86_64 emulator
         shell: bash
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
           set -euo pipefail
           image='system-images;android-35;google_apis;x86_64'
