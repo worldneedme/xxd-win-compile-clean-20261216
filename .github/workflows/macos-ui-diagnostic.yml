@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-Accessibility pyobjc-framework-ApplicationServices pillow pytesseract
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-Accessibility pyobjc-framework-ApplicationServices pillow pyautogui
           if ! command -v tesseract >/dev/null; then brew install tesseract; fi
       - name: Mount exact package and launch fresh app
         shell: bash
@@ -76,6 +76,13 @@ jobs:
           set -euo pipefail
           sleep 12
           "$RUNNER_TEMP/venv/bin/python" phase2/macos_ui_diagnostic.py --app "$RUNNER_TEMP/acceptance.app" --out evidence
+      - name: Capture simplified fixed-coordinate acceptance screenshots
+        shell: bash
+        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }} }
+        run: |
+          set -euo pipefail
+          test -n "${SUBSCRIPTION_URL:-}"
+          "$RUNNER_TEMP/venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
       - name: Verify redaction
         id: verify
         if: always()
