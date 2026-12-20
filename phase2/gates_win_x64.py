@@ -264,6 +264,8 @@ FIXED_ERROR_MESSAGES = {
     "FlClashCore.exe did not remain alive after power-on",
     "FlClashCore.exe did not remain alive for 30 seconds",
     "imported profile has no valid loopback mixed-port",
+    "round 1 base index is not an integer",
+    "round 1 base index is outside Chinese proxy candidates",
     "proxy power-off did not stop FlClashCore.exe",
     "proxy power-off did not close configured loopback listener",
     "FlClashCore.exe did not open configured loopback listener",
@@ -1126,7 +1128,16 @@ def routable_node_selection(data, n):
         index = (n - 1) % len(names)
     else:
         index = ((n - 1) * (len(names) - 1)) // 3
+    override = os.environ.get("GATE_ROUND1_BASE_INDEX", "").strip()
+    if n == 1 and override:
+        try:
+            index = int(override, 10)
+        except ValueError:
+            raise RuntimeError("round 1 base index is not an integer") from None
+        if not 0 <= index < len(names):
+            raise RuntimeError("round 1 base index is outside Chinese proxy candidates")
     metadata = {"round": n, "candidate_count": len(names), "node_index": index,
+                "base_index": index,
                 "group_type": group_type, "status": "parsed"}
     return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata,
             "candidate_names": [str(name) for name in names], "base_index": index}
