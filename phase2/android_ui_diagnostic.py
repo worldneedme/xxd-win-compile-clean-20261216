@@ -49,16 +49,43 @@ def metadata(value):
 
 
 def installer_diagnostics(result):
-    """Retain only fixed installer error codes and content digests."""
+    """Retain fixed error classes/codes and digests, never raw adb text."""
     stdout = result.stdout.decode("utf-8", "replace")
     stderr = result.stderr.decode("utf-8", "replace")
     combined = stdout + "\n" + stderr
+    low = combined.lower()
     codes = sorted(set(re.findall(r"INSTALL_FAILED_[A-Z0-9_]+", combined)))
     failure_codes = sorted(set(re.findall(r"Failure \[([A-Z0-9_]+)(?::[^\]]+)?\]", combined)))
+    # adb failures before package manager returns an INSTALL_FAILED code need
+    # classification too. Record only fixed signatures, never paths or text.
+    signatures = {
+        "multiple_devices": "more than one device/emulator",
+        "no_devices": "no devices/emulators found",
+        "device_not_found": "not found",
+        "device_unauthorized": "device unauthorized",
+        "device_offline": "device offline",
+        "cannot_stat_apk": "cannot stat",
+        "no_such_file": "no such file or directory",
+        "permission_denied": "permission denied",
+        "read_only": "read-only file system",
+        "address_in_use": "address already in use",
+        "feature_set_failure": "failed to get feature set",
+        "connection_reset": "connection reset",
+        "protocol_error": "protocol error",
+        "timeout": "timed out",
+        "signature_error": "signature",
+        "corrupt_apk": "corrupt",
+    }
+    classes = sorted(name for name, needle in signatures.items() if needle in low)
     return {
         "returncode": int(result.returncode),
         "error_codes": codes,
         "failure_codes": failure_codes,
+        "error_classes": classes,
+        "stdout_class": ("performing_streamed_install" if "performing streamed install" in low
+                         else "success" if stdout.strip().lower() == "success" else "other"),
+        "stderr_line_count": len(stderr.splitlines()),
+        "stderr_has_adb_prefix": "adb:" in low,
         "stdout_length": len(result.stdout),
         "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
         "stderr_length": len(result.stderr),
