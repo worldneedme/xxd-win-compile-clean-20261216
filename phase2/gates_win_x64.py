@@ -1330,7 +1330,7 @@ def one_round(n):
         proxy_port = profile_proxy_port(profile)
         (OUT / f"profile-network-{n}.json").write_text(json.dumps({
             "mixed_port": proxy_port,
-        }, indent=2), encoding="utf-8"))
+        }, indent=2), encoding="utf-8")
         if not profile_info["usable"]:
             raise RuntimeError("UI-imported profile does not contain importable entries")
         groups_count = profile_info["importable_entries"]
