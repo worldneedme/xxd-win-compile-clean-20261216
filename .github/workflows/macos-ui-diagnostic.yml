@@ -18,6 +18,9 @@ jobs:
       EVIDENCE_DIR: evidence
     steps:
       - uses: actions/checkout@v4
+      - name: Test hosted diagnostic guards
+        shell: bash
+        run: python3 phase2/test_mobile_diagnostic.py
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
