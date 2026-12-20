@@ -140,3 +140,23 @@ assert "try: clear_clipboard()" in source
 assert '"withheld_files": withheld' in source
 assert 'print(json.dumps({"status": "failed", "error": safe_error(exc)}))' in source
 print("evidence redaction regression checks passed")
+
+fallback_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "click_ui_label")
+calls = []
+def fake_accessible(label, timeout):
+    calls.append(("uia", label, timeout))
+    if label != "Profiles":
+        raise RuntimeError("accessible target not found:")
+def fake_ocr(pattern, timeout):
+    calls.append(("ocr", pattern, timeout))
+    return "link"
+fallback_namespace = {"click_accessible": fake_accessible, "click_text": fake_ocr}
+exec(compile(ast.Module(body=[fallback_node], type_ignores=[]), "gates_win_x64.py", "exec"), fallback_namespace)
+fallback = fallback_namespace["click_ui_label"]
+assert fallback("Profiles", "profiles-pattern", 25) == "uia"
+assert fallback("Link", "link-pattern", 15) == "ocr"
+assert calls == [("uia", "Profiles", 5), ("uia", "Link", 5), ("ocr", "link-pattern", 15)]
+assert 'ui_import_subscription(n)' in source
+assert 'stage("wait-for-profile")' in source
+assert '"fixed_labels": labels' in source
+print("Windows UIA-first import fallback and fixed-stage regressions passed")
