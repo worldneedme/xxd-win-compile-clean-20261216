@@ -13,7 +13,7 @@ FIXED = {
     "dashboard", "proxies", "proxy", "settings", "search", "import", "imports",
     "subscription", "subscriptions", "profile", "profiles", "start", "stop",
     "system proxy", "enhance", "more", "add", "add profile", "confirm", "cancel", "ok",
-    "retry", "running", "not running", "dashboard", "proxies", "profiles",
+    "retry", "running", "not running", "dashboard", "proxies", "profiles", "link", "url", "submit",
     "首页", "代理", "设置", "搜索", "导入", "订阅", "配置", "配置文件", "启动", "停止",
     "系统代理", "增强", "更多", "添加", "添加配置", "确认", "取消", "确定", "重试",
     "运行中", "未运行", "仪表盘",
@@ -199,6 +199,10 @@ def main():
     except Exception as exc:
         result["status"] = "failed"
         result["error_type"] = type(exc).__name__
+        if isinstance(exc, ModuleNotFoundError) and exc.name:
+            # Only the fixed Python module identifier is retained; never log
+            # exception text, which can contain local paths or UI values.
+            result["error_module"] = exc.name
         result["error"] = "macOS GUI diagnostic failed"
     finally:
         if image_path:
