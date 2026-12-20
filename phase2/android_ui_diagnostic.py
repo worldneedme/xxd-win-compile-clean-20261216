@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import subprocess
 import time
 import xml.etree.ElementTree as ET
@@ -169,8 +170,42 @@ def device_diagnostics():
     }
 
 
+def install_explicit_push(apk):
+    """Separate adb transport from pm installation without retaining raw output."""
+    remote = "/data/local/tmp/v1-acceptance-" + secrets.token_hex(12) + ".apk"
+    pushed = adb("push", os.path.realpath(apk), remote, timeout=180)
+    push_row = installer_diagnostics(pushed)
+    push_row.update({"mode": "explicit_push_pm", "stage": "push"})
+    attempts = [push_row]
+    if pushed.returncode != 0:
+        cleanup = adb("shell", "rm", "-f", remote, timeout=30)
+        push_row["cleanup_returncode"] = int(cleanup.returncode)
+        return pushed, attempts
+
+    transported = adb("shell", "pm", "install", "-r", remote, timeout=180)
+    stdout = transported.stdout.decode("utf-8", "replace")
+    combined = stdout + "\n" + transported.stderr.decode("utf-8", "replace")
+    succeeded = bool(re.search(r"(?im)^\s*Success\s*$", stdout))
+    failed = bool(re.search(r"(?i)\bFailure\s*\[", combined))
+    # adb shell can return zero even when pm prints Failure. Never mistake
+    # transport success for package installation success.
+    effective_code = 0 if succeeded and not failed and transported.returncode == 0 else (
+        int(transported.returncode) if transported.returncode != 0 else 1)
+    installed = subprocess.CompletedProcess(
+        transported.args, effective_code, transported.stdout, transported.stderr)
+    install_row = installer_diagnostics(installed)
+    install_row.update({
+        "mode": "explicit_push_pm", "stage": "pm_install",
+        "transport_returncode": int(transported.returncode),
+    })
+    cleanup = adb("shell", "rm", "-f", remote, timeout=30)
+    install_row["cleanup_returncode"] = int(cleanup.returncode)
+    attempts.append(install_row)
+    return installed, attempts
+
+
 def install_with_fallback(apk):
-    """Try standard streamed and non-streamed installs; retain both outcomes."""
+    """Try standard installs, then isolate push transport from pm install."""
     attempts = []
     installed = None
     for mode, options in (("streaming", ("-r",)), ("no_streaming", ("-r", "--no-streaming"))):
@@ -181,6 +216,9 @@ def install_with_fallback(apk):
         if installed.returncode == 0:
             break
         time.sleep(2)
+    if installed.returncode != 0:
+        installed, explicit_attempts = install_explicit_push(apk)
+        attempts.extend(explicit_attempts)
     return installed, attempts
 
 
@@ -222,7 +260,7 @@ def main():
             if installed.returncode != 0:
                 final = attempts[-1]
                 raise RuntimeError("APK installation failed: " + ",".join(
-                    final["error_codes"] + final["failure_codes"] + final["error_classes"]
+                    final["error_codes"] + final["failure_codes"] + final["error_classes"] + final["exception_classes"]
                 ))
         talkback = adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15)
         result["talkback_available"] = talkback.returncode == 0 and bool(talkback.stdout.strip())

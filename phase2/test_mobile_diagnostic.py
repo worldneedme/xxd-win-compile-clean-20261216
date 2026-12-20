@@ -92,6 +92,56 @@ def main():
     assert "closed" in closed["stderr_token_classes"]
     assert "/private/path" not in json.dumps(closed)
 
+    original_adb = android.adb
+    explicit_calls = []
+    def fake_explicit_adb(*args, **kwargs):
+        explicit_calls.append(args)
+        if args[0] == "push":
+            return android.subprocess.CompletedProcess(args, 0, b"", b"")
+        if args[:3] == ("shell", "pm", "install"):
+            # pm can print Failure while adb shell itself returns zero.
+            return android.subprocess.CompletedProcess(
+                args, 0, b"Failure [INSTALL_FAILED_INVALID_APK: synthetic]\n",
+                b"raw /private/path must not be persisted\n")
+        if args[:2] == ("shell", "rm"):
+            return android.subprocess.CompletedProcess(args, 0, b"", b"")
+        raise AssertionError("unexpected synthetic adb call")
+    android.adb = fake_explicit_adb
+    try:
+        explicit, explicit_attempts = android.install_explicit_push("/private/path/app.apk")
+    finally:
+        android.adb = original_adb
+    assert explicit.returncode == 1
+    assert [row["stage"] for row in explicit_attempts] == ["push", "pm_install"]
+    assert explicit_attempts[-1]["transport_returncode"] == 0
+    assert explicit_attempts[-1]["error_codes"] == ["INSTALL_FAILED_INVALID_APK"]
+    assert explicit_attempts[-1]["cleanup_returncode"] == 0
+    assert any(call[:2] == ("shell", "rm") for call in explicit_calls)
+    explicit_serialized = json.dumps(explicit_attempts)
+    assert "/private/path" not in explicit_serialized
+    assert "/data/local/tmp" not in explicit_serialized
+    assert "v1-acceptance-" not in explicit_serialized
+
+    push_calls = []
+    def fake_failed_push(*args, **kwargs):
+        push_calls.append(args)
+        if args[0] == "push":
+            return android.subprocess.CompletedProcess(
+                args, 1, b"", b"adb: error: cannot stat '/private/path/app.apk'\n")
+        if args[:2] == ("shell", "rm"):
+            return android.subprocess.CompletedProcess(args, 0, b"", b"")
+        raise AssertionError("pm must not run after a failed push")
+    android.adb = fake_failed_push
+    try:
+        pushed, push_attempts = android.install_explicit_push("/private/path/app.apk")
+    finally:
+        android.adb = original_adb
+    assert pushed.returncode == 1 and len(push_attempts) == 1
+    assert push_attempts[0]["stage"] == "push"
+    assert "cannot_stat_apk" in push_attempts[0]["error_classes"]
+    assert not any(call[:3] == ("shell", "pm", "install") for call in push_calls)
+    assert "/private/path" not in json.dumps(push_attempts)
+
     class DevicesResult:
         returncode = 0
         stdout = b"List of devices attached\nemulator-1234\tdevice\n127.0.0.1:5555\toffline\n"
