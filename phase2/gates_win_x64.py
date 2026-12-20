@@ -328,11 +328,23 @@ def subscription_payload_info(payload):
         links = [line.strip() for line in candidate.splitlines() if share_link.fullmatch(line.strip())]
         if links:
             return {"usable": True, "importable_entries": len(links), "top_keys": keys, "format": "share-links"}
+    lowered = text.lower()
     signatures = [token for token in (
-        "404 not found", "403 forbidden", "401 unauthorized", "just a moment",
-        "attention required", "cloudflare", "access denied", "expired", "nginx",
-    ) if token in text.lower()]
-    return dict(empty, top_keys=keys, reason="no_importable_entries", html_signatures=signatures)
+        "404", "401", "403", "500", "502", "503", "not found", "unauthorized",
+        "forbidden", "invalid", "token", "subscription", "nowhere", "wonderx",
+        "login", "log in", "sign in", "captcha", "challenge", "javascript",
+        "just a moment", "attention required", "cloudflare", "access denied",
+        "expired", "rate limit", "too many", "maintenance", "verify", "human",
+        "robot", "cookie", "nginx", "error", "订阅", "过期", "无效", "登录",
+        "验证", "不存在", "没有权限", "禁止访问",
+    ) if token in lowered]
+    title = re.search(r"(?is)<title(?:\s[^>]*)?>(.*?)</title\s*>", text)
+    metadata = {"html_signatures": signatures}
+    if title:
+        normalized = re.sub(r"\s+", " ", title.group(1)).strip()
+        metadata.update({"html_title_length": len(normalized),
+                         "html_title_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest()})
+    return dict(empty, top_keys=keys, reason="no_importable_entries", **metadata)
 
 def response_content_metadata(headers):
     """Retain only a fixed MIME class and a hash of the server value."""
@@ -357,10 +369,14 @@ def response_content_metadata(headers):
 
 def subscription_diagnostic(n):
     """Fetch only diagnostic metadata; never print or persist URL/payload."""
-    ua = "WONDERX-V1/0.9.6 (2026-12-19; windows) flclash-x nowhere/1"
+    user_agents = (
+        ("app-full", "WONDERX-V1/0.9.6 (2026-12-19; windows) flclash-x nowhere/1"),
+        ("app-short", "WONDERX-V1/0.9.6"),
+        ("flclash", "FlClashX/0.9.6"),
+    )
     attempts = []
-    for attempt in range(1, 4):
-        row = {"attempt": attempt}
+    for label, ua in user_agents:
+        row = {"attempt": len(attempts) + 1, "user_agent_class": label}
         req = urllib.request.Request(URL, headers={"User-Agent": ua, "Accept": "application/yaml,text/yaml,*/*"})
         try:
             with urllib.request.urlopen(req, timeout=30) as response:
@@ -375,11 +391,16 @@ def subscription_diagnostic(n):
         except urllib.error.HTTPError as exc:
             row.update({"status": int(exc.code), "bytes": 0, "usable": False})
             row.update(response_content_metadata(exc.headers))
+            try:
+                row.update(subscription_payload_info(exc.read()))
+                row["usable"] = False
+            except Exception:
+                pass
         except Exception as exc:
             row.update({"error": type(exc).__name__, "usable": False})
         attempts.append(row)
         time.sleep(1.5)
-    (OUT / f"subscription-diagnostic-{n}.json").write_text(json.dumps({"user_agent": ua, "attempts": attempts}, indent=2), encoding="utf-8")
+    (OUT / f"subscription-diagnostic-{n}.json").write_text(json.dumps({"attempts": attempts}, indent=2), encoding="utf-8")
     if not any(x.get("usable") for x in attempts):
         raise RuntimeError("subscription diagnostic did not obtain an importable HTTP 200 payload")
 
