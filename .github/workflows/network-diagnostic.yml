@@ -1,0 +1,34 @@
+name: Network diagnostic
+on:
+  workflow_dispatch:
+jobs:
+  probe:
+    runs-on: windows-latest
+    steps:
+      - shell: bash
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, subprocess
+          targets = [
+              ('gstatic_http', 'http://www.gstatic.com/generate_204'),
+              ('gstatic_https', 'https://www.gstatic.com/generate_204'),
+              ('cloudflare_http', 'http://www.cloudflare.com/cdn-cgi/trace'),
+              ('cloudflare_https', 'https://www.cloudflare.com/cdn-cgi/trace'),
+              ('example_http', 'http://example.com/'),
+              ('example_https', 'https://example.com/'),
+              ('github_https', 'https://github.com/'),
+          ]
+          rows = []
+          for target_class, target in targets:
+              p = subprocess.run(['curl.exe', '--silent', '--show-error', '--max-time', '15', '-o', os.devnull, '-w', '%{http_code}', target], text=True, capture_output=True)
+              rows.append({
+                  'target_class': target_class,
+                  'curl_exit_code': p.returncode,
+                  'http_code': p.stdout.strip(),
+                  'stderr_length': len(p.stderr),
+                  'stderr_sha256': hashlib.sha256(p.stderr.encode()).hexdigest(),
+                  'has_schannel_signature': 'schannel' in p.stderr.lower(),
+                  'has_tls_signature': any(x in p.stderr.lower() for x in ('tls', 'ssl')),
+              })
+          print(json.dumps(rows, indent=2))
+          PY
