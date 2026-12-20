@@ -48,6 +48,10 @@ def tap_label(labels, timeout=20):
     row = find_label(set(labels), timeout); tap(row); return row
 
 def launch():
+    if adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15).returncode == 0:
+        adb("shell", "settings", "put", "secure", "accessibility_enabled", "1", timeout=10)
+        adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
+            "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
     adb("shell", "am", "start", "-W", "-n", ACT, timeout=30)
     end = time.time()+30
     while time.time() < end:
@@ -160,7 +164,11 @@ def main():
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
     installed=adb("install", "-r", args.apk, timeout=180)
     if installed.returncode: raise RuntimeError("APK installation failed")
-    launch(); screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
+    launch()
+    # TalkBack's first-run notification prompt is a system sheet on Android 15;
+    # dismiss its fixed lower action before reading the app hierarchy.
+    adb("shell", "input", "tap", "540", "1470", timeout=15); time.sleep(2)
+    screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
