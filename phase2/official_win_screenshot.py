@@ -2,6 +2,7 @@
 import argparse, json, subprocess, time
 from pathlib import Path
 import pyautogui
+import pyperclip
 
 def click(x, y):
     pyautogui.click(x, y); time.sleep(2)
@@ -16,8 +17,9 @@ def main():
     statement = ("The Software itself does not provide any proxy server, node, subscription, "
                  "or network access service, and has no partnership, agency, or guarantee "
                  "relationship with any provider of such services.")
-    click(int(w*.50), int(h*.63)); pyautogui.write(statement, interval=0.001)
-    click(int(w*.58), int(h*.75)); time.sleep(3)
+    click(int(w*.50), int(h*.62)); pyautogui.hotkey('ctrl', 'a'); pyperclip.copy(statement); pyautogui.hotkey('ctrl', 'v')
+    click(int(w*.58), int(h*.80)); time.sleep(3)
+    click(int(w*.81), int(h*.84)); time.sleep(5)  # Disclaimer: Agree after the restatement is confirmed
     time.sleep(5)
     # Dashboard / Profiles / Add profile / Link / URL / Submit.
     click(x, int(h*.86)); click(x, int(h*.38)); click(x, int(h*.47)); click(x, int(h*.52))
