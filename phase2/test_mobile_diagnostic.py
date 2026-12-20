@@ -31,6 +31,11 @@ def main():
         assert module.metadata("Dashboard")["label"] == "Dashboard"
         for value in ("https://invalid.example", "hy2://invalid.example", "tuic://invalid.example", "/Users/runner/private"):
             expect_withheld(module, value)
+        source = (ROOT / f"{name}.py").read_text(encoding="utf-8")
+        assert "raw_screenshot_persisted\": False" in source
+        assert "image.save(out" not in source
+        assert "rgb.save(out" not in source
+        assert "idle_image_sha256" not in source
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:
         missing = Path(temporary) / "missing"
