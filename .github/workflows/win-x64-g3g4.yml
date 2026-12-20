@@ -90,8 +90,9 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           Start-Process -FilePath official/FlClash-0.9.6-windows-amd64-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          $candidates = @('C:\Program Files\FlClash\FlClash.exe', "$env:LOCALAPPDATA\Programs\FlClash\FlClash.exe")
-          $app = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $roots = @('C:\Program Files','C:\Program Files (x86)',"$env:LOCALAPPDATA")
+          $app = Get-ChildItem $roots -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -in @('FlClash.exe','WONDERX-V1.exe') } | Select-Object -First 1 -ExpandProperty FullName
           if (-not $app) { throw 'official FlClash executable not found after install' }
           Start-Process $app
       - name: Fixed-coordinate dashboard screenshots only
