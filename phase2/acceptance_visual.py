@@ -96,19 +96,23 @@ def similarity(first, second):
     return float(structural_similarity(a, b, channel_axis=2, data_range=255))
 
 
-def reference_power(reference_dir, running, dark):
+def reference_power(reference_dir, running, dark, round_number=None):
     from PIL import Image
-    round_number = (3 if dark else 1)
+    # Platform comparisons use the canonical light/dark round by default.
+    # The self-test must compare each generated crop with the same source
+    # round; different rounds legitimately contain different surrounding UI.
+    if round_number is None:
+        round_number = (3 if dark else 1)
     stem = "connected" if running else "idle"
     full = Image.open(Path(reference_dir) / f"{stem}-{round_number}.png").convert("RGB")
     return normalized_power(full, (870, 250), 1.0)
 
 
-def reference_flag(reference_dir, country, dark):
+def reference_flag(reference_dir, country, dark, round_number=None):
     import json
     from PIL import Image
     root = Path(reference_dir)
-    choices = (3, 4) if dark else (1, 2)
+    choices = (round_number,) if round_number is not None else ((3, 4) if dark else (1, 2))
     for round_number in choices:
         metadata = json.loads((root / f"flag-country-{round_number}.json").read_text(encoding="utf-8"))
         if metadata.get("expected_exit_country") == country:
