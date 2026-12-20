@@ -194,6 +194,8 @@ jobs:
           PY
           adb shell settings put system screen_off_timeout 600000
           apk=$(find build -name '*.apk' | head -1); test -n "$apk"; adb install --streaming -r "$apk"
+          # The hosted emulator may retain the app's prior crash-recovery flag; start this evidence run fresh.
+          adb shell pm clear com.follow.clash >/dev/null 2>&1 || true
           adb shell settings put global device_provisioned 1
           adb shell settings put secure user_setup_complete 1
           adb shell am force-stop com.google.android.calendar || true
