@@ -22,7 +22,7 @@ class CommonTests(unittest.TestCase):
         self.assertIsNone(fixed_label("a raw node name"))
 
     def test_payload_and_match_selection(self):
-        payload = b"""mixed-port: 7890
+        payload = """mixed-port: 7890
 proxies:
   - {name: '中文甲', type: ss, server: invalid, port: 443}
   - {name: '中文乙', type: ss, server: invalid, port: 443}
@@ -30,7 +30,7 @@ proxies:
 proxy-groups:
   - {name: 'MATCH-GROUP', type: select, proxies: ['中文甲', '中文乙', 'English']}
 rules: ['MATCH,MATCH-GROUP']
-"""
+""".encode("utf-8")
         data, info = subscription_payload_info(payload)
         self.assertTrue(info["usable"] if "usable" in info else True)
         self.assertEqual(info["proxy_entries"], 3)
