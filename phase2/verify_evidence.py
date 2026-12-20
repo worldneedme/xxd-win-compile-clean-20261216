@@ -21,7 +21,7 @@ def evidence_violations(root, subscription_url=""):
     root = Path(root)
     violations = set()
     if not root.is_dir():
-        return {"evidence-directory-missing"}
+        return ["evidence-directory-missing"]
     files = [path for path in root.rglob("*") if path.is_file()]
     if not (root / "gates.json").is_file():
         violations.add("gates-result-missing")
