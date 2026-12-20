@@ -44,9 +44,18 @@ def main():
     install = android.installer_diagnostics(InstallResult())
     assert install["error_codes"] == ["INSTALL_FAILED_NO_MATCHING_ABIS"]
     assert install["failure_codes"] == ["INSTALL_FAILED_NO_MATCHING_ABIS"]
+    assert install["stdout_class"] == "other"
     serialized = json.dumps(install)
     assert "/private/path" not in serialized and "/Users/runner" not in serialized
     assert "raw path" not in serialized
+    class MultipleDevicesResult:
+        returncode = 1
+        stdout = b"Performing Streamed Install\n"
+        stderr = b"adb: error: failed to get feature set: more than one device/emulator\n"
+    multiple = android.installer_diagnostics(MultipleDevicesResult())
+    assert multiple["stdout_class"] == "performing_streamed_install"
+    assert multiple["error_classes"] == ["feature_set_failure", "multiple_devices"]
+    assert "more than one" not in json.dumps(multiple)
 
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:
