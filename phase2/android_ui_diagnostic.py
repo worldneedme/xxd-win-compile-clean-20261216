@@ -48,6 +48,24 @@ def metadata(value):
     return row
 
 
+def installer_diagnostics(result):
+    """Retain only fixed installer error codes and content digests."""
+    stdout = result.stdout.decode("utf-8", "replace")
+    stderr = result.stderr.decode("utf-8", "replace")
+    combined = stdout + "\n" + stderr
+    codes = sorted(set(re.findall(r"INSTALL_FAILED_[A-Z0-9_]+", combined)))
+    failure_codes = sorted(set(re.findall(r"Failure \[([A-Z0-9_]+)(?::[^\]]+)?\]", combined)))
+    return {
+        "returncode": int(result.returncode),
+        "error_codes": codes,
+        "failure_codes": failure_codes,
+        "stdout_length": len(result.stdout),
+        "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
+        "stderr_length": len(result.stderr),
+        "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", required=True)
@@ -72,9 +90,12 @@ def main():
         result["emulator_booted"] = True
         if args.apk:
             installed = adb("install", "-r", os.path.realpath(args.apk), timeout=180)
+            result["install"] = installer_diagnostics(installed)
             result["install_returncode"] = int(installed.returncode)
             if installed.returncode != 0:
-                raise RuntimeError("APK installation failed")
+                raise RuntimeError("APK installation failed: " + ",".join(
+                    result["install"]["error_codes"] + result["install"]["failure_codes"]
+                ))
         abi = adb("shell", "getprop", "ro.product.cpu.abilist", timeout=10)
         abi_text = abi.stdout.decode("utf-8", "replace")
         result["abi_list_sha256"] = hashlib.sha256(abi.stdout).hexdigest()
