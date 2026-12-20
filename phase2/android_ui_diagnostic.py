@@ -1,4 +1,4 @@
-"""Redacted Android diagnostic; persists fixed labels and a fresh idle screenshot only."""
+"""Redacted Android diagnostic; persists fixed labels and capture metadata only."""
 import argparse
 import hashlib
 import io
@@ -56,7 +56,8 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     result = {"status": "diagnostic", "diagnostic": True, "fresh_install": True,
-              "profile_import_attempted": False, "rounds": [], "controls": [], "ocr_matches": []}
+              "profile_import_attempted": False, "raw_screenshot_persisted": False,
+              "rounds": [], "controls": [], "ocr_matches": []}
     try:
         deadline = time.time() + 150
         booted = False
@@ -138,8 +139,6 @@ def main():
                 raise
             except Exception as exc:
                 result["ocr_error"] = type(exc).__name__
-            image.save(out / "idle-1.png", format="PNG")
-            result["idle_image_sha256"] = hashlib.sha256((out / "idle-1.png").read_bytes()).hexdigest()
         result["status"] = "passed"
     except Exception as exc:
         result["status"] = "failed"
