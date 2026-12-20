@@ -15,3 +15,5 @@ jobs:
         run: python3 -m unittest -v phase2/test_acceptance_common.py
       - name: Run existing Windows classifier regressions
         run: python3 phase2/test_subscription_payload_info.py
+      - name: Run hosted macOS smoke regressions
+        run: python3 -m unittest -v phase2/test_macos_smoke.py
