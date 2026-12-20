@@ -95,7 +95,7 @@ jobs:
             runner: macos-15
             artifact: phase3-concord-macos-arm64
           - arch: x86_64
-            runner: macos-13-large
+            runner: macos-15
             artifact: phase3-concord-macos-x86_64
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
