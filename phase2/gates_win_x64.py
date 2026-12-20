@@ -265,6 +265,8 @@ FIXED_ERROR_MESSAGES = {
     "FlClashCore.exe did not remain alive for 30 seconds",
     "imported profile has no valid loopback mixed-port",
     "proxy power-off did not stop FlClashCore.exe",
+    "proxy power-off did not close configured loopback listener",
+    "owned UI power control is not unique",
     "no attempted Chinese proxy node returned 204",
     "at least two distinct actual exit regions are required",
 }
@@ -782,13 +784,39 @@ def dismiss_startup_error_dialog():
         time.sleep(.4)
     return False
 
-def click_power_button():
-    """Click the dashboard power control without matching the refresh/restart text."""
-    # Flutter's dashboard power control is the large blue circular control in
-    # the status card.  Resolve the V1 window at runtime so hosted-runner
-    # chrome/scaling does not change the click target.
-    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-    pyautogui.click(round(870*pw/sw), round(249*ph/sh))
+def click_power_button(n=None, expected_running=None, attempt=1):
+    """Click the unique official power semantics, with the proven scaled fallback."""
+    labels = {"start", "stop", "resume", "开始", "停止", "启动", "继续", "暂停"}
+    matches = []
+    for win in owned_windows():
+        try:
+            elements = win.descendants(control_type="Button")
+        except Exception:
+            continue
+        for element in elements:
+            try:
+                text = (element.window_text() or "").strip().lower()
+                if element.is_visible() and text in labels:
+                    matches.append(element)
+            except Exception:
+                continue
+    method = "scaled-coordinate"
+    bounds = None
+    if len(matches) > 1:
+        raise RuntimeError("owned UI power control is not unique")
+    if matches:
+        rect = matches[0].rectangle()
+        bounds = [rect.left, rect.top, rect.right, rect.bottom]
+        pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+        method = "uia-semantic"
+    else:
+        sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+        pyautogui.click(round(870*pw/sw), round(249*ph/sh))
+    if n is not None:
+        stage = "off" if expected_running else "on"
+        (OUT / f"power-control-{n}-{attempt}-{stage}.json").write_text(json.dumps({
+            "method": method, "semantic_match_count": len(matches), "bounds": bounds,
+        }, indent=2), encoding="utf-8")
     time.sleep(2)
 
 def click_accessible(label, timeout=10):
@@ -1387,7 +1415,7 @@ def one_round(n):
             validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
             # Start the app's own Concord core through the visible power control;
             # no blind keyboard shortcut or deep-link is used.
-            click_power_button()
+            click_power_button(n, False, attempt_offset + 1)
             time.sleep(15)
             if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
             core = next(install_dir.rglob("FlClashCore.exe"))
@@ -1402,10 +1430,30 @@ def one_round(n):
                     raise
                 attempt_metadata["status"] = "proxy_unavailable"
                 (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-                click_power_button()
+                click_power_button(n, True, attempt_offset + 1)
                 deadline = time.time() + 20
-                while core_proc() and time.time() < deadline:
+                while time.time() < deadline:
+                    listeners = core_listeners()
+                    if not core_proc() or not any(row.get("local_port") == proxy_port for row in listeners):
+                        break
                     time.sleep(.5)
+                remaining_processes = core_proc()
+                remaining_listeners = core_listeners()
+                listener_remaining = any(row.get("local_port") == proxy_port for row in remaining_listeners)
+                (OUT / f"power-off-{n}-{attempt_offset + 1}.json").write_text(json.dumps({
+                    "core_process_count": len(remaining_processes),
+                    "configured_port_listener_count": sum(row.get("local_port") == proxy_port for row in remaining_listeners),
+                    "listeners": remaining_listeners,
+                }, indent=2), encoding="utf-8")
+                if listener_remaining:
+                    raise RuntimeError("proxy power-off did not close configured loopback listener")
+                # Some cores remain resident after the app closes its listener.
+                # Clean up only that verified stopped instance before re-powering.
+                for proc in remaining_processes:
+                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/F"], capture_output=True, check=False)
+                deadline = time.time() + 5
+                while core_proc() and time.time() < deadline:
+                    time.sleep(.25)
                 if core_proc():
                     raise RuntimeError("proxy power-off did not stop FlClashCore.exe")
                 for image_path in OUT.glob(f"idle-{n}*.png"):
