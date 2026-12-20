@@ -34,7 +34,8 @@ jobs:
           path: build
       - name: Install tooling and r2 baseline
         shell: pwsh
-        env: {GH_TOKEN: ${{ github.token }}}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
           gh api -H 'Accept: application/octet-stream' '/repos/worldneedme/xxd-build/releases/assets/898342407' > "$env:RUNNER_TEMP\r2.exe"
