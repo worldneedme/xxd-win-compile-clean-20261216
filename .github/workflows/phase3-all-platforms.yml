@@ -190,7 +190,16 @@ jobs:
                 mkdir -p "$ndk27/toolchains/llvm/prebuilt/linux-x86_64/lib"
                 cp -f "$ndk30/toolchains/llvm/prebuilt/linux-x86_64/lib"/libclang.* "$ndk27/toolchains/llvm/prebuilt/linux-x86_64/lib/" || true
               fi
-              GOFLAGS=-mod=mod flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"
+              build_ok=0
+              for attempt in 1 2 3 4 5; do
+                echo "Android Gradle build attempt $attempt/5"
+                if GOFLAGS=-mod=mod flutter build apk --release --target-platform "android-${{ matrix.arch == 'arm64-v8a' && 'arm64' || 'x64' }}"; then
+                  build_ok=1
+                  break
+                fi
+                if [ "$attempt" -lt 5 ]; then sleep 30; fi
+              done
+              test "$build_ok" -eq 1
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
               aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
               "$aapt" dump badging "$apk" > dist/ANDROID-BADGING.txt
