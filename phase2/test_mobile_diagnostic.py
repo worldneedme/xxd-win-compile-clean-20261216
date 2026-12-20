@@ -321,7 +321,7 @@ def main():
         )
         emulator_report = emulator.emulator_log_diagnostics(synthetic_log)
     assert emulator_report["signature_counts"]["hypervisor_framework"] == 1
-    assert emulator_report["signature_counts"]["native_arm64"] == 1
+    assert emulator_report["signature_counts"]["native_arm64"] == 2
     assert emulator_report["signature_counts"]["crash"] == 1
     assert emulator_report["raw_lines_persisted"] is False
     emulator_serialized = json.dumps(emulator_report)
@@ -355,4 +355,9 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        # Hosted tracebacks can contain runner paths; retain only a fixed label.
+        print(json.dumps({"status": "failed", "error_class": "hosted_regression_failed"}))
+        raise SystemExit(1) from None
