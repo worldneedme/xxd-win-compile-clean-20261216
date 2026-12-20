@@ -18,7 +18,8 @@ jobs:
           path: v1
       - name: Download official FlClash 0.9.6 setup
         shell: pwsh
-        env: {GH_TOKEN: ${{ github.token }}}
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference='Stop'
           gh release download v0.9.6 -R concord-net/FlClash -p 'FlClash-0.9.6-windows-amd64-setup.exe' -D official
