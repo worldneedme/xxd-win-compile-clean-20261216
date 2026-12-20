@@ -193,12 +193,25 @@ jobs:
           time.sleep(15)
           PY
           adb shell settings put system screen_off_timeout 600000
-          apk=$(find build -name '*.apk' | head -1); test -n "$apk"; adb install -r "$apk"
+          apk=$(find build -name '*.apk' | head -1); test -n "$apk"; adb install --streaming -r "$apk"
           adb shell settings put global device_provisioned 1
           adb shell settings put secure user_setup_complete 1
           adb shell am force-stop com.google.android.calendar || true
           adb shell input keyevent HOME
-          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity; sleep 8
+          adb shell logcat -c
+          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity
+          for n in $(seq 1 20); do
+            pid=$(adb shell pidof com.follow.clash | tr -d '\r')
+            test -n "$pid" && break
+            sleep 2
+          done
+          if [ -z "${pid:-}" ]; then
+            adb shell dumpsys activity activities | tail -80 || true
+            adb shell logcat -d -t 240 | tail -160 || true
+            exit 1
+          fi
+          sleep 8
+          adb exec-out screencap -p > "screenshots/Android-x86_64/startup.png"
           adb shell input tap 540 1400; sleep 2
           adb shell input tap 540 2260; sleep 2
           adb shell input tap 540 520; sleep 2
