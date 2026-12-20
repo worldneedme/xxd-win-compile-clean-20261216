@@ -192,7 +192,11 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
     primary_blue = sum(1 for r, g, b in bp if r < 100 and 70 < g < 190 and b > 180 and b > g * 1.15)
     exact_primary = sum(1 for r, g, b in bp if (r, g, b) == (0, 122, 255))
     if blue < 300 or primary_blue < 80 or exact_primary < 20:
-        raise RuntimeError("G4 power control lacks saturated exact 0xFF007AFF pixels")
+        raise RuntimeError(
+            "G4 power control lacks saturated exact 0xFF007AFF pixels: "
+            f"running={running}, dark={expected_dark}, blue={blue}, "
+            f"primary={primary_blue}, exact={exact_primary}"
+        )
     cx, cy = button.width // 2, button.height // 2
 
     def glyph_segment(predicate):
