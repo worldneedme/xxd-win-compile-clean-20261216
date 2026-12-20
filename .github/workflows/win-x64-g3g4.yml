@@ -18,6 +18,16 @@ on:
         required: true
         default: '0'
         type: string
+      mac_arm_run:
+        description: Optional Phase3 run containing the macOS arm64 DMG
+        required: false
+        default: ''
+        type: string
+      mac_intel_run:
+        description: Optional Phase3 run containing the macOS x86_64 DMG
+        required: false
+        default: ''
+        type: string
 permissions:
   actions: read
   contents: read
@@ -157,3 +167,71 @@ jobs:
         with:
           name: win-arm64-simplified-${{ github.run_id }}
           path: simplified-evidence/
+
+  simplified-macos-arm64-screenshots:
+    if: ${{ inputs.mac_arm_run != '' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.mac_arm_run }}
+          name: phase3-package-macos-arm64
+          path: build
+      - name: Install arm64 DMG and capture fixed-coordinate screenshots
+        shell: bash
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check pyautogui pillow
+          dmg=$(find build -name '*.dmg' -print -quit); test -s "$dmg"
+          mount=$(hdiutil attach "$dmg" -nobrowse -plist | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); print(next(x["mount-point"] for x in p["system-entities"] if x.get("mount-point")))')
+          app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
+          cp -R "$app" "$RUNNER_TEMP/FlClash.app"
+          hdiutil detach "$mount" -quiet || true
+          mkdir -p macos-evidence
+          python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out macos-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-arm64-simplified-${{ github.run_id }}
+          path: macos-evidence/
+
+  simplified-macos-intel-screenshots:
+    if: ${{ inputs.mac_intel_run != '' }}
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.mac_intel_run }}
+          name: phase3-package-macos-x86_64
+          path: build
+      - name: Install Intel DMG and capture fixed-coordinate screenshots
+        shell: bash
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+        run: |
+          set -euo pipefail
+          python3 -m pip install --disable-pip-version-check pyautogui pillow
+          dmg=$(find build -name '*.dmg' -print -quit); test -s "$dmg"
+          mount=$(hdiutil attach "$dmg" -nobrowse -plist | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); print(next(x["mount-point"] for x in p["system-entities"] if x.get("mount-point")))')
+          app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
+          cp -R "$app" "$RUNNER_TEMP/FlClash.app"
+          hdiutil detach "$mount" -quiet || true
+          mkdir -p macos-evidence
+          python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out macos-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-intel-simplified-${{ github.run_id }}
+          path: macos-evidence/
