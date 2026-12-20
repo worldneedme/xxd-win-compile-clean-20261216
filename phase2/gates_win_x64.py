@@ -865,7 +865,10 @@ def owned_text_elements(pattern, regex=False, contains=False, content_only=False
                         continue
                     if rect.left < window_rect.left + (window_rect.right - window_rect.left) * .25:
                         continue
-                    if rect.top < window_rect.top + (window_rect.bottom - window_rect.top) * .12:
+                    # GroupTabs occupy the first content row and may summarize
+                    # the selected node. Node cards begin below that strip.
+                    top_fraction = .25 if content_only == "node" else .12
+                    if rect.top < window_rect.top + (window_rect.bottom - window_rect.top) * top_fraction:
                         continue
                 text = (element.window_text() or "").strip()
                 matched = (matcher.fullmatch(text) if matcher else
@@ -940,8 +943,19 @@ def capture_owned_ui_state(n, stage, expected=None):
                     visible_edits += 1
                 elif control == "Button":
                     visible_buttons += 1
+                match_classes = []
+                for target_class, target in expected.items():
+                    if text == target:
+                        match_classes.append(target_class + ":exact")
+                    elif text and target in text:
+                        match_classes.append(target_class + ":containing")
+                    if value is not None and value == target:
+                        match_classes.append(target_class + ":value-exact")
+                    elif value is not None and target in value:
+                        match_classes.append(target_class + ":value-containing")
                 row = {"window_index": window_index, "control_type": control,
                        "bounds": [rect.left, rect.top, rect.right, rect.bottom],
+                       "expected_match_classes": match_classes,
                        "text_length": len(text),
                        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None,
                        "value_pattern_available": value is not None if control == "Edit" else None,
@@ -1140,7 +1154,7 @@ def select_node_ui(selection, n):
     # The official ProxyCard commits to its own group on press. Prefer the
     # unique filtered node card directly; clicking an aggregated group-tab
     # semantic can open an unrelated popup and hide the filtered card.
-    node_matches = owned_text_elements(selection["node"], contains=True, content_only=True)
+    node_matches = owned_text_elements(selection["node"], contains=True, content_only="node")
     if len(node_matches) > 1:
         raise RuntimeError("owned UI node target is not unique")
     if len(node_matches) == 1:
@@ -1158,7 +1172,7 @@ def select_node_ui(selection, n):
         group_scope = "unique-visible-content-button"
         node_scope = "unique-visible-content-button-after-group"
         try:
-            click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True, content_only=True)
+            click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True, content_only="node")
         except RuntimeError:
             capture_owned_ui_state(n, "node-target", expected)
             raise RuntimeError("owned UI node target not found") from None
