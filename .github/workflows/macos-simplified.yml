@@ -1,6 +1,9 @@
 name: macOS arm64 simplified screenshots
-on: [workflow_dispatch]
-permissions: {actions: read, contents: read}
+on:
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
 jobs:
   screenshots:
     runs-on: macos-15
