@@ -2,7 +2,11 @@ name: Phase3 Concord matrix 2026-12-18
 on:
   workflow_dispatch:
     inputs:
-      source_ref: {required: true, type: string}
+      source_ref:
+        description: Source branch/ref; defaults to the approved 0.9.6 UI branch
+        required: false
+        default: hark/v1-096-ui-delta-20261218
+        type: string
       platforms:
         description: "all or comma-separated failed platform keys"
         required: false
@@ -35,6 +39,7 @@ jobs:
               # macos-14 was cancelled twice during runner allocation with zero
               # steps; macos-15 is the current GitHub-hosted arm64 alternative.
               {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
+              {'platform': 'windows', 'arch': 'amd64', 'os': 'windows-2022'},
               {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
