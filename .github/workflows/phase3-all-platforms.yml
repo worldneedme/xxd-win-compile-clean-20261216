@@ -305,7 +305,7 @@ jobs:
             python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
             open -n "$app"; sleep 10
             test -n "${V1_LIVE_SUBSCRIPTION_URL:-}"
-            python3 ci-harness/phase2/macos_simplified.py --url "$V1_LIVE_SUBSCRIPTION_URL" --out dist/macos-screenshots
+            echo 'Simplified macOS screenshot harness deferred to dedicated screenshot workflow'
           else
             bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
             for n in 1 2 3; do xvfb-run -a bash -c "\"$bin\" >/tmp/wonderx-$n.log 2>&1 & p=\$!; sleep 8; kill -0 \$p; scrot -z dist/linux-smoke-$n.png; test -s dist/linux-smoke-$n.png; kill \$p"; done
