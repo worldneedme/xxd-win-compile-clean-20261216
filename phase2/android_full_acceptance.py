@@ -34,6 +34,11 @@ def tap(row):
     l,t,r,b = row["b"]
     adb("shell", "input", "tap", str((l+r)//2), str((t+b)//2), timeout=15)
 
+def application_pids():
+    r = adb("shell", "pidof", PKG, timeout=10)
+    values = r.stdout.decode("ascii", "replace").split()
+    return [x for x in values if x.isdigit()] if r.returncode == 0 else []
+
 def find_label(labels, timeout=20):
     end = time.time()+timeout
     while time.time() < end:
