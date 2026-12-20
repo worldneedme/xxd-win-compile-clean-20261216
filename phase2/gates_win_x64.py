@@ -267,6 +267,9 @@ FIXED_ERROR_MESSAGES = {
     "proxy power-off did not stop FlClashCore.exe",
     "proxy power-off did not close configured loopback listener",
     "owned UI power control is not unique",
+    "owned UI group target not found",
+    "owned UI node target not found",
+    "selected Chinese node label is not visible on Dashboard",
     "no attempted Chinese proxy node returned 204",
     "at least two distinct actual exit regions are required",
 }
@@ -836,19 +839,30 @@ def owned_windows():
             if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"}]
 
 
-def owned_text_elements(pattern, regex=False, contains=False):
+def owned_text_elements(pattern, regex=False, contains=False, content_only=False):
     """Find visible app-owned text in memory; never include it in errors/evidence."""
     found = []
     matcher = re.compile(pattern, re.I) if regex else None
     for win in owned_windows():
         try:
             elements = [win] + list(win.descendants())
+            window_rect = win.rectangle()
         except Exception:
             continue
         for element in elements:
             try:
                 if not element.is_visible():
                     continue
+                rect = element.rectangle()
+                if content_only:
+                    # Proxy group/node cards are content Buttons. Navigation
+                    # summaries and the search Edit can contain the same text.
+                    if str(element.element_info.control_type) != "Button":
+                        continue
+                    if rect.left < window_rect.left + (window_rect.right - window_rect.left) * .25:
+                        continue
+                    if rect.top < window_rect.top + (window_rect.bottom - window_rect.top) * .12:
+                        continue
                 text = (element.window_text() or "").strip()
                 matched = (matcher.fullmatch(text) if matcher else
                            (pattern in text if contains and text else text == pattern))
@@ -859,10 +873,10 @@ def owned_text_elements(pattern, regex=False, contains=False):
     return found
 
 
-def click_owned_text(pattern, timeout=15, regex=False, last=False, contains=False, unique=False):
+def click_owned_text(pattern, timeout=15, regex=False, last=False, contains=False, unique=False, content_only=False):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        found = owned_text_elements(pattern, regex=regex, contains=contains)
+        found = owned_text_elements(pattern, regex=regex, contains=contains, content_only=content_only)
         if found and (not unique or len(found) == 1):
             element = found[-1] if last else found[0]
             rect = element.rectangle()
@@ -1120,13 +1134,13 @@ def select_node_ui(selection, n):
                 "query": selection["node"]}
     capture_owned_ui_state(n, "search-filtered", expected)
     try:
-        click_owned_text(selection["group"], timeout=15, contains=True, unique=True)
+        click_owned_text(selection["group"], timeout=15, contains=True, unique=True, content_only=True)
     except RuntimeError:
         capture_owned_ui_state(n, "group-target", expected)
         raise RuntimeError("owned UI group target not found") from None
     time.sleep(1.5)
     try:
-        click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True)
+        click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True, content_only=True)
     except RuntimeError:
         capture_owned_ui_state(n, "node-target", expected)
         raise RuntimeError("owned UI node target not found") from None
@@ -1137,7 +1151,9 @@ def select_node_ui(selection, n):
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
     time.sleep(1)
-    return {"search_open_method": method, "search_input_method": input_method}
+    return {"search_open_method": method, "search_input_method": input_method,
+            "group_click_scope": "unique-visible-content-button",
+            "node_click_scope": "unique-visible-content-button"}
 
 
 def selected_node_visible(name):
