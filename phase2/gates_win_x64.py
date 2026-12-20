@@ -458,6 +458,36 @@ def click_ui_label(label, pattern, timeout):
         return "ocr"
 
 
+def dismiss_external_ok_dialog():
+    """Close one unique visible external OK dialog before OCR navigation."""
+    try:
+        windows = Desktop(backend="uia").windows()
+    except Exception:
+        return False
+    candidates = []
+    for win in windows:
+        try:
+            title = (win.window_text() or "").strip().lower()
+            if not win.is_visible() or title in {"v1", "wonderx v1"}:
+                continue
+            for control in win.descendants():
+                if (control.window_text() or "").strip().lower() not in {"ok", "确定"} or not control.is_visible():
+                    continue
+                rect = control.rectangle()
+                if rect.width() > 0 and rect.height() > 0:
+                    candidates.append(control)
+        except Exception:
+            continue
+    if len(candidates) != 1:
+        return False
+    try:
+        rect = candidates[0].rectangle()
+        pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    except Exception:
+        return False
+    time.sleep(1)
+    return True
+
 def open_profiles_page(method, stage):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
     dismiss_external_ok_dialog()
