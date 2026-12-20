@@ -236,7 +236,10 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
             columns = {dx: sum(1 for dy in range(-20, 21)
                                if idle_ink(*button.getpixel((cx + dx, cy + dy))))
                        for dx in range(-2, 3)}
-            raise RuntimeError(f"G4 idle power control lacks the white vertical power-symbol stem: segment={glyph}, columns={columns}")
+            rows = {dx: [dy for dy in range(-20, 21)
+                         if idle_ink(*button.getpixel((cx + dx, cy + dy)))]
+                    for dx in range(-2, 3)}
+            raise RuntimeError(f"G4 idle power control lacks the white vertical power-symbol stem: segment={glyph}, columns={columns}, rows={rows}")
     flag_metrics = {"required": running}
     if running:
         if not flag_bounds or len(flag_bounds) != 4:
