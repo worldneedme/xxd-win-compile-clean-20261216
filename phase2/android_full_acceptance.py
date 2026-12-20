@@ -62,7 +62,15 @@ def dismiss_startup():
         for row in rows:
             if row["enabled"] and row["text"] in {"同意", "允许", "继续", "确定", "开始使用", "跳过"}:
                 tap(row); clicked = True; time.sleep(1); break
-        if not clicked: return
+        if not clicked: break
+    # The first-run consent sheet in some hosted images has localized text not
+    # in the fixed label allowlist. Its final action is the lowest enabled
+    # button; tap only that bounded control and re-read the hierarchy.
+    rows = ui()
+    buttons = [x for x in rows if x["enabled"] and x["clickable"] and
+               ("Button" in x["class"] or "button" in x["desc"].lower())]
+    if buttons:
+        tap(sorted(buttons, key=lambda x: (x["b"][3], x["b"][2]))[-1]); time.sleep(2)
 
 def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
@@ -152,7 +160,7 @@ def main():
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
     installed=adb("install", "-r", args.apk, timeout=180)
     if installed.returncode: raise RuntimeError("APK installation failed")
-    launch(); import_profile(args.url)
+    launch(); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
