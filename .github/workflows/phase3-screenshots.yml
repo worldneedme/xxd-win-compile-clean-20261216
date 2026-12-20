@@ -60,14 +60,14 @@ jobs:
               time.sleep(3); pyautogui.screenshot(str(out/(name+'.png')))
           # Fixed dashboard coordinates at the hosted 1280x800 desktop.
           def import_subscription():
-              pyautogui.click(430,430); time.sleep(1)
+              pyautogui.click(600,190); time.sleep(1)
               pyautogui.click(650,430); pyautogui.write(url,interval=0.001); time.sleep(.5)
               pyautogui.click(700,600); time.sleep(8)
           def capture_theme(name, dark):
               import subprocess
               value='0' if dark else '1'
               subprocess.run(['powershell','-NoProfile','-Command',f"Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme {value}; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' SystemUsesLightTheme {value}"],check=False)
-              time.sleep(2); shot(name+'-idle'); pyautogui.click(880,590); time.sleep(12); shot(name+'-running')
+              time.sleep(2); shot(name+'-idle'); pyautogui.click(1088,252); time.sleep(12); shot(name+'-running')
           import_subscription(); capture_theme('light',False)
           pyautogui.click(880,590); time.sleep(2); capture_theme('dark',True)
           '@ | Set-Content capture.py
@@ -75,6 +75,9 @@ jobs:
           $env:FLCLASH_ACCEPT_DISCLAIMER='1'; $env:WONDERX_ARCH='${{ matrix.arch }}'
           $app=Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
           Start-Sleep 10
+          $shell=New-Object -ComObject WScript.Shell
+          [void]$shell.AppActivate($app.Id)
+          Start-Sleep 2
           python capture.py
           Stop-Process -Name WONDERX-V1,FlClash -Force -ErrorAction SilentlyContinue
         env:
@@ -126,10 +129,10 @@ jobs:
           url=os.environ['SUBSCRIPTION_URL']
           def shot(n): time.sleep(3); subprocess.run(['screencapture','-x','-m',str(out/(n+'.png'))],check=True)
           def import_subscription():
-              pyautogui.click(430,430); time.sleep(1); pyautogui.click(650,430); pyautogui.write(url,interval=.001); pyautogui.click(700,600); time.sleep(8)
+              pyautogui.click(475,190); time.sleep(1); pyautogui.click(600,430); pyautogui.write(url,interval=.001); pyautogui.click(700,600); time.sleep(8)
           def state(theme):
               subprocess.run(['osascript','-e',f'tell application "System Events" to tell appearance preferences to set dark mode to {str(theme=="dark").lower()}'],check=False); time.sleep(2)
-              shot(theme+'-idle'); pyautogui.click(880,590); time.sleep(12); shot(theme+'-running')
+              shot(theme+'-idle'); pyautogui.click(930,260); time.sleep(12); shot(theme+'-running')
           import_subscription(); state('light'); pyautogui.click(880,590); time.sleep(2); state('dark')
           PY
           python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
