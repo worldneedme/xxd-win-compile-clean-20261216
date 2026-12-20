@@ -35,6 +35,7 @@ jobs:
           path: build
       - name: Install hosted GUI inspection tooling
         shell: bash
+        timeout-minutes: 5
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/venv"
@@ -51,12 +52,17 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/acceptance.app"
           hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null
+          defaults write com.apple.universalaccess VoiceOverEnabled -bool true
+          killall cfprefsd >/dev/null 2>&1 || true
           if ! open -a VoiceOver >/dev/null 2>&1; then echo 'VoiceOver launch returned unavailable' >&2; fi
-          voiceover=$(defaults read com.apple.universalaccess VoiceOverEnabled 2>/dev/null || echo 0)
-          if [ "$voiceover" != '1' ]; then
+          sleep 2
+          for attempt in 1 2 3; do
+            voiceover=$(defaults read com.apple.universalaccess VoiceOverEnabled 2>/dev/null || echo 0)
+            if [ "$voiceover" = '1' ]; then break; fi
+            osascript -e 'tell application "Finder" to activate' >/dev/null
             osascript -e 'tell application "System Events" to key code 96 using {command down}' >/dev/null
-          fi
-          sleep 3
+            sleep 2
+          done
           echo "VoiceOverEnabled=$(defaults read com.apple.universalaccess VoiceOverEnabled 2>/dev/null || echo unknown)"
           open -n "$RUNNER_TEMP/acceptance.app"
       - name: Preflight hosted GUI Python imports

@@ -42,10 +42,19 @@ def metadata(value):
     return row
 
 
-def copy_attr(element, attribute):
+def copy_attr_status(element, attribute):
     from ApplicationServices import AXUIElementCopyAttributeValue
     error, value = AXUIElementCopyAttributeValue(element, attribute, None)
-    return value if error == 0 else None
+    return int(error), value if error == 0 else None
+
+
+def copy_attr(element, attribute):
+    return copy_attr_status(element, attribute)[1]
+
+
+def set_attr(element, attribute, value):
+    from ApplicationServices import AXUIElementSetAttributeValue
+    return int(AXUIElementSetAttributeValue(element, attribute, value))
 
 
 def point_value(value, kind):
@@ -101,6 +110,12 @@ def main():
         pid = int(app.processIdentifier())
         result["pid_alive"] = True
         root = AXUIElementCreateApplication(pid)
+        # Flutter can expose semantics to a manually enabled accessibility
+        # client even when VoiceOver is unavailable on a hosted runner.
+        # Persist only numeric API status, never attribute values or app text.
+        result["manual_accessibility_error_code"] = set_attr(root, "AXManualAccessibility", True)
+        result["enhanced_user_interface_error_code"] = set_attr(root, "AXEnhancedUserInterface", True)
+        time.sleep(3)
         seen = set()
         truncated = 0
 
@@ -121,13 +136,19 @@ def main():
             title = copy_attr(element, "AXTitle")
             value = copy_attr(element, "AXValue")
             description = copy_attr(element, "AXDescription")
-            position = point_value(copy_attr(element, "AXPosition"), "point")
-            size = point_value(copy_attr(element, "AXSize"), "size")
+            position_error, position_value = copy_attr_status(element, "AXPosition")
+            size_error, size_value = copy_attr_status(element, "AXSize")
+            position = point_value(position_value, "point")
+            size = point_value(size_value, "size")
             bounds = None
             if position and size and len(position) == 2 and len(size) == 2:
                 bounds = [position[0], position[1], position[0] + size[0], position[1] + size[1]]
             if len(result["controls"]) < 600:
-                row = {"depth": depth, "role": str(role or "unknown"), "bounds": bounds}
+                row = {"depth": depth, "role": str(role or "unknown"), "bounds": bounds,
+                       "bounds_class": "available" if bounds else "unavailable"}
+                if bounds is None:
+                    row["position_error_code"] = position_error
+                    row["size_error_code"] = size_error
                 if subrole:
                     row["subrole"] = str(subrole)
                 for key, item in (("title", title), ("value", value), ("description", description)):

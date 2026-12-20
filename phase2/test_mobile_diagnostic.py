@@ -2,7 +2,10 @@
 import importlib.util
 import json
 from pathlib import Path
+import sys
 import tempfile
+import types
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,6 +39,27 @@ def main():
         assert "image.save(out" not in source
         assert "rgb.save(out" not in source
         assert "idle_image_sha256" not in source
+    macos = load("macos_ui_diagnostic")
+    class Point:
+        x = 1.25
+        y = 2.5
+    class Size:
+        width = 30.0
+        height = 40.0
+    class Value:
+        def pointValue(self):
+            return Point()
+        def sizeValue(self):
+            return Size()
+    assert macos.point_value(Value(), "point") == [1.25, 2.5]
+    assert macos.point_value(Value(), "size") == [30.0, 40.0]
+    fake_accessibility = types.SimpleNamespace(
+        AXUIElementCopyAttributeValue=lambda element, attribute, unused: (0, "Dashboard"),
+        AXUIElementSetAttributeValue=lambda element, attribute, value: 0,
+    )
+    with mock.patch.dict(sys.modules, {"ApplicationServices": fake_accessibility}):
+        assert macos.copy_attr_status(object(), "AXTitle") == (0, "Dashboard")
+        assert macos.set_attr(object(), "AXManualAccessibility", True) == 0
     android = load("android_ui_diagnostic")
     class InstallResult:
         returncode = 1
