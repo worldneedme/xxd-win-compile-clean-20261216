@@ -70,6 +70,7 @@ jobs:
               if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
               time.sleep(3)
           else: raise SystemExit('emulator boot timed out')
+          time.sleep(15)
           PY
       - name: Run four screenshot and proxy acceptance states
         shell: bash
