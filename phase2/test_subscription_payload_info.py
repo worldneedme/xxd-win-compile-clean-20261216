@@ -94,6 +94,18 @@ for round_number, expected_index in ((1, 0), (2, 1), (3, 2), (4, 4)):
         "round": round_number, "candidate_count": 5, "node_index": expected_index,
         "group_type": "select", "status": "parsed",
     }
+overridden = select_node(fictional_profile, 1, 3)
+assert overridden["node"] == fictional_names[3]
+assert overridden["base_index"] == 3
+assert overridden["metadata"]["node_index"] == 3
+for invalid_base in (-1, len(fictional_names), True, "3"):
+    try:
+        select_node(fictional_profile, 1, invalid_base)
+    except RuntimeError as exc:
+        assert str(exc).startswith("round 1 base index ")
+    else:
+        raise AssertionError("invalid round 1 base index was accepted")
+print("round 1 base-index bounds: hosted synthetic cases passed")
 for invalid in (
     dict(fictional_profile, **{"proxy-groups": [{"name": "路由组", "type": "url-test", "proxies": fictional_names}]}),
     dict(fictional_profile, proxies=[{"name": "node-a", "type": "ss"}], **{"proxy-groups": [{"name": "路由组", "type": "select", "proxies": ["node-a"]}]}),
