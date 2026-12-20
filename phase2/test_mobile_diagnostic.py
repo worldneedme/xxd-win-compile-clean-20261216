@@ -6,6 +6,7 @@ import sys
 import tempfile
 import types
 from unittest import mock
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
 
@@ -201,6 +202,19 @@ def main():
     assert cleared.returncode == 0 and launched.returncode == 0
     assert launch_calls[0] == ("logcat", "-c")
     assert launch_calls[1][:6] == ("shell", "am", "start", "-W", "-n", "com.follow.clash/com.follow.clash.MainActivity")
+
+    hierarchy = (b'UI hierchary dumped to: /dev/tty\n'
+                 b'<hierarchy rotation="0"><node text="Dashboard" '
+                 b'content-desc="private synthetic" bounds="[0,0][1,1]" />'
+                 b'</hierarchy>\nraw serial https://invalid.example /private/path\n')
+    parsed = android.parse_uia_hierarchy(hierarchy)
+    assert parsed.tag == "hierarchy" and len(list(parsed.iter("node"))) == 1
+    try:
+        android.parse_uia_hierarchy(b"raw serial https://invalid.example /private/path")
+    except ET.ParseError as exc:
+        assert "private" not in str(exc) and "https://" not in str(exc)
+    else:
+        raise AssertionError("missing UI hierarchy envelope was accepted")
 
     original_adb = android.adb
     explicit_calls = []

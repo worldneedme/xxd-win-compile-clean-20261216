@@ -207,6 +207,20 @@ def logcat_diagnostics():
     }
 
 
+def parse_uia_hierarchy(payload):
+    """Parse only the XML envelope; adb status text is never persisted."""
+    text = payload.decode("utf-8")
+    start = text.find("<hierarchy")
+    closing = "</hierarchy>"
+    end = text.rfind(closing)
+    if start < 0 or end < start:
+        raise ET.ParseError("UI hierarchy XML envelope missing")
+    root = ET.fromstring(text[start:end + len(closing)])
+    if root.tag != "hierarchy":
+        raise ET.ParseError("unexpected UI hierarchy root")
+    return root
+
+
 def device_diagnostics():
     """Return device counts/states only; serials and raw adb text stay withheld."""
     result = adb("devices", timeout=15)
@@ -355,10 +369,18 @@ def main():
             result["launch_logcat"] = logcat_diagnostics()
             raise RuntimeError("application process not visible after explicit activity launch")
         time.sleep(5)
+        result["pre_uia_logcat"] = logcat_diagnostics()
         dump = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=30)
         result["uia_returncode"] = int(dump.returncode)
+        result["uia_capture"] = {
+            "stdout_length": len(dump.stdout),
+            "stdout_sha256": hashlib.sha256(dump.stdout).hexdigest(),
+            "stderr_length": len(dump.stderr),
+            "stderr_sha256": hashlib.sha256(dump.stderr).hexdigest(),
+        }
         if dump.returncode == 0 and dump.stdout.strip():
-            root = ET.fromstring(dump.stdout)
+            root = parse_uia_hierarchy(dump.stdout)
+            result["uia_xml_envelope"] = "hierarchy"
             nodes = list(root.iter("node"))
             result["uia_control_count"] = len(nodes)
             for element in nodes[:600]:
