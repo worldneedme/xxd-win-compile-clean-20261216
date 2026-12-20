@@ -1,5 +1,5 @@
 name: Android x86_64 full acceptance
-on:
+"on":
   workflow_dispatch:
     inputs:
       source_run: {required: true, type: string}
