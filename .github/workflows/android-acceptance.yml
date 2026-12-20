@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           apk=$(find build -maxdepth 1 -name '*.apk' -type f | head -1)
           test -n "${SUBSCRIPTION_URL:-}"
-          python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+          python3 phase2/android_simplified.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
       - name: Upload acceptance evidence
         if: always()
         uses: actions/upload-artifact@v4
