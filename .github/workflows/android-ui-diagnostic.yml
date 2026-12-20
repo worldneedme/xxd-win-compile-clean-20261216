@@ -1,0 +1,67 @@
+name: Android redacted UI diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+      arch:
+        required: true
+        type: choice
+        options: [arm64-v8a, x86_64]
+permissions: {actions: read, contents: read}
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      EVIDENCE_DIR: evidence
+      ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-${{ inputs.arch }}
+          path: build
+      - name: Start hosted x86_64 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          image='system-images;android-35;google_apis;x86_64'
+          yes | sdkmanager --licenses >/dev/null
+          sdkmanager 'platform-tools' 'emulator' "$image" >/dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force --name acceptance --package "$image" --device 'pixel_6' >/dev/null
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >/dev/null 2>&1 &
+          adb wait-for-device
+      - name: Install Python image tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pillow pytesseract
+          if ! command -v tesseract >/dev/null; then sudo apt-get update >/dev/null; sudo apt-get install -y tesseract-ocr >/dev/null; fi
+      - name: Install APK and capture redacted UI metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk=$(find build -maxdepth 1 -name '*.apk' -type f | head -1); test -n "$apk"
+          "$RUNNER_TEMP/venv/bin/python" phase2/android_ui_diagnostic.py --apk "$apk" --out evidence
+      - name: Verify redaction
+        id: verify
+        if: always()
+        shell: bash
+        run: python3 phase2/verify_evidence.py
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.verify.outcome == 'success'
+        with:
+          name: android-${{ inputs.arch }}-ui-diagnostic-${{ inputs.source_run }}
+          path: evidence/
+          retention-days: 7
+      - name: Stop emulator
+        if: always()
+        shell: bash
+        run: adb emu kill >/dev/null 2>&1 || true
