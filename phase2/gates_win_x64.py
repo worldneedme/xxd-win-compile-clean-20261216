@@ -870,6 +870,11 @@ def owned_text_elements(pattern, regex=False, contains=False, content_only=False
                     top_fraction = .25 if content_only == "node" else .12
                     if rect.top < window_rect.top + (window_rect.bottom - window_rect.top) * top_fraction:
                         continue
+                    if content_only == "node" and rect.bottom - rect.top < 60:
+                        # ListHeader is about 53px high and its summary includes
+                        # the selected proxy. ProxyCard rows are about 86px,
+                        # in both compact-grid and full-width single-column form.
+                        continue
                 text = (element.window_text() or "").strip()
                 matched = (matcher.fullmatch(text) if matcher else
                            (pattern in text if contains and text else text == pattern))
