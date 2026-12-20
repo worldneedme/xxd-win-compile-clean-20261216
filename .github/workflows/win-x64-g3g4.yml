@@ -72,3 +72,38 @@ jobs:
           name: win-${{ inputs.arch }}-g3-g4-${{ inputs.source_run }}
           retention-days: 14
           path: evidence/
+
+  official-windows-x64:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download official FlClash v0.9.6 Release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force official | Out-Null
+          Invoke-WebRequest -Uri 'https://github.com/concord-net/FlClash/releases/download/v0.9.6/FlClash-0.9.6-windows-amd64-setup.exe' -OutFile official/FlClash-0.9.6-windows-amd64-setup.exe
+      - name: Install official package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Start-Process -FilePath official/FlClash-0.9.6-windows-amd64-setup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $candidates = @('C:\Program Files\FlClash\FlClash.exe', "$env:LOCALAPPDATA\Programs\FlClash\FlClash.exe")
+          $app = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $app) { throw 'official FlClash executable not found after install' }
+          Start-Process $app
+      - name: Fixed-coordinate dashboard screenshots only
+        shell: pwsh
+        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check pyautogui pillow
+          New-Item -ItemType Directory -Force official-evidence | Out-Null
+          python phase2/official_win_screenshot.py --url "$env:SUBSCRIPTION_URL" --out official-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: official-flclash-0.9.6-win-x64-screenshots
+          path: official-evidence/
