@@ -40,8 +40,13 @@ INSTALL_SAFE_TOKENS = frozenset("""
     invalid parse parser package permission permissions duplicate shared user uid
     null deprecated verify verification ignoring ignored res asset assets load loaded
     parsefailed bad manifest inconsistent unexpected packageparser inflate inflating
-    binary xml line during installpackageli
+    binary xml line during installpackageli resources arsc compressed aligned
+    alignment boundary
 """.split())
+
+INSTALL_STATUS_NAMES = {
+    "-124": "INSTALL_PARSE_FAILED_RESOURCES_ARSC_COMPRESSED",
+}
 
 
 def digest(value):
@@ -120,6 +125,7 @@ def installer_diagnostics(result):
         "native_library_error": ("native librar", "no matching abis", "failed to extract native"),
         "dexopt_error": ("dexopt",),
         "package_parse_error": ("failed to parse", "failed parse during installpackageli", "package parser", "packageparser", "invalid apk", "bad manifest", "no certificates", "inconsistent certificates", "bad package name"),
+        "resources_arsc_alignment": ("resources.arsc", "resources arsc compressed", "resources arsc aligned"),
         "install_canceled": ("canceled by user", "cancelled by user"),
         "package_manager_died": ("package manager has died", "system server has died"),
     }
@@ -129,7 +135,7 @@ def installer_diagnostics(result):
     bracket_value = failure_bracket.group(1).strip() if failure_bracket else ""
     bracket_class = ("missing" if not failure_bracket else
                      "install_failed_code" if bracket_value.upper().startswith("INSTALL_") else
-                     "numeric_code" if re.fullmatch(r"-?\d+", bracket_value) else
+                     "numeric_code" if re.match(r"-?\d+(?::|\s|$)", bracket_value) else
                      "null" if bracket_value.lower() == "null" else "other")
     exception_classes = sorted(label for needle, label in {
         "java.lang.securityexception": "SecurityException",
@@ -144,6 +150,7 @@ def installer_diagnostics(result):
         "returncode": int(result.returncode),
         "error_codes": codes,
         "failure_codes": failure_codes,
+        "failure_status_names": sorted({INSTALL_STATUS_NAMES[code] for code in failure_codes if code in INSTALL_STATUS_NAMES}),
         "failure_bracket_class": bracket_class,
         "failure_bracket_length": len(bracket_value),
         "error_classes": classes,

@@ -123,6 +123,18 @@ def main():
     numeric = android.installer_diagnostics(NumericFailureResult())
     assert numeric["failure_codes"] == ["-120"]
     assert numeric["failure_bracket_class"] == "numeric_code"
+    class ResourcesArscResult:
+        returncode = 1
+        stdout = b"Failure [-124: Failed parse during installPackageLI: resources.arsc compressed /private/path]\n"
+        stderr = b""
+    resources_arsc = android.installer_diagnostics(ResourcesArscResult())
+    assert resources_arsc["failure_codes"] == ["-124"]
+    assert resources_arsc["failure_status_names"] == ["INSTALL_PARSE_FAILED_RESOURCES_ARSC_COMPRESSED"]
+    assert resources_arsc["failure_bracket_class"] == "numeric_code"
+    assert "resources_arsc_alignment" in resources_arsc["error_classes"]
+    resources_serialized = json.dumps(resources_arsc)
+    assert "/private/path" not in resources_serialized
+    assert "Failed parse during" not in resources_serialized
 
     original_adb = android.adb
     explicit_calls = []
