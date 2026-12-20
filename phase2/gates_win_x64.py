@@ -490,7 +490,6 @@ def dismiss_external_ok_dialog():
 
 def open_profiles_page(method, stage):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
-    dismiss_owned_ok_dialog()
     try:
         page_bounds = wait_for_content_page("Profiles", timeout=8)
     except RuntimeError:
@@ -505,7 +504,6 @@ def open_profiles_page(method, stage):
             click_accessible("Profiles", timeout=15)
             page_bounds = wait_for_content_page("Profiles", timeout=12)
         else:
-            dismiss_owned_ok_dialog()
             stage("profiles-ocr-retry")
             click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
             method += "+ocr-page-retry"
@@ -998,6 +996,25 @@ def dismiss_owned_ok_dialog():
         except Exception:
             ambiguous = True
     if ambiguous or len(candidates) != 1:
+        # Simplified handoff: close one unique visible external OK dialog so
+        # the subsequent OCR click sees the app surface.
+        external = []
+        for win in windows:
+            try:
+                title = (win.window_text() or "").strip().lower()
+                if not win.is_visible() or title in {"v1", "wonderx v1"}:
+                    continue
+                for control in win.descendants():
+                    if (control.window_text() or "").strip().lower() in {"ok", "确定"} and control.is_visible():
+                        rect = control.rectangle()
+                        if rect.width() > 0 and rect.height() > 0: external.append(control)
+            except Exception:
+                continue
+        if len(external) == 1:
+            rect = external[0].rectangle()
+            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            time.sleep(1)
+            return True
         return False
     try:
         rect = candidates[0].rectangle()
