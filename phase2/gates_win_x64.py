@@ -517,6 +517,7 @@ def ui_import_subscription(n):
         (OUT / f"ui-import-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
 
     set_clipboard(URL)
+    dismiss_external_ok_dialog()
     stage("profiles")
     method = click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
     method, page_bounds = open_profiles_page(method, stage)
@@ -996,25 +997,6 @@ def dismiss_owned_ok_dialog():
         except Exception:
             ambiguous = True
     if ambiguous or len(candidates) != 1:
-        # Simplified handoff: close one unique visible external OK dialog so
-        # the subsequent OCR click sees the app surface.
-        external = []
-        for win in windows:
-            try:
-                title = (win.window_text() or "").strip().lower()
-                if not win.is_visible() or title in {"v1", "wonderx v1"}:
-                    continue
-                for control in win.descendants():
-                    if (control.window_text() or "").strip().lower() in {"ok", "确定"} and control.is_visible():
-                        rect = control.rectangle()
-                        if rect.width() > 0 and rect.height() > 0: external.append(control)
-            except Exception:
-                continue
-        if len(external) == 1:
-            rect = external[0].rectangle()
-            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
-            time.sleep(1)
-            return True
         return False
     try:
         rect = candidates[0].rectangle()
