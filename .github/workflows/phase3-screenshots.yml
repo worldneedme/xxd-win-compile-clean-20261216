@@ -204,7 +204,7 @@ jobs:
           adb shell monkey -p com.follow.clash -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
           for n in $(seq 1 20); do
             pid=$(adb shell pidof com.follow.clash | tr -d '\r' || true)
-            resumed=$(adb shell dumpsys activity activities | grep -E 'mResumedActivity:.*com\.follow\.clash/com\.follow\.clash\.MainActivity' || true)
+            resumed=$(adb shell dumpsys window windows | grep -E 'mControlTarget=.*com\.follow\.clash/com\.follow\.clash\.MainActivity' || true)
             if [ -n "$pid" ] && [ -n "$resumed" ]; then break; fi
             sleep 2
           done
