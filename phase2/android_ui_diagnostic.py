@@ -1,0 +1,139 @@
+"""Redacted Android emulator diagnostic; raw UI/OCR/images stay in memory only."""
+import argparse
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+FIXED = {
+    "dashboard", "proxies", "proxy", "settings", "search", "import", "imports",
+    "subscription", "subscriptions", "profile", "profiles", "start", "stop",
+    "system proxy", "enhance", "more", "add", "confirm", "cancel", "ok",
+    "首页", "代理", "设置", "搜索", "导入", "订阅", "配置", "启动", "停止",
+    "系统代理", "增强", "更多", "添加", "确认", "取消", "确定",
+}
+URL_RE = re.compile(r"(?i)(?:https?|ss|ssr|vmess|vless|trojan|hysteria2?)://")
+
+
+def digest(value):
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def signatures(value):
+    low = value.strip().lower()
+    return sorted(s for s in FIXED if s in low)
+
+
+def adb(*args, timeout=30):
+    return subprocess.run(["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          check=False, timeout=timeout)
+
+
+def metadata(value):
+    if not value:
+        return None
+    if URL_RE.search(value):
+        raise RuntimeError("URL-like UI value withheld")
+    return {"length": len(value), "sha256": digest(value), "signatures": signatures(value)}
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--apk")
+    args = parser.parse_args()
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    result = {"status": "diagnostic", "diagnostic": True, "rounds": [], "controls": [], "ocr_matches": []}
+    try:
+        deadline = time.time() + 150
+        booted = False
+        while time.time() < deadline:
+            prop = adb("shell", "getprop", "sys.boot_completed", timeout=10)
+            if prop.returncode == 0 and prop.stdout.decode("utf-8", "replace").strip() == "1":
+                booted = True
+                break
+            time.sleep(3)
+        if not booted:
+            raise RuntimeError("emulator did not boot")
+        result["emulator_booted"] = True
+        if args.apk:
+            installed = adb("install", "-r", os.path.realpath(args.apk), timeout=180)
+            result["install_returncode"] = int(installed.returncode)
+            if installed.returncode != 0:
+                raise RuntimeError("APK installation failed")
+        abi = adb("shell", "getprop", "ro.product.cpu.abilist", timeout=10)
+        result["abi_list_sha256"] = hashlib.sha256(abi.stdout).hexdigest()
+        result["abi_list_length"] = len(abi.stdout.decode("utf-8", "replace").strip().split(","))
+        talkback = adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15)
+        result["talkback_available"] = talkback.returncode == 0 and bool(talkback.stdout.strip())
+        if result["talkback_available"]:
+            adb("shell", "settings", "put", "secure", "accessibility_enabled", "1", timeout=10)
+            adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
+                "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
+        launched = adb("shell", "monkey", "-p", "com.follow.clash", "-c", "android.intent.category.LAUNCHER", "1", timeout=20)
+        if launched.returncode != 0:
+            raise RuntimeError("application launch failed")
+        time.sleep(15)
+        pid = adb("shell", "pidof", "com.follow.clash", timeout=10)
+        result["pid_alive"] = pid.returncode == 0 and bool(pid.stdout.strip())
+        if not result["pid_alive"]:
+            raise RuntimeError("application process not visible")
+        dump = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=30)
+        result["uia_returncode"] = int(dump.returncode)
+        if dump.returncode == 0 and dump.stdout.strip():
+            root = ET.fromstring(dump.stdout)
+            nodes = list(root.iter("node"))
+            result["uia_control_count"] = len(nodes)
+            for element in nodes[:600]:
+                row = {"class": element.attrib.get("class", "unknown"),
+                       "bounds": element.attrib.get("bounds", ""),
+                       "clickable": element.attrib.get("clickable") == "true",
+                       "scrollable": element.attrib.get("scrollable") == "true"}
+                for attribute, key in (("text", "value"), ("content-desc", "description")):
+                    item = metadata(element.attrib.get(attribute, ""))
+                    if item:
+                        row[key] = item
+                result["controls"].append(row)
+            result["uia_truncated_count"] = max(0, len(nodes) - 600)
+        capture = adb("exec-out", "screencap", "-p", timeout=30)
+        result["screen_capture_returncode"] = int(capture.returncode)
+        if capture.returncode == 0 and capture.stdout:
+            from PIL import Image
+            image = Image.open(io.BytesIO(capture.stdout)).convert("RGB")
+            result["screen"] = {"width": image.width, "height": image.height,
+                                "sha256": hashlib.sha256(capture.stdout).hexdigest()}
+            try:
+                import pytesseract
+                data = pytesseract.image_to_data(image, config="--psm 11", output_type=pytesseract.Output.DICT)
+                words = data.get("text", [])
+                for index, raw in enumerate(words):
+                    word = raw.strip()
+                    if not word or URL_RE.search(word):
+                        continue
+                    found = signatures(word)
+                    if found:
+                        result["ocr_matches"].append({
+                            "signatures": found, "length": len(word), "sha256": digest(word),
+                            "bounds": [int(data["left"][index]), int(data["top"][index]),
+                                       int(data["left"][index]) + int(data["width"][index]),
+                                       int(data["top"][index]) + int(data["height"][index])],
+                        })
+            except Exception as exc:
+                result["ocr_error"] = type(exc).__name__
+        result["status"] = "passed"
+    except Exception as exc:
+        result["status"] = "failed"
+        result["error_type"] = type(exc).__name__
+        result["error"] = "Android GUI diagnostic failed"
+    (out / "gates.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+    return 0 if result["status"] == "passed" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
