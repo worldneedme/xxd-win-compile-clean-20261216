@@ -103,6 +103,27 @@ def main():
     assert "closed" in closed["stderr_token_classes"]
     assert "/private/path" not in json.dumps(closed)
 
+    class NestedParserResult:
+        returncode = 1
+        stdout = b"Performing Streamed Install\n"
+        stderr = b"adb: failed to install /private/path/app.apk: Failure [INSTALL_PARSE_FAILED_BAD_MANIFEST: Failed parse during installPackageLI: /data/app/base.apk (at Binary XML file line #7)]\n"
+    nested_parser = android.installer_diagnostics(NestedParserResult())
+    assert nested_parser["error_codes"] == ["INSTALL_PARSE_FAILED_BAD_MANIFEST"]
+    assert nested_parser["failure_codes"] == ["INSTALL_PARSE_FAILED_BAD_MANIFEST"]
+    assert nested_parser["failure_bracket_class"] == "install_failed_code"
+    assert "package_parse_error" in nested_parser["error_classes"]
+    nested_serialized = json.dumps(nested_parser)
+    assert "/private/path" not in nested_serialized
+    assert "/data/app" not in nested_serialized
+    assert "Failed parse during" not in nested_serialized
+    class NumericFailureResult:
+        returncode = 1
+        stdout = b"Failure [-120]\n"
+        stderr = b""
+    numeric = android.installer_diagnostics(NumericFailureResult())
+    assert numeric["failure_codes"] == ["-120"]
+    assert numeric["failure_bracket_class"] == "numeric_code"
+
     original_adb = android.adb
     explicit_calls = []
     def fake_explicit_adb(*args, **kwargs):
