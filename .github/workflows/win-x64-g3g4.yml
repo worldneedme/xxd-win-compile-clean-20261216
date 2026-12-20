@@ -119,7 +119,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
-          run-id: 50570334970
+          run-id: ${{ inputs.source_run }}
           name: phase3-concord-windows-arm64
           path: build
       - name: Install arm64 package
