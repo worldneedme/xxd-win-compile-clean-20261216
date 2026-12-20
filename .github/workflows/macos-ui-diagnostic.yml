@@ -1,0 +1,68 @@
+name: macOS redacted UI diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        type: string
+      arch:
+        required: true
+        type: choice
+        options: [arm64, x86_64]
+permissions: {actions: read, contents: read}
+jobs:
+  diagnostic:
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-13' }}
+    timeout-minutes: 45
+    env:
+      EVIDENCE_DIR: evidence
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-macos-${{ inputs.arch }}
+          path: build
+      - name: Install hosted GUI inspection tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pyobjc-framework-Cocoa pyobjc-framework-Quartz pyobjc-framework-Accessibility pillow pytesseract
+          if ! command -v tesseract >/dev/null; then brew install tesseract; fi
+      - name: Mount exact package and launch fresh app
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg=$(find build -maxdepth 1 -name '*.dmg' -type f | head -1); test -n "$dmg"
+          mkdir -p "$RUNNER_TEMP/mounted"
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+          app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/acceptance.app"
+          hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+          osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null
+          if ! open -a VoiceOver >/dev/null 2>&1; then echo 'VoiceOver launch returned unavailable' >&2; fi
+          open -n "$RUNNER_TEMP/acceptance.app"
+      - name: Capture redacted AX and display metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          sleep 12
+          "$RUNNER_TEMP/venv/bin/python" phase2/macos_ui_diagnostic.py --app "$RUNNER_TEMP/acceptance.app" --out evidence
+      - name: Verify redaction
+        id: verify
+        if: always()
+        shell: bash
+        run: python3 phase2/verify_evidence.py
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.verify.outcome == 'success'
+        with:
+          name: macos-${{ inputs.arch }}-ui-diagnostic-${{ inputs.source_run }}
+          path: evidence/
+          retention-days: 7
+      - name: Stop diagnostic app
+        if: always()
+        shell: bash
+        run: pkill -f 'acceptance.app' || true
