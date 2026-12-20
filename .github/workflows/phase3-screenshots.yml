@@ -202,7 +202,7 @@ jobs:
           adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity
           for n in $(seq 1 20); do
             pid=$(adb shell pidof com.follow.clash | tr -d '\r')
-            test -n "$pid" && break
+            if [ -n "$pid" ]; then break; fi
             sleep 2
           done
           if [ -z "${pid:-}" ]; then
