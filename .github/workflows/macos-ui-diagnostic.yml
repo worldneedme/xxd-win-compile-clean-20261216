@@ -9,6 +9,11 @@ on:
         required: true
         type: choice
         options: [arm64, x86_64]
+      artifact_name:
+        description: Optional preserved package artifact name when the build stopped before final upload
+        required: false
+        type: string
+        default: ''
 permissions: {actions: read, contents: read}
 jobs:
   diagnostic:
@@ -26,7 +31,7 @@ jobs:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
           run-id: ${{ inputs.source_run }}
-          name: phase3-concord-macos-${{ inputs.arch }}
+          name: ${{ inputs.artifact_name || format('phase3-concord-macos-{0}', inputs.arch) }}
           path: build
       - name: Install hosted GUI inspection tooling
         shell: bash
