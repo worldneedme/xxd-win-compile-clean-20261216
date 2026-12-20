@@ -211,26 +211,26 @@ jobs:
                 echo 'Release keystore missing; refusing unsigned Concord replacement' >&2; exit 1
               fi
               python3 - "$apk" <<'PY' | tee dist/ANDROID-RESOURCES.txt
-              import struct, sys, zipfile
-              path = sys.argv[1]
-              try:
-                  with zipfile.ZipFile(path) as archive:
-                      info = archive.getinfo("resources.arsc")
-                      if info.compress_type != zipfile.ZIP_STORED:
-                          raise SystemExit("resources.arsc must be stored uncompressed")
-                      with open(path, "rb") as raw:
-                          raw.seek(info.header_offset)
-                          header = raw.read(30)
-                      if len(header) != 30 or header[:4] != b"PK\x03\x04":
-                          raise SystemExit("invalid resources.arsc local header")
-                      name_length, extra_length = struct.unpack("<HH", header[26:30])
-                      data_offset = info.header_offset + 30 + name_length + extra_length
-                      if data_offset % 4:
-                          raise SystemExit("resources.arsc data is not 4-byte aligned")
-              except (KeyError, OSError, struct.error, zipfile.BadZipFile):
-                  raise SystemExit("invalid resources.arsc package metadata") from None
-              print("resources.arsc compression=stored data_offset_mod4=0")
-              PY
+          import struct, sys, zipfile
+          path = sys.argv[1]
+          try:
+              with zipfile.ZipFile(path) as archive:
+                  info = archive.getinfo("resources.arsc")
+                  if info.compress_type != zipfile.ZIP_STORED:
+                      raise SystemExit("resources.arsc must be stored uncompressed")
+                  with open(path, "rb") as raw:
+                      raw.seek(info.header_offset)
+                      header = raw.read(30)
+                  if len(header) != 30 or header[:4] != b"PK\x03\x04":
+                      raise SystemExit("invalid resources.arsc local header")
+                  name_length, extra_length = struct.unpack("<HH", header[26:30])
+                  data_offset = info.header_offset + 30 + name_length + extra_length
+                  if data_offset % 4:
+                      raise SystemExit("resources.arsc data is not 4-byte aligned")
+          except (KeyError, OSError, struct.error, zipfile.BadZipFile):
+              raise SystemExit("invalid resources.arsc package metadata") from None
+          print("resources.arsc compression=stored data_offset_mod4=0")
+          PY
               "$aligner" -c -p 4 "$apk"
               unzip -l "$apk" | tee dist/APK-FILES.txt
               abi='${{ matrix.arch }}'
