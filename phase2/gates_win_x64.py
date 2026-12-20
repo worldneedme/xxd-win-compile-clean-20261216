@@ -822,9 +822,11 @@ def click_owned_text(pattern, timeout=15, regex=False, last=False):
     raise RuntimeError("owned UI text target not found")
 
 
-def capture_owned_ui_state(n, stage):
+def capture_owned_ui_state(n, stage, expected=None):
     """Record control metadata only; never persist raw UIA text or node names."""
     rows = []
+    visible_texts = []
+    expected = expected or {}
     visible_edits = 0
     visible_buttons = 0
     element_count = 0
@@ -846,6 +848,7 @@ def capture_owned_ui_state(n, stage):
                     continue
                 control = str(element.element_info.control_type)
                 text = (element.window_text() or "").strip()
+                visible_texts.append((control, text))
                 rect = element.rectangle()
                 if control == "Edit":
                     visible_edits += 1
@@ -861,9 +864,19 @@ def capture_owned_ui_state(n, stage):
                 rows.append(row)
             except Exception:
                 continue
+    expected_rows = []
+    for target_class, target in expected.items():
+        expected_rows.append({
+            "target_class": target_class,
+            "target_sha256": hashlib.sha256(target.encode("utf-8")).hexdigest(),
+            "exact_matches": sum(text == target for _, text in visible_texts),
+            "containing_matches": sum(target in text for _, text in visible_texts if text),
+            "edit_exact_matches": sum(control == "Edit" and text == target for control, text in visible_texts),
+        })
     (OUT / f"owned-ui-{n}-{stage}.json").write_text(json.dumps({
         "window_count": len(owned_windows()), "element_count": element_count,
         "visible_edit_count": visible_edits, "visible_button_count": visible_buttons,
+        "expected_matches": expected_rows,
         "elements": rows[:800], "truncated": len(rows) > 800,
     }, indent=2), encoding="utf-8")
 
@@ -956,9 +969,20 @@ def select_node_ui(selection, n):
     capture_owned_ui_state(n, "search-open")
     paste_owned_edit(selection["node"], n)
     time.sleep(2)
-    click_owned_text(re.escape(selection["group"]), timeout=15)
+    expected = {"group_target": selection["group"], "node_target": selection["node"],
+                "query": selection["node"]}
+    capture_owned_ui_state(n, "search-filtered", expected)
+    try:
+        click_owned_text(re.escape(selection["group"]), timeout=15)
+    except RuntimeError:
+        capture_owned_ui_state(n, "group-target", expected)
+        raise RuntimeError("owned UI group target not found") from None
     time.sleep(1.5)
-    click_owned_text(re.escape(selection["node"]), timeout=15, last=True)
+    try:
+        click_owned_text(re.escape(selection["node"]), timeout=15, last=True)
+    except RuntimeError:
+        capture_owned_ui_state(n, "node-target", expected)
+        raise RuntimeError("owned UI node target not found") from None
     time.sleep(1.5)
     # Clearing the query restores all groups; moving to Dashboard closes search.
     edit = owned_edit(n=n, stage="search-clear")
