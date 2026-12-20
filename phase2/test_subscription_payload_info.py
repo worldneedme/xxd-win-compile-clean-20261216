@@ -41,6 +41,13 @@ proxies_only = b"""proxies:
     port: 443
 """
 inline = b"proxies: [{name: test-node-a, type: ss, server: 192.0.2.1, port: 443}]\n"
+flow_style = b"""mixed-port: 7890
+proxies:
+  - {name: test-node-a, type: ss, server: 192.0.2.1, port: 443}
+  - {name: test-node-b, type: ss, server: 192.0.2.2, port: 443}
+proxy-groups:
+  - {name: test-group, type: select, proxies: [test-node-a, test-node-b]}
+"""
 html = b"<!doctype html><html><head><title>Error</title></head><body>" + b"x" * 5700 + b"</body></html>"
 challenge = b"<!doctype html><html><head><title>Just a moment...</title></head><body>Cloudflare</body></html>"
 misleading_html = b"<html><body><pre>proxies:\n  - name: not-a-real-node\n</pre></body></html>" + b"x" * 64
@@ -50,6 +57,7 @@ cases = [
     ("yaml-despite-html-mime", yaml_payload, True, "clash-yaml", 1),
     ("proxies-only", proxies_only, True, "clash-yaml", 1),
     ("inline-proxies", inline, True, "clash-yaml", 1),
+    ("flow-style-yaml", flow_style, True, "clash-yaml", 1),
     ("html-error", html, False, "unknown", 0),
     ("cloudflare-challenge", challenge, False, "unknown", 0),
     ("misleading-html", misleading_html, False, "unknown", 0),
