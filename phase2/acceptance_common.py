@@ -197,17 +197,22 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
 
     def glyph_segment(predicate):
         # Normalization and platform pixel rounding may move the solid stem by
-        # a pixel or two. Measure a contiguous vertical run in the central
-        # columns instead of assuming one hard-coded pair of rows.
+        # a pixel or two and interpolate one pixel below the ink threshold.
+        # Measure central columns while tolerating only a single-pixel gap.
         best = 0
         for dx in range(-2, 3):
             run = 0
+            gap = 0
             for dy in range(-20, 21):
                 if predicate(*button.getpixel((cx + dx, cy + dy))):
                     run += 1
+                    gap = 0
                     best = max(best, run)
                 else:
-                    run = 0
+                    gap += 1
+                    if gap > 1:
+                        run = 0
+                        gap = 0
         return best
 
     neutral_center = 0
