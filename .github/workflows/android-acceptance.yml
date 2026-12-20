@@ -55,7 +55,9 @@ jobs:
         run: |
           set -euo pipefail
           sdkmanager --licenses </dev/null >/dev/null || true
+          set +o pipefail
           yes | sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >/dev/null
+          set -o pipefail
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
           emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
