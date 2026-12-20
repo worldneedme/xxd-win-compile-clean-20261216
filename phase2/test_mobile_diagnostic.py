@@ -36,6 +36,18 @@ def main():
         assert "image.save(out" not in source
         assert "rgb.save(out" not in source
         assert "idle_image_sha256" not in source
+    android = load("android_ui_diagnostic")
+    class InstallResult:
+        returncode = 1
+        stdout = b"adb: failed to install /private/path/app.apk: Failure [INSTALL_FAILED_NO_MATCHING_ABIS: failed to extract native libraries]\n"
+        stderr = b"raw path /Users/runner/private must not be persisted\n"
+    install = android.installer_diagnostics(InstallResult())
+    assert install["error_codes"] == ["INSTALL_FAILED_NO_MATCHING_ABIS"]
+    assert install["failure_codes"] == ["INSTALL_FAILED_NO_MATCHING_ABIS"]
+    serialized = json.dumps(install)
+    assert "/private/path" not in serialized and "/Users/runner" not in serialized
+    assert "raw path" not in serialized
+
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:
         missing = Path(temporary) / "missing"
