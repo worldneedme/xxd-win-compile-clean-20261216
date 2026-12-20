@@ -114,6 +114,16 @@ jobs:
         with: {flutter-version: '3.50.1', channel: master, cache: true}
       - uses: actions/setup-go@v5
         with: {go-version: '1.27.1', cache: true, cache-dependency-path: core/go.sum}
+      - name: Restore hosted Gradle cache
+        if: ${{ matrix.platform == 'android' }}
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ matrix.arch }}-${{ hashFiles('android/**/*.gradle*', 'android/**/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ matrix.arch }}-
       - name: Rust Concord contract and build
         shell: bash
         env:
@@ -197,7 +207,7 @@ jobs:
                   build_ok=1
                   break
                 fi
-                if [ "$attempt" -lt 5 ]; then sleep 30; fi
+                if [ "$attempt" -lt 5 ]; then sleep $((60 * attempt)); fi
               done
               test "$build_ok" -eq 1
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
