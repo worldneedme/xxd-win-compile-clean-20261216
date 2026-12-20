@@ -1,0 +1,30 @@
+name: Shared acceptance visual self-test
+on:
+  workflow_dispatch:
+permissions: {actions: read, contents: read}
+jobs:
+  selftest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: 50569206560
+          name: win-amd64-g3-g4-50554793308
+          path: reference
+      - name: Install hosted test dependencies
+        run: python3 -m pip install --disable-pip-version-check pillow numpy opencv-python-headless scikit-image pyyaml pytesseract
+      - name: Run shared acceptance regressions
+        env:
+          PYTHONPATH: phase2
+          WIN_X64_REFERENCE: reference
+        run: |
+          set -euo pipefail
+          python3 phase2/test_acceptance_visual.py
+          python3 phase2/test_acceptance_common.py
+          python3 phase2/test_subscription_payload_info.py
+          python3 phase2/test_mobile_diagnostic.py
+          python3 phase2/test_macos_smoke.py
