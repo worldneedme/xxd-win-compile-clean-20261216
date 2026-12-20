@@ -1,0 +1,41 @@
+name: macOS arm64 simplified screenshots
+on:
+  workflow_dispatch:
+    inputs:
+      source_run: {required: true, type: string}
+      arch: {required: true, type: choice, options: [arm64, x86_64]}
+permissions: {actions: read, contents: read}
+jobs:
+  screenshots:
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-macos-${{ inputs.arch }}
+          path: build
+      - name: Install screenshot tooling
+        run: python3 -m pip install --disable-pip-version-check pyautogui pillow
+      - name: Mount and launch
+        run: |
+          set -euo pipefail
+          dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -n "$dmg"
+          mkdir -p "$RUNNER_TEMP/mounted" evidence
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+          app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/acceptance.app"; hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+          open -n "$RUNNER_TEMP/acceptance.app"; sleep 10
+      - name: Fixed-coordinate screenshots and proxy country
+        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}}
+        run: python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-${{ inputs.arch }}-simplified-${{ inputs.source_run }}
+          path: evidence/
+          retention-days: 14
