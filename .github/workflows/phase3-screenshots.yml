@@ -124,7 +124,7 @@ jobs:
           import pyautogui
           out=Path('screenshots')/('macOS-'+os.environ['WONDERX_ARCH']); out.mkdir(parents=True,exist_ok=True)
           url=os.environ['SUBSCRIPTION_URL']
-          def shot(n): time.sleep(3); subprocess.run(['screencapture','-x',str(out/(n+'.png'))],check=True)
+          def shot(n): time.sleep(3); subprocess.run(['screencapture','-x','-m',str(out/(n+'.png'))],check=True)
           def import_subscription():
               pyautogui.click(430,430); time.sleep(1); pyautogui.click(650,430); pyautogui.write(url,interval=.001); pyautogui.click(700,600); time.sleep(8)
           def state(theme):
