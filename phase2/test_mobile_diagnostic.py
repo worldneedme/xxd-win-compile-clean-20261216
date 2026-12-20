@@ -311,6 +311,38 @@ def main():
         android.adb = original_adb
     assert pid_calls == [("shell", "pidof", "com.follow.clash")]
 
+    emulator = load("android_emulator_diagnostic")
+    with tempfile.TemporaryDirectory() as temporary:
+        synthetic_log = Path(temporary) / "emulator.log"
+        synthetic_log.write_text(
+            "HVF error arm64 qemu-system-aarch64 crashed\n"
+            "raw serial https://invalid.example /Users/runner/private\n",
+            encoding="utf-8",
+        )
+        emulator_report = emulator.emulator_log_diagnostics(synthetic_log)
+    assert emulator_report["signature_counts"]["hypervisor_framework"] == 1
+    assert emulator_report["signature_counts"]["native_arm64"] == 1
+    assert emulator_report["signature_counts"]["crash"] == 1
+    assert emulator_report["raw_lines_persisted"] is False
+    emulator_serialized = json.dumps(emulator_report)
+    assert "raw serial" not in emulator_serialized
+    assert "https://" not in emulator_serialized
+    assert "/Users/runner" not in emulator_serialized
+    devices = emulator.parse_device_states(
+        "List of devices attached\nemulator-1234\tdevice\n127.0.0.1:5555\toffline\n"
+    )
+    assert devices["device_count"] == 2
+    assert devices["state_counts"] == {"device": 1, "offline": 1}
+    assert "emulator-1234" not in json.dumps(devices)
+    assert "127.0.0.1" not in json.dumps(devices)
+    processes = emulator.classify_processes(
+        "/private/qemu-system-aarch64\nemulator\nqemu-system-riscv64\n"
+    )
+    assert processes["process_counts"] == {"emulator": 1, "qemu_arm64": 1, "other_qemu": 1}
+    assert processes["pids_persisted"] is False
+    assert processes["command_lines_persisted"] is False
+    assert "/private" not in json.dumps(processes)
+
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:
         missing = Path(temporary) / "missing"
@@ -319,7 +351,7 @@ def main():
         empty.mkdir()
         assert "gates-result-missing" in verifier.evidence_violations(empty)
         json.dumps(verifier.evidence_violations(missing))
-    print(json.dumps({"status": "passed", "suites": 3}))
+    print(json.dumps({"status": "passed", "suites": 4}))
 
 
 if __name__ == "__main__":

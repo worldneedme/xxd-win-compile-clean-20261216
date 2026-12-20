@@ -135,6 +135,7 @@ jobs:
             test -w /dev/kvm
           fi
           emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          set +e
           python3 - <<'PY'
           import subprocess
 
@@ -146,10 +147,18 @@ jobs:
                   timeout=180,
               )
           except subprocess.TimeoutExpired:
-              raise SystemExit("bounded emulator wait timed out; raw log withheld")
+              raise SystemExit(124)
           if completed.returncode != 0:
-              raise SystemExit("emulator wait failed; raw log withheld")
+              raise SystemExit(1)
           PY
+          wait_status=$?
+          set -e
+          echo 'Emulator wait finished; fixed redacted diagnostics follow'
+          python3 phase2/android_emulator_diagnostic.py --log "$RUNNER_TEMP/emulator.log" || true
+          if [[ "$wait_status" -ne 0 ]]; then
+            echo "Bounded emulator wait failed with status $wait_status; raw output withheld"
+            exit "$wait_status"
+          fi
       - name: Install Python image tooling
         shell: bash
         run: |
