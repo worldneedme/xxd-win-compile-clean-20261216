@@ -167,6 +167,41 @@ def main():
     assert "/private/path" not in resources_serialized
     assert "Failed parse during" not in resources_serialized
 
+    class LogcatResult:
+        returncode = 0
+        stdout = (b"AndroidRuntime: FATAL EXCEPTION: private synthetic text\n"
+                  b"UnsatisfiedLinkError: dlopen failed: libclash.so /private/path https://invalid.example\n"
+                  b"SIGSEGV libflutter.so libapp.so FlutterJNI\n")
+        stderr = b"raw serial and subscription must not be persisted"
+    original_adb = android.adb
+    android.adb = lambda *args, **kwargs: LogcatResult()
+    try:
+        logcat = android.logcat_diagnostics()
+    finally:
+        android.adb = original_adb
+    assert logcat["signature_counts"]["fatal_exception"] == 1
+    assert logcat["signature_counts"]["native_link_error"] == 1
+    assert logcat["signature_counts"]["concord_native_mentioned"] == 1
+    assert logcat["signature_counts"]["sigsegv"] == 1
+    logcat_serialized = json.dumps(logcat)
+    assert "/private/path" not in logcat_serialized
+    assert "https://" not in logcat_serialized
+    assert "private synthetic" not in logcat_serialized
+    assert "raw serial" not in logcat_serialized
+
+    launch_calls = []
+    def fake_launch_adb(*args, **kwargs):
+        launch_calls.append(args)
+        return android.subprocess.CompletedProcess(args, 0, b"", b"")
+    android.adb = fake_launch_adb
+    try:
+        cleared, launched = android.launch_explicit_activity()
+    finally:
+        android.adb = original_adb
+    assert cleared.returncode == 0 and launched.returncode == 0
+    assert launch_calls[0] == ("logcat", "-c")
+    assert launch_calls[1][:6] == ("shell", "am", "start", "-W", "-n", "com.follow.clash/com.follow.clash.MainActivity")
+
     original_adb = android.adb
     explicit_calls = []
     def fake_explicit_adb(*args, **kwargs):

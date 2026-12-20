@@ -172,6 +172,41 @@ def installer_diagnostics(result):
     }
 
 
+def launch_explicit_activity():
+    """Launch the verified MainActivity and return only CompletedProcess objects."""
+    cleared = adb("logcat", "-c", timeout=10)
+    launched = adb("shell", "am", "start", "-W", "-n",
+                   "com.follow.clash/com.follow.clash.MainActivity", timeout=30)
+    return cleared, launched
+
+
+def logcat_diagnostics():
+    """Classify launch failures without retaining logcat lines or device data."""
+    result = adb("logcat", "-d", "-v", "brief", timeout=25)
+    text = result.stdout.decode("utf-8", "replace") + "\n" + result.stderr.decode("utf-8", "replace")
+    signatures = {
+        "fatal_exception": "FATAL EXCEPTION",
+        "android_runtime": "AndroidRuntime",
+        "native_link_error": "UnsatisfiedLinkError",
+        "dlopen_failed": "dlopen failed",
+        "concord_native_mentioned": "libclash.so",
+        "flutter_native_mentioned": "libflutter.so",
+        "app_native_mentioned": "libapp.so",
+        "flutter_jni": "FlutterJNI",
+        "sigsegv": "SIGSEGV",
+        "sigabrt": "SIGABRT",
+        "application_not_responding": "ANR in ",
+    }
+    return {
+        "returncode": int(result.returncode),
+        "line_count": len(text.splitlines()),
+        "byte_count": len(result.stdout) + len(result.stderr),
+        "sha256": hashlib.sha256(result.stdout + result.stderr).hexdigest(),
+        "signature_counts": {name: text.count(needle) for name, needle in signatures.items()
+                             if needle in text},
+    }
+
+
 def device_diagnostics():
     """Return device counts/states only; serials and raw adb text stay withheld."""
     result = adb("devices", timeout=15)
@@ -299,14 +334,27 @@ def main():
         accessibility = adb("shell", "settings", "get", "secure", "accessibility_enabled", timeout=10)
         result["talkback_enabled"] = "com.google.android.marvin.talkback/.TalkBackService" in enabled.stdout.decode("utf-8", "replace")
         result["accessibility_enabled"] = accessibility.stdout.decode("utf-8", "replace").strip() == "1"
-        launched = adb("shell", "monkey", "-p", "com.follow.clash", "-c", "android.intent.category.LAUNCHER", "1", timeout=20)
-        if launched.returncode != 0:
-            raise RuntimeError("application launch failed")
-        time.sleep(15)
-        pid = adb("shell", "pidof", "com.follow.clash", timeout=10)
-        result["pid_alive"] = pid.returncode == 0 and bool(pid.stdout.strip())
-        if not result["pid_alive"]:
-            raise RuntimeError("application process not visible")
+        # Use the package's verified launchable activity rather than monkey's
+        # broadcast-style launch. Output is reduced to fixed metadata only.
+        cleared, launched = launch_explicit_activity()
+        result["launch_logcat_clear_returncode"] = int(cleared.returncode)
+        result["launch"] = installer_diagnostics(launched)
+        deadline = time.time() + 30
+        polls = 0
+        pid_alive = False
+        while time.time() < deadline:
+            polls += 1
+            pid = adb("shell", "pidof", "com.follow.clash", timeout=10)
+            pid_alive = pid.returncode == 0 and bool(pid.stdout.strip())
+            if pid_alive:
+                break
+            time.sleep(1)
+        result["process_poll_count"] = polls
+        result["pid_alive"] = pid_alive
+        if launched.returncode != 0 or not pid_alive:
+            result["launch_logcat"] = logcat_diagnostics()
+            raise RuntimeError("application process not visible after explicit activity launch")
+        time.sleep(5)
         dump = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=30)
         result["uia_returncode"] = int(dump.returncode)
         if dump.returncode == 0 and dump.stdout.strip():
