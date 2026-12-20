@@ -16,6 +16,14 @@ def ui():
     r = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=30)
     raw = r.stdout.decode("utf-8", "replace")
     a, b = raw.find("<hierarchy"), raw.rfind("</hierarchy>")
+    if a < 0 or b < a:
+        # Some Android 15 images return an empty /dev/tty stream while the
+        # hierarchy itself is healthy. Reuse the same UIAutomator dump via a
+        # device file; do not infer controls from pixels or add new selectors.
+        adb("shell", "uiautomator", "dump", "/sdcard/window.xml", timeout=30)
+        saved = adb("exec-out", "cat", "/sdcard/window.xml", timeout=30)
+        raw = saved.stdout.decode("utf-8", "replace")
+        a, b = raw.find("<hierarchy"), raw.rfind("</hierarchy>")
     if a < 0 or b < a: raise RuntimeError("UI hierarchy unavailable")
     import xml.etree.ElementTree as ET
     root = ET.fromstring(raw[a:b+12]); rows = []
