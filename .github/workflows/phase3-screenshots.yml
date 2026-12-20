@@ -202,7 +202,7 @@ jobs:
           adb shell logcat -c
           adb shell am start -S -W -n com.follow.clash/com.follow.clash.MainActivity
           for n in $(seq 1 20); do
-            pid=$(adb shell pidof com.follow.clash | tr -d '\r')
+            pid=$(adb shell pidof com.follow.clash | tr -d '\r' || true)
             resumed=$(adb shell dumpsys activity activities | grep -E 'mResumedActivity:.*com\.follow\.clash/.MainActivity' || true)
             if [ -n "$pid" ] && [ -n "$resumed" ]; then break; fi
             sleep 2
