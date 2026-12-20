@@ -3,8 +3,13 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+import sys
 
 from PIL import Image, ImageDraw
+
+# unittest discovery starts at the repository root; direct execution starts in
+# phase2. Support both hosted invocation styles without installing anything.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from acceptance_common import (
     country_from_trace, fetch_subscription, fixed_label, proxy_port,
