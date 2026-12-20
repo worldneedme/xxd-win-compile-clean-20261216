@@ -48,6 +48,11 @@ jobs:
           osascript -e 'tell application "System Events" to tell appearance preferences to set dark mode to false' >/dev/null
           if ! open -a VoiceOver >/dev/null 2>&1; then echo 'VoiceOver launch returned unavailable' >&2; fi
           open -n "$RUNNER_TEMP/acceptance.app"
+      - name: Preflight hosted GUI Python imports
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$RUNNER_TEMP/venv/bin/python" -c 'import AppKit, ApplicationServices, Quartz, PIL, pytesseract; print("hosted GUI imports passed")'
       - name: Capture redacted AX and display metadata
         shell: bash
         run: |
