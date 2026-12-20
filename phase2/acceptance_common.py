@@ -196,8 +196,19 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
     cx, cy = button.width // 2, button.height // 2
 
     def glyph_segment(predicate):
-        return sum(1 for dx in (0, 1) for dy in range(-12, -1)
-                   if predicate(*button.getpixel((cx + dx, cy + dy))))
+        # Normalization and platform pixel rounding may move the solid stem by
+        # a pixel or two. Measure a contiguous vertical run in the central
+        # columns instead of assuming one hard-coded pair of rows.
+        best = 0
+        for dx in range(-2, 3):
+            run = 0
+            for dy in range(-20, 21):
+                if predicate(*button.getpixel((cx + dx, cy + dy))):
+                    run += 1
+                    best = max(best, run)
+                else:
+                    run = 0
+        return best
 
     neutral_center = 0
     for dx in range(-20, 21):
