@@ -12,7 +12,7 @@ on:
 permissions: {actions: read, contents: read}
 jobs:
   diagnostic:
-    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-13' }}
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
     timeout-minutes: 45
     env:
       EVIDENCE_DIR: evidence
