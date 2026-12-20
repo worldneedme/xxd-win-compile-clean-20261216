@@ -76,6 +76,12 @@ def main():
     result = {"status": "diagnostic", "diagnostic": True, "fresh_launch": True,
               "profile_import_attempted": False, "raw_screenshot_persisted": False,
               "rounds": [], "controls": [], "windows": [], "ocr_matches": []}
+    voiceover = subprocess.run(["defaults", "read", "com.apple.universalaccess", "VoiceOverEnabled"],
+                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                               check=False, timeout=10)
+    voiceover_value = voiceover.stdout.decode("ascii", "replace").strip()
+    result["voiceover_enabled"] = voiceover_value == "1"
+    result["voiceover_readback_class"] = voiceover_value if voiceover_value in ("0", "1") else "unavailable"
     image_path = None
     try:
         from AppKit import NSWorkspace
