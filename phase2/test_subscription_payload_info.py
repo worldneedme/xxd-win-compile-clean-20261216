@@ -183,7 +183,9 @@ class FakeWindow(FakeElement):
     def __init__(self, elements):
         super().__init__("V1", FakeRect(0, 0, 1000, 800), "Window")
         self.elements = elements
+        self.focus_calls = []
     def descendants(self): return self.elements
+    def set_focus(self): self.focus_calls.append(self)
 
 side = FakeElement("Profiles", FakeRect(10, 100, 110, 140))
 button = FakeElement("Profiles", FakeRect(400, 300, 600, 360), "Button")
@@ -199,6 +201,7 @@ uia_nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and
 exec(compile(ast.Module(body=uia_nodes, type_ignores=[]), "gates_win_x64.py", "exec"), uia_namespace)
 uia_namespace["click_accessible"]("Profiles", timeout=5)
 assert clicks == [(500, 330)]
+assert window.focus_calls == [window]
 assert uia_namespace["wait_for_content_page"]("Profiles", timeout=5) == [400, 50, 520, 80]
 
 # Only a unique visible OK control in a modal owned by the app may be dismissed.
@@ -269,8 +272,32 @@ modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [ma
 assert modal_namespace["dismiss_owned_ok_dialog"]() is False
 assert modal_clicks == []
 assert '"process_relation": "application" if pid in app_pids else "other"' in source
+assert '"process_class": fixed_process_class(pid)' in source
+assert '"parent_relation": parent_relation' in source
 assert '"control_type": control_type, "visible": visible' in source
 assert 'click_add_profile_button(n)' in source
+
+# The legacy startup path must not find/click a foreign Application Error
+# window by title or OCR. It delegates to the strict owned-modal gate only.
+startup_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "dismiss_startup_error_dialog")
+startup_source = ast.get_source_segment(source, startup_node)
+assert "FindWindow" not in startup_source and "click_text" not in startup_source
+assert "click_input" not in startup_source and "pyautogui" not in startup_source
+startup_namespace = {"dismiss_owned_ok_dialog": lambda: True}
+exec(compile(ast.Module(body=[startup_node], type_ignores=[]), "gates_win_x64.py", "exec"), startup_namespace)
+assert startup_namespace["dismiss_startup_error_dialog"]() is True
+
+process_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "fixed_process_class")
+process_names = {1: "WONDERX-V1.exe", 2: "WONDERX-V1-Helper.exe", 3: "WerFault.exe", 4: "unlisted.exe"}
+class FakeProcess:
+    def __init__(self, pid): self.pid = pid
+    def name(self): return process_names[self.pid]
+process_namespace = {"psutil": SimpleNamespace(Process=FakeProcess)}
+exec(compile(ast.Module(body=[process_node], type_ignores=[]), "gates_win_x64.py", "exec"), process_namespace)
+assert process_namespace["fixed_process_class"](1) == "application"
+assert process_namespace["fixed_process_class"](2) == "application_helper"
+assert process_namespace["fixed_process_class"](3) == "windows_error_reporting"
+assert process_namespace["fixed_process_class"](4) == "other"
 
 # A modal-intercepted Profiles click retries through UIA only after strict
 # owned-modal dismissal; the content-header gate and OCR fallback remain.

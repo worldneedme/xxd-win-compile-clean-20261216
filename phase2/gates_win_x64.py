@@ -645,6 +645,26 @@ def snap(name):
     im.save(OUT / name)
     return im
 
+def fixed_process_class(pid):
+    """Return only an allowlisted process class; never retain names or paths."""
+    try:
+        name = (psutil.Process(pid).name() or "").strip().lower()
+    except Exception:
+        return "unknown"
+    classes = {
+        "wonderx-v1.exe": "application",
+        "wonderx-v1-helper.exe": "application_helper",
+        "flclashcore.exe": "core",
+        "werfault.exe": "windows_error_reporting",
+        "rundll32.exe": "windows_rundll32",
+        "explorer.exe": "windows_explorer",
+        "windowsterminal.exe": "windows_terminal",
+        "cmd.exe": "windows_cmd",
+        "powershell.exe": "windows_powershell",
+        "pwsh.exe": "windows_powershell",
+    }
+    return classes.get(name, "other")
+
 def capture_import_diagnostics(n, roots):
     """Record counts/fixed signatures only; never persist UI text or node names."""
     rows = []
@@ -659,9 +679,33 @@ def capture_import_diagnostics(n, roots):
                 texts = [c.window_text() or "" for c in elements if c.window_text()]
                 title = (win.window_text() or "").strip().lower()
                 pid = win.process_id()
+                parent_relation = "application" if pid in app_pids else "unrelated"
+                parent_class = "none"
+                try:
+                    parent = psutil.Process(pid).parent()
+                    if parent is not None:
+                        parent_class = fixed_process_class(parent.pid)
+                        if parent.pid in app_pids:
+                            parent_relation = "application_child"
+                except Exception:
+                    parent_relation = "unknown" if parent_relation == "unrelated" else parent_relation
+                    parent_class = "unknown"
+                if title in {"v1", "wonderx v1"}:
+                    title_class = "main"
+                elif not title:
+                    title_class = "empty"
+                elif "application error" in title:
+                    title_class = "application_error"
+                elif "runtime error" in title:
+                    title_class = "runtime_error"
+                else:
+                    title_class = "other"
                 window_state = {
                     "process_relation": "application" if pid in app_pids else "other",
-                    "window_title_class": "main" if title in {"v1", "wonderx v1"} else "empty" if not title else "other",
+                    "process_class": fixed_process_class(pid),
+                    "parent_relation": parent_relation,
+                    "parent_process_class": parent_class,
+                    "window_title_class": title_class,
                     "visible": bool(win.is_visible()),
                 }
             except Exception as exc:
@@ -880,37 +924,8 @@ def click_text(*patterns, timeout=20):
     raise RuntimeError("ocr target not found: " + ",".join(patterns))
 
 def dismiss_startup_error_dialog():
-    """Dismiss only the detected Windows loader dialog; never blind-press keys."""
-    end = time.time() + 8
-    while time.time() < end:
-        user32 = ctypes.windll.user32
-        user32.FindWindowW.restype = ctypes.c_void_p
-        user32.FindWindowExW.restype = ctypes.c_void_p
-        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_void_p, ctypes.c_void_p]
-        hwnd = user32.FindWindowW(None, "WONDERX-V1.exe - Application Error")
-        if hwnd:
-            button = user32.FindWindowExW(hwnd, None, "Button", "OK")
-            if button:
-                user32.SendMessageW(button, 0x00F5, 0, 0)  # BM_CLICK
-                time.sleep(2)
-                return True
-        words = {x[0] for x in ocr()}
-        if "application" in words and "error" in words:
-            for text, x, y, w, h in ocr():
-                if text in {"ok", "确定"}:
-                    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-                    pyautogui.click(round((x + w // 2) * pw / sw), round((y + h // 2) * ph / sh))
-                    time.sleep(2)
-                    return True
-        for win in Desktop(backend="uia").windows():
-            title = (win.window_text() or "").lower()
-            if "application error" not in title:
-                continue
-            for c in win.descendants():
-                if (c.window_text() or "").strip().lower() in {"ok", "确定"}:
-                    c.click_input(); time.sleep(2); return True
-        time.sleep(.4)
-    return False
+    """Use only the globally unique, visible, same-application-PID modal gate."""
+    return dismiss_owned_ok_dialog()
 
 def dismiss_owned_ok_dialog():
     """Dismiss one globally unique OK modal owned by the app, never another dialog."""
@@ -1027,12 +1042,19 @@ def click_accessible(label, timeout=10):
                         continue
                     control = str(c.element_info.control_type)
                     priority = 0 if control == "Button" else 1
-                    candidates.append((-area, priority, c, rect))
+                    candidates.append((-area, priority, c, rect, win))
                 except Exception:
                     continue
         if candidates:
             candidates.sort(key=lambda row: (row[0], row[1]))
-            rect = candidates[0][3]
+            _, _, control, _, window = candidates[0]
+            # A foreign error dialog may leave the app in the background. Focus
+            # only this owned window before the physical press; never click or
+            # dismiss the other process's window.
+            window.set_focus()
+            rect = control.rectangle()
+            if rect.width() <= 0 or rect.height() <= 0:
+                raise RuntimeError("accessible target has invalid bounds: " + label)
             pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
             time.sleep(1)
             return
