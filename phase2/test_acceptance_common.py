@@ -57,13 +57,13 @@ rules: ['MATCH,MATCH-GROUP']
         background = (28, 28, 30) if dark else (248, 248, 250)
         image = Image.new("RGB", (260, 220), background)
         draw = ImageDraw.Draw(image)
-        # Semantics-owned power bounds are 104x104; validation adds the same
-        # card margin and normalizes to the Win x64 160x160 reference crop.
-        bounds = (78, 58, 182, 162)
-        draw.ellipse((78, 58, 182, 162), fill=(0, 122, 255))
+        # Semantics-owned power bounds are the accepted 56x56 logical control;
+        # validation adds the same card margin for a 160x160 source crop.
+        bounds = (102, 82, 158, 138)
+        draw.ellipse(bounds, fill=(0, 122, 255))
         cx, cy = 130, 110
         if running:
-            draw.ellipse((cx - 31, cy - 31, cx + 31, cy + 31), fill=background)
+            draw.ellipse((cx - 18, cy - 18, cx + 18, cy + 18), fill=background)
             ink = (0, 122, 255)
         else:
             ink = (255, 255, 255)
@@ -85,8 +85,8 @@ rules: ['MATCH,MATCH-GROUP']
                 metrics = validate_g4(path, running, dark, power, flag if running else None)
                 self.assertTrue(metrics["theme_verified"])
                 self.assertGreaterEqual(metrics["exact_primary_pixels"], 20)
-                # The accepted reference stem is 15 rows; arc pixels are disjoint.
-                self.assertGreaterEqual(metrics["power_glyph_segment_pixels"], 15)
+                # The accepted reference uses a 16-pixel, two-column stem.
+                self.assertGreaterEqual(metrics["power_glyph_segment_pixels"], 16)
                 row = json.loads((Path(temp) / f"{dark}-{running}-g4.json").read_text())
                 self.assertEqual(row["running"], running)
 
