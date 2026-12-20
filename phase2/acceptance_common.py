@@ -169,7 +169,11 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
     """
     from PIL import Image
     image = Image.open(path).convert("RGB")
-    button, button_box = _crop_around(image, power_bounds, 1.5)
+    # Match the passed Win x64 gate exactly: its 56px logical control is
+    # inspected in a 160px source crop, not an over-zoomed 1.5x crop.
+    # Resampling is only needed when another platform supplies a different
+    # display density; an incorrect zoom destroys exact primary-blue pixels.
+    button, button_box = _crop_around(image, power_bounds, 160.0 / 56.0)
     button = button.resize((160, 160), Image.Resampling.LANCZOS)
     stem = Path(path).stem
     out = Path(path).parent
