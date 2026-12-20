@@ -1077,7 +1077,7 @@ def select_node_ui(selection, n):
         raise RuntimeError("owned UI group target not found") from None
     time.sleep(1.5)
     try:
-        click_owned_text(selection["node"], timeout=15, last=True, unique=True)
+        click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True)
     except RuntimeError:
         capture_owned_ui_state(n, "node-target", expected)
         raise RuntimeError("owned UI node target not found") from None
