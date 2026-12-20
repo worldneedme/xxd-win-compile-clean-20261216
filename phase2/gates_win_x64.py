@@ -222,6 +222,12 @@ FIXED_SIGNATURES = {
     "expiry": ("expired", "expiry", "已过期", "到期"),
     "import_error": ("import failed", "import error", "导入失败", "exception"),
     "application_error": ("application error", "应用程序错误"),
+    "network_timeout": ("timeout", "timed out", "deadline exceeded"),
+    "network_refused": ("connection refused", "connectex", "no connection could be made"),
+    "network_tls": ("tls", "ssl", "certificate", "handshake"),
+    "network_proxy": ("proxy", "tunnel", "407"),
+    "network_reset": ("connection reset", "unexpected eof"),
+    "network_dns": ("dns", "no such host", "name resolution"),
 }
 
 def fixed_signatures(text):
@@ -256,6 +262,7 @@ FIXED_ERROR_MESSAGES = {
     "selected Chinese node label is not visible on Dashboard",
     "FlClashCore.exe did not remain alive after power-on",
     "FlClashCore.exe did not remain alive for 30 seconds",
+    "imported profile has no valid loopback mixed-port",
     "at least two distinct actual exit regions are required",
 }
 
@@ -271,8 +278,12 @@ def safe_error(exc):
 
 def file_signature(path):
     try:
-        raw = Path(path).read_bytes()
-        return {"bytes": len(raw), "signatures": fixed_signatures(raw.decode("utf-8", "ignore"))}
+        path = Path(path)
+        size = path.stat().st_size
+        with path.open("rb") as handle:
+            raw = handle.read(262144)
+        return {"bytes": size, "sampled_bytes": len(raw), "truncated": size > len(raw),
+                "signatures": fixed_signatures(raw.decode("utf-8", "ignore"))}
     except OSError as exc:
         return {"error": type(exc).__name__}
 
@@ -1105,15 +1116,58 @@ def selected_node_visible(name):
 def core_proc():
     return [p for p in psutil.process_iter(["name", "pid"]) if (p.info["name"] or "").lower() == "flclashcore.exe"]
 
-def proxy_check():
-    p = subprocess.run(["curl.exe", "--silent", "--show-error", "--max-time", "20", "-x", "http://127.0.0.1:7890", "-o", os.devnull, "-w", "%{http_code}", "https://www.gstatic.com/generate_204"], text=True, capture_output=True)
-    if p.stdout.strip() != "204": raise RuntimeError("proxy curl did not return 204")
-    return {"endpoint": "loopback", "http": int(p.stdout.strip())}
 
-def exit_country(n):
+def proxy_curl_attempt(target_class, url, port=None):
+    command = ["curl.exe", "--silent", "--show-error", "--max-time", "20"]
+    if port is not None:
+        command += ["-x", f"http://127.0.0.1:{port}"]
+    command += ["-o", os.devnull, "-w", "%{http_code}", url]
+    try:
+        p = subprocess.run(command, text=True, capture_output=True, timeout=25)
+        code = p.stdout.strip()
+        return {"target_class": target_class, "proxy_used": port is not None,
+                "curl_exit_code": p.returncode,
+                "http_code": int(code) if re.fullmatch(r"[0-9]{3}", code) else None,
+                "stdout_length": len(p.stdout), "stdout_sha256": hashlib.sha256(p.stdout.encode()).hexdigest(),
+                "stderr_length": len(p.stderr), "stderr_sha256": hashlib.sha256(p.stderr.encode()).hexdigest(),
+                "signatures": fixed_signatures(p.stderr)}
+    except Exception as exc:
+        return {"target_class": target_class, "proxy_used": port is not None,
+                "error_type": type(exc).__name__}
+
+
+def core_listeners():
+    rows = []
+    for proc in core_proc():
+        try:
+            for connection in proc.net_connections(kind="inet"):
+                if connection.status == "LISTEN" and connection.laddr:
+                    rows.append({"pid": proc.pid, "local_port": int(connection.laddr.port),
+                                 "status": "LISTEN"})
+        except Exception as exc:
+            rows.append({"pid": proc.pid, "error_type": type(exc).__name__})
+    return rows
+
+
+def proxy_check(n, port):
+    attempts = [
+        proxy_curl_attempt("gstatic_https", "https://www.gstatic.com/generate_204", port),
+        proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port),
+        proxy_curl_attempt("cloudflare_trace", "https://www.cloudflare.com/cdn-cgi/trace", port),
+        proxy_curl_attempt("direct_gstatic_https", "https://www.gstatic.com/generate_204"),
+    ]
+    (OUT / f"proxy-diagnostic-{n}.json").write_text(json.dumps({
+        "configured_port": port, "attempts": attempts, "core_listeners": core_listeners(),
+    }, indent=2), encoding="utf-8")
+    if attempts[0].get("http_code") != 204:
+        raise RuntimeError("proxy curl did not return 204")
+    return {"endpoint": "loopback", "port": port, "http": 204}
+
+
+def exit_country(n, port):
     """Independently resolve only the exit ISO code through the app's proxy."""
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({
-        "http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890",
+        "http": f"http://127.0.0.1:{port}", "https": f"http://127.0.0.1:{port}",
     }))
     sources = (
         ("https://www.cloudflare.com/cdn-cgi/trace", "cloudflare"),
@@ -1187,6 +1241,15 @@ def verify_flag_country(n, expected):
     result = {"expected_exit_country": expected, "matched": False, "attempts": attempts}
     (OUT / f"flag-country-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     raise RuntimeError("CountryFlag semantics label did not match actual exit country")
+
+def profile_proxy_port(profile):
+    import yaml
+    data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
+    value = data.get("mixed-port", data.get("port"))
+    if isinstance(value, bool) or not isinstance(value, int) or not (1 <= value <= 65535):
+        raise RuntimeError("imported profile has no valid loopback mixed-port")
+    return value
+
 
 def start_direct_core(core, profile, n):
     """Start the packaged Concord binary on a private pipe, without UI clicks."""
@@ -1264,6 +1327,10 @@ def one_round(n):
             capture_import_diagnostics(n, (appdata, localappdata, TEMP_DIR))
             raise RuntimeError("UI import did not create a new app-owned profile and database row")
         profile_info = subscription_payload_info(profile.read_bytes())
+        proxy_port = profile_proxy_port(profile)
+        (OUT / f"profile-network-{n}.json").write_text(json.dumps({
+            "mixed_port": proxy_port,
+        }, indent=2), encoding="utf-8"))
         if not profile_info["usable"]:
             raise RuntimeError("UI-imported profile does not contain importable entries")
         groups_count = profile_info["importable_entries"]
@@ -1301,7 +1368,7 @@ def one_round(n):
         time.sleep(30)
         surviving = sorted(before & {item.pid for item in core_proc()})
         if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
-        proxy = proxy_check()
+        proxy = proxy_check(n, proxy_port)
         surviving = sorted(set(surviving) & {item.pid for item in core_proc()})
         if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
         # Disable loopback helper if present; do not suppress errors from evidence steps.
@@ -1311,7 +1378,7 @@ def one_round(n):
                     "core_alive_seconds": 30, "core_pids_before": sorted(before),
                     "core_pids": surviving, "proxy": proxy, "status": "passed"}
         (OUT / f"g3-{n}.json").write_text(json.dumps(g3_state, indent=2), encoding="utf-8")
-        country = exit_country(n)
+        country = exit_country(n, proxy_port)
         matched_flag = verify_flag_country(n, country["country_code"])
         image = snap(f"connected-{n}.png")
         validate_g4(OUT / f"connected-{n}.png", True, n >= 3, matched_flag["bounds"])
@@ -1349,14 +1416,17 @@ def one_round(n):
             if process_class:
                 state["processes"].append({"class": process_class, "pid": q.info.get("pid")})
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
-        appdata = USER_APPDATA
         log_diagnostics = []
-        if appdata.exists():
-            for f in appdata.rglob("*"):
+        for root_class, root in (("APPDATA", USER_APPDATA), ("LOCALAPPDATA", USER_LOCALAPPDATA), ("INSTALL", install_dir)):
+            if not root.exists():
+                continue
+            for f in root.rglob("*"):
                 if f.is_file() and re.search(r"(log|stderr|stdout|core|helper|manifest)", f.name, re.I):
-                    row = {"name_sha256": hashlib.sha256(f.name.encode("utf-8")).hexdigest()}
+                    row = {"root_class": root_class,
+                           "name_sha256": hashlib.sha256(f.name.encode("utf-8")).hexdigest()}
                     row.update(file_signature(f))
                     log_diagnostics.append(row)
+        log_diagnostics = log_diagnostics[:80]
         state["appdata_log_diagnostics"] = log_diagnostics
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         raise RuntimeError(safe_error(exc)) from None
