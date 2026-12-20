@@ -11,7 +11,7 @@ def main():
     args=ap.parse_args(); out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
     w,h=pyautogui.size(); x=w//2
     time.sleep(10)
-    click(x, int(h*.78))  # Disclaimer: Agree
+    click(int(w*.81), int(h*.84))  # Disclaimer: Agree (1024x768 hosted template)
     time.sleep(5)
     # Dashboard / Profiles / Add profile / Link / URL / Submit.
     click(x, int(h*.86)); click(x, int(h*.38)); click(x, int(h*.47)); click(x, int(h*.52))
