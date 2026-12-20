@@ -1,0 +1,81 @@
+name: Android x86_64 full acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      source_run: {required: true, type: string}
+permissions: {actions: read, contents: read}
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: v1-public-encrypted-build
+    env:
+      SOURCE_RUN: ${{ inputs.source_run }}
+      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Locate hosted Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${ANDROID_HOME:-}"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+      - name: Install hosted harness dependencies
+        shell: bash
+        run: python3 -m pip install --disable-pip-version-check pillow
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-package-android-x86_64
+          path: build
+      - name: Verify exact package provenance and formal gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'source_sha=44b0a99008f0afca58370a5aa9ca20e1f4b908f7' build/SOURCE-PROVENANCE.txt
+          apk=$(find build -maxdepth 1 -name '*.apk' -type f | head -1); test -s "$apk"
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort | tail -1)
+          "$aapt" dump badging "$apk" | grep -F "package: name='com.follow.clash' versionCode='2026121801' versionName='0.9.6'"
+          unzip -Z1 "$apk" | grep -Fx 'lib/x86_64/libflutter.so'
+          unzip -Z1 "$apk" | grep -Fx 'lib/x86_64/libapp.so'
+          unzip -Z1 "$apk" | grep -Fx 'lib/x86_64/libclash.so'
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
+          "$signer" verify --verbose --print-certs "$apk" | tr -d ':' | tr 'A-F' 'a-f' | grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94'
+          printf 'apk_sha256='; sha256sum "$apk" | awk '{print $1}'
+      - name: Create hosted x86_64 emulator
+        shell: bash
+        env: {ANDROID_AVD_HOME: ${{ runner.temp }}/avd}
+        run: |
+          set -euo pipefail
+          sdkmanager --licenses </dev/null >/dev/null || true
+          yes | sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;x86_64' >/dev/null
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess,time
+          end=time.time()+180
+          while time.time()<end:
+              if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
+              time.sleep(3)
+          else: raise SystemExit('emulator boot timed out')
+          PY
+      - name: Run four screenshot and proxy acceptance states
+        shell: bash
+        env: {EVIDENCE_DIR: evidence}
+        run: |
+          set -euo pipefail
+          apk=$(find build -maxdepth 1 -name '*.apk' -type f | head -1)
+          test -n "${SUBSCRIPTION_URL:-}"
+          python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+      - name: Upload acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-x86_64-full-acceptance-${{ inputs.source_run }}
+          retention-days: 14
+          path: evidence/
