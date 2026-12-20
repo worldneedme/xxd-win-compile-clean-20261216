@@ -74,11 +74,12 @@ jobs:
               import subprocess
               value='0' if dark else '1'
               subprocess.run(['powershell','-NoProfile','-Command',f"Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme {value}; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' SystemUsesLightTheme {value}"],check=False)
-              time.sleep(2); shot(name+'-idle'); pyautogui.click(1088,252); time.sleep(12); shot(name+'-running')
+              time.sleep(2); shot(name+'-idle'); pyautogui.click(870,250); time.sleep(12); shot(name+'-running')
           import_subscription(); capture_theme('light',False)
           pyautogui.click(880,590); time.sleep(2); capture_theme('dark',True)
           '@ | Set-Content capture.py
           python -m pip install --disable-pip-version-check pyautogui pillow pywinauto
+          python -c "import pyautogui,time; [pyautogui.click(870,660) or time.sleep(1) for _ in range(5)]"
           $env:FLCLASH_ACCEPT_DISCLAIMER='1'; $env:WONDERX_ARCH='${{ matrix.arch }}'
           $app=Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
           Start-Sleep 10
@@ -205,9 +206,10 @@ jobs:
           adb shell input tap 540 820; sleep 2
           adb shell input tap 540 650
           adb shell input text "${SUBSCRIPTION_URL//:/%3A}"; adb shell input tap 900 1850; sleep 20
+          adb shell input tap 540 1400; sleep 3
           capture(){ adb exec-out screencap -p > "screenshots/Android-x86_64/$1.png"; }
-          adb shell cmd uimode night no; sleep 2; capture light-idle; adb shell input tap 880 590; sleep 12; capture light-running
-          adb shell input tap 880 590; adb shell cmd uimode night yes; sleep 3; capture dark-idle; adb shell input tap 880 590; sleep 12; capture dark-running
+          adb shell cmd uimode night no; sleep 2; adb shell input tap 540 1400; sleep 2; capture light-idle; adb shell input tap 880 590; sleep 12; capture light-running
+          adb shell input tap 880 590; adb shell cmd uimode night yes; sleep 3; adb shell input tap 540 1400; sleep 2; capture dark-idle; adb shell input tap 880 590; sleep 12; capture dark-running
           adb emu kill || true
       - uses: actions/upload-artifact@v4
         if: always()
