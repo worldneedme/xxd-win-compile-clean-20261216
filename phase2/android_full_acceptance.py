@@ -158,9 +158,9 @@ def input_url(url):
 
 def import_profile(url):
     dismiss_startup()
-    tap_label(("配置文件", "配置", "Profiles"))
+    tap_label(("配置文件", "配置", "Profiles", "Profile"))
     tap_label(("添加配置", "Add profile"))
-    tap_label(("链接", "Link", "订阅"))
+    tap_label(("链接", "Link", "订阅", "Subscription", "Import from link", "URL"))
     input_url(url)
     end = time.time()+45
     while time.time() < end:
