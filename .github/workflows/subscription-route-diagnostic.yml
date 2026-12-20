@@ -1,0 +1,94 @@
+name: Subscription route diagnostic (redacted)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  diagnose:
+    runs-on: ubuntu-24.04
+    env:
+      SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+    steps:
+      - name: Compare fixed same-origin subscription routes without exposing secrets
+        env:
+          PYTHONIOENCODING: utf-8
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, re, urllib.error, urllib.parse, urllib.request
+          original = os.environ.get('SUBSCRIPTION_URL', '').strip()
+          if not original.startswith('https://'):
+              raise SystemExit('subscription secret missing or not https')
+          parts = urllib.parse.urlsplit(original)
+          query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+          query_names = sorted({k for k, _ in query if k in {'token', 'flag', 'format', 'target', 'type'}})
+          origin = urllib.parse.urlunsplit((parts.scheme, parts.netloc, '', '', ''))
+          print(json.dumps({'original_metadata': {
+              'scheme': parts.scheme,
+              'host_sha256': hashlib.sha256(parts.hostname.encode()).hexdigest() if parts.hostname else '',
+              'path_sha256': hashlib.sha256(parts.path.encode()).hexdigest(),
+              'path_length': len(parts.path),
+              'path_segment_count': len([x for x in parts.path.split('/') if x]),
+              'path_class': {
+                  'root': parts.path in ('', '/'),
+                  'api_client_subscribe': parts.path.startswith('/api/v1/client/subscribe'),
+                  'contains_subscribe': 'subscribe' in parts.path.lower(),
+                  'contains_sub': 'sub' in parts.path.lower(),
+                  'contains_link': 'link' in parts.path.lower(),
+              },
+              'query_key_classes': query_names,
+              'query_value_count': len(query),
+              'has_fragment': bool(parts.fragment),
+          }}))
+          def with_route(path, extra_flag=None):
+              rows = [(k, v) for k, v in query if k != 'flag']
+              if extra_flag is not None:
+                  rows.append(('flag', extra_flag))
+              return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, urllib.parse.urlencode(rows), ''))
+          candidates = [
+              ('original', original),
+              ('v2board-api', with_route('/api/v1/client/subscribe')),
+              ('v2board-api-clash', with_route('/api/v1/client/subscribe', 'clash')),
+              ('v2board-api-clashmeta', with_route('/api/v1/client/subscribe', 'clashmeta')),
+              ('sspanel-sub', with_route('/sub')),
+              ('sspanel-subscribe', with_route('/subscribe')),
+          ]
+          ua = 'WONDERX-V1/0.9.6 (2026-12-20; ubuntu) flclash-x nowhere/1'
+          results = []
+          for label, url in candidates:
+              row = {'candidate_class': label}
+              try:
+                  req = urllib.request.Request(url, headers={'User-Agent': ua, 'Accept': 'application/yaml,text/yaml,*/*'})
+                  with urllib.request.urlopen(req, timeout=20) as response:
+                      payload = response.read(1048576)
+                      row.update(status=int(response.status), bytes=len(payload),
+                                 content_type_class=(response.headers.get('Content-Type') or '').split(';')[0].lower())
+              except urllib.error.HTTPError as exc:
+                  payload = exc.read(1048576)
+                  row.update(status=int(exc.code), bytes=len(payload),
+                             content_type_class=(exc.headers.get('Content-Type') or '').split(';')[0].lower())
+              except Exception as exc:
+                  row['error'] = type(exc).__name__
+                  results.append(row)
+                  continue
+              try:
+                  text = payload.decode('utf-8-sig')
+              except UnicodeDecodeError:
+                  text = ''
+              proxies = re.search(r'(?ms)^proxies:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)', text)
+              groups = re.search(r'(?ms)^proxy-groups:\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)', text)
+              proxy_count = len(re.findall(r'(?m)^\s*-\s*name:\s*[^\r\n]+', proxies.group(1))) if proxies else 0
+              group_count = len(re.findall(r'(?m)^\s*-\s*name:\s*[^\r\n]+', groups.group(1))) if groups else 0
+              row.update(proxy_entries=proxy_count, policy_group_entries=group_count,
+                         usable=row.get('status') == 200 and (proxy_count + group_count) > 0)
+              lowered = text.lower()
+              row['html_signatures'] = [token for token in ('wonderx', 'javascript', 'error', 'invalid', 'expired', 'unauthorized', 'forbidden', 'not found', 'captcha', 'challenge') if token in lowered]
+              title = re.search(r'(?is)<title(?:\s[^>]*)?>(.*?)</title\s*>', text)
+              if title:
+                  normalized = re.sub(r'\s+', ' ', title.group(1)).strip()
+                  row['html_title_length'] = len(normalized)
+                  row['html_title_sha256'] = hashlib.sha256(normalized.encode()).hexdigest()
+                  if normalized in {'WonderX V1', 'WONDERX V1', 'WonderX', 'WONDERX'}:
+                      row['html_title_class'] = 'wonderx-fixed-title'
+              results.append(row)
+          print(json.dumps({'attempts': results}, ensure_ascii=False))
+          PY
