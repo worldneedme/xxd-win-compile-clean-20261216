@@ -105,6 +105,22 @@ def wait_process():
         time.sleep(1)
     raise RuntimeError("application process did not remain alive")
 
+def foreground_app():
+    r = adb("shell", "dumpsys", "activity", "activities", timeout=20)
+    text = r.stdout.decode("utf-8", "replace")
+    return PKG in text and ("mResumedActivity" in text or "topResumedActivity" in text)
+
+def ensure_foreground():
+    # Keep the proven TalkBack/UIA path enabled.  A running PID can coexist
+    # with the launcher, so explicitly reassert the activity before UIA.
+    for _ in range(3):
+        launch_explicit_activity()
+        end = time.time() + 8
+        while time.time() < end:
+            if foreground_app(): return
+            time.sleep(.5)
+    raise RuntimeError("application activity did not reach foreground")
+
 def dismiss_startup():
     for _ in range(8):
         rows = ui()
@@ -239,27 +255,8 @@ def main():
         (out/"launch-failure.json").write_text(json.dumps({"stage":"process_retention", "attempts":launch_rows,
             "logcat":logcat_meta(pids)}, indent=2))
         raise RuntimeError("application process was not retained after launch")
-    # TalkBack's first-run notification prompt is a system sheet on Android 15;
-    # dismiss its fixed lower action only after the app process is proven alive.
-    adb("shell", "input", "tap", "540", "1470", timeout=15); time.sleep(2)
-    # The successful diagnostic uses TalkBack to obtain a stable PID/UIA
-    # channel, but TalkBack can leave the Flutter activity behind the launcher
-    # focus surface. Turn the service off after that proof and relaunch the
-    # verified activity; require a fresh PID before touching app controls.
-    adb("shell", "settings", "put", "secure", "accessibility_enabled", "0", timeout=10)
-    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", "", timeout=10)
-    adb("shell", "am", "force-stop", PKG, timeout=15)
-    launch_explicit_activity()
-    fresh=[]; end=time.time()+30
-    while time.time() < end:
-        fresh=application_pids()
-        if fresh: break
-        time.sleep(1)
-    if not fresh:
-        (out/"launch-failure.json").write_text(json.dumps({"stage":"post_talkback_relaunch",
-            "logcat":logcat_meta(pids)}, indent=2))
-        raise RuntimeError("application process did not remain alive after accessibility relaunch")
-    time.sleep(3)
+    ensure_foreground()
+    time.sleep(2)
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
