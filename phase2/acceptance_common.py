@@ -196,23 +196,17 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
     cx, cy = button.width // 2, button.height // 2
 
     def glyph_segment(predicate):
-        # Normalization and platform pixel rounding may move the solid stem by
-        # a pixel or two and interpolate one pixel below the ink threshold.
-        # Measure central columns while tolerating only a single-pixel gap.
+        # Normalization may move the stem by a pixel or two. Measure a
+        # contiguous central-column run so disjoint arc pixels cannot pass.
         best = 0
         for dx in range(-2, 3):
             run = 0
-            gap = 0
             for dy in range(-20, 21):
                 if predicate(*button.getpixel((cx + dx, cy + dy))):
                     run += 1
-                    gap = 0
                     best = max(best, run)
                 else:
-                    gap += 1
-                    if gap > 1:
-                        run = 0
-                        gap = 0
+                    run = 0
         return best
 
     neutral_center = 0
@@ -223,16 +217,17 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
             r, g, b = button.getpixel((cx + dx, cy + dy))
             if max(r, g, b) - min(r, g, b) < 45 and (min(r, g, b) > 170 or max(r, g, b) < 110):
                 neutral_center += 1
+    # The passed Win x64 reference has a 15-pixel normalized vertical stem.
     if running:
         if neutral_center < 180:
             raise RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")
         glyph = glyph_segment(is_blue)
-        if glyph < 16:
-            raise RuntimeError("G4 running power glyph did not interpolate to blue")
+        if glyph < 15:
+            raise RuntimeError(f"G4 running power glyph did not interpolate to blue: segment={glyph}")
     else:
         idle_ink = lambda r, g, b: min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30
         glyph = glyph_segment(idle_ink)
-        if glyph < 16:
+        if glyph < 15:
             columns = {dx: sum(1 for dy in range(-20, 21)
                                if idle_ink(*button.getpixel((cx + dx, cy + dy))))
                        for dx in range(-2, 3)}
@@ -296,7 +291,7 @@ def validate_g4(path, running, expected_dark, power_bounds, flag_bounds=None):
         "center_disc_neutral_pixels": neutral_center, "expected_dark": expected_dark,
         "card_edge_luma": card_luma,
         "theme_verified": card_luma < 120 if expected_dark else card_luma > 150,
-        "power_glyph_segment_pixels": glyph, "running_icon_blue": bool(running and glyph >= 16),
+        "power_glyph_segment_pixels": glyph, "running_icon_blue": bool(running and glyph >= 15),
         "power_crop_source_bounds": [int(round(v)) for v in power_bounds],
         "power_crop_box": list(button_box), "normalized_power_crop": [160, 160],
         "win_x64_gate": "same normalized official Bloom and circle-flag pixel contract",
