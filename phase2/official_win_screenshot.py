@@ -12,6 +12,12 @@ def main():
     w,h=pyautogui.size(); x=w//2
     time.sleep(10)
     click(int(w*.81), int(h*.84))  # Disclaimer: Agree (1024x768 hosted template)
+    # The official build opens a second confirmation sheet before entering the dashboard.
+    statement = ("The Software itself does not provide any proxy server, node, subscription, "
+                 "or network access service, and has no partnership, agency, or guarantee "
+                 "relationship with any provider of such services.")
+    click(int(w*.50), int(h*.63)); pyautogui.write(statement, interval=0.001)
+    click(int(w*.58), int(h*.75)); time.sleep(3)
     time.sleep(5)
     # Dashboard / Profiles / Add profile / Link / URL / Submit.
     click(x, int(h*.86)); click(x, int(h*.38)); click(x, int(h*.47)); click(x, int(h*.52))
