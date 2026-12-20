@@ -31,7 +31,7 @@ jobs:
           all_platforms = [
               {'platform': 'android', 'arch': 'arm64-v8a', 'os': 'ubuntu-24.04'},
               {'platform': 'android', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
-              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-13'},
+              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
               # macos-14 was cancelled twice during runner allocation with zero
               # steps; macos-15 is the current GitHub-hosted arm64 alternative.
               {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
@@ -202,7 +202,7 @@ jobs:
           elif [ '${{ matrix.platform }}' = macos ]; then
             app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); codesign --verify --deep --strict "$app"
             exe=$(find "$app/Contents/MacOS" -type f -perm -111 | head -1); test -s "$exe"
-            smoke=passed; reason=none; for n in 1 2 3; do if ! open -n -a "$app"; then smoke=unavailable; reason=open_failed; break; fi; sleep 8; if ! pgrep -f 'WONDERX|FlClash' >/dev/null; then smoke=unavailable; reason=process_not_visible; break; fi; if ! screencapture -x "dist/macos-${{ matrix.arch }}-smoke-$n.png" || ! test -s "dist/macos-${{ matrix.arch }}-smoke-$n.png"; then smoke=unavailable; reason=no_display; break; fi; pkill -f 'WONDERX|FlClash' || true; done; printf 'smoke=%s reason=%s\n' "$smoke" "$reason" | tee dist/build-metadata-macos-${{ matrix.arch }}.txt; if [ "$smoke" != passed ]; then echo "macOS GUI smoke unavailable: $reason" >&2; fi
+            smoke=passed; reason=none; for n in 1 2 3; do if ! open -n "$app"; then smoke=unavailable; reason=open_failed; break; fi; sleep 8; if ! pgrep -f 'WONDERX|FlClash' >/dev/null; then smoke=unavailable; reason=process_not_visible; break; fi; if ! screencapture -x "dist/macos-${{ matrix.arch }}-smoke-$n.png" || ! test -s "dist/macos-${{ matrix.arch }}-smoke-$n.png"; then smoke=unavailable; reason=no_display; break; fi; pkill -f 'WONDERX|FlClash' || true; done; printf 'smoke=%s reason=%s\n' "$smoke" "$reason" | tee dist/build-metadata-macos-${{ matrix.arch }}.txt; if [ "$smoke" != passed ]; then echo "macOS GUI smoke unavailable: $reason" >&2; fi
           else
             bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
             for n in 1 2 3; do xvfb-run -a bash -c "\"$bin\" >/tmp/wonderx-$n.log 2>&1 & p=\$!; sleep 8; kill -0 \$p; scrot -z dist/linux-smoke-$n.png; test -s dist/linux-smoke-$n.png; kill \$p"; done
