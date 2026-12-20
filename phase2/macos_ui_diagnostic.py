@@ -1,4 +1,4 @@
-"""Redacted macOS GUI diagnostic. Never persists raw AX/OCR text or images."""
+"""Redacted macOS diagnostic; persists only fixed labels and a fresh idle app window."""
 import argparse
 import hashlib
 import json
@@ -12,11 +12,14 @@ import time
 FIXED = {
     "dashboard", "proxies", "proxy", "settings", "search", "import", "imports",
     "subscription", "subscriptions", "profile", "profiles", "start", "stop",
-    "system proxy", "enhance", "more", "add", "confirm", "cancel", "ok",
-    "首页", "代理", "设置", "搜索", "导入", "订阅", "配置", "启动", "停止",
-    "系统代理", "增强", "更多", "添加", "确认", "取消", "确定",
+    "system proxy", "enhance", "more", "add", "add profile", "confirm", "cancel", "ok",
+    "retry", "running", "not running", "dashboard", "proxies", "profiles",
+    "首页", "代理", "设置", "搜索", "导入", "订阅", "配置", "配置文件", "启动", "停止",
+    "系统代理", "增强", "更多", "添加", "添加配置", "确认", "取消", "确定", "重试",
+    "运行中", "未运行", "仪表盘",
 }
-URL_RE = re.compile(r"(?i)https?://")
+URL_RE = re.compile(r"(?i)(?:https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic)://")
+RAW_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:root|home|Users|tmp|var|private)/")
 
 
 def digest(value):
@@ -59,7 +62,8 @@ def main():
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     app_path = os.path.realpath(args.app)
-    result = {"status": "diagnostic", "diagnostic": True, "rounds": [], "controls": [], "windows": [], "ocr_matches": []}
+    result = {"status": "diagnostic", "diagnostic": True, "fresh_launch": True,
+              "profile_import_attempted": False, "rounds": [], "controls": [], "windows": [], "ocr_matches": []}
     image_path = None
     try:
         from AppKit import NSWorkspace
@@ -85,7 +89,12 @@ def main():
         def text_metadata(value):
             if not isinstance(value, str):
                 return {}
-            return {"length": len(value), "sha256": digest(value), "signatures": signatures(value)}
+            if URL_RE.search(value) or RAW_PATH_RE.search(value):
+                raise RuntimeError("URL-like or path-like AX value withheld")
+            row = {"length": len(value), "sha256": digest(value), "signatures": signatures(value)}
+            if value.strip().lower() in FIXED:
+                row["label"] = value.strip()
+            return row
 
         def walk(element, depth=0):
             nonlocal truncated
@@ -132,10 +141,16 @@ def main():
         result["ax_control_count"] = len(seen)
         result["ax_truncated_count"] = truncated
         windows = CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, kCGNullWindowID) or []
+        capture_window_id = None
+        capture_area = -1.0
         for window in windows:
             if int(window.get("kCGWindowOwnerPID", -1)) != pid:
                 continue
             rect = window.get("kCGWindowBounds", {})
+            area = float(rect.get("Width", 0)) * float(rect.get("Height", 0))
+            if int(window.get("kCGWindowLayer", -1)) == 0 and area > capture_area:
+                capture_window_id = int(window.get("kCGWindowNumber", 0))
+                capture_area = area
             result["windows"].append({
                 "layer": int(window.get("kCGWindowLayer", -1)),
                 "bounds": [float(rect.get("X", 0)), float(rect.get("Y", 0)),
@@ -143,10 +158,12 @@ def main():
                            float(rect.get("Y", 0)) + float(rect.get("Height", 0))],
                 "window_id_hash": digest(str(window.get("kCGWindowNumber", ""))),
             })
+        if not capture_window_id:
+            raise RuntimeError("application window not visible")
         with tempfile.TemporaryDirectory(prefix="macos-gui-") as temp:
             image_path = Path(temp) / "capture.png"
-            capture = subprocess.run(["screencapture", "-x", str(image_path)], stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, check=False, timeout=30)
+            capture = subprocess.run(["screencapture", "-x", "-l", str(capture_window_id), str(image_path)],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=30)
             result["screen_capture_returncode"] = int(capture.returncode)
             if capture.returncode == 0 and image_path.is_file():
                 from PIL import Image
@@ -159,18 +176,25 @@ def main():
                         data = pytesseract.image_to_data(rgb, config="--psm 11", output_type=pytesseract.Output.DICT)
                         for index, raw in enumerate(data.get("text", [])):
                             word = raw.strip()
-                            if not word or URL_RE.search(word):
+                            if not word:
                                 continue
+                            if URL_RE.search(word) or RAW_PATH_RE.search(word):
+                                raise RuntimeError("URL-like or path-like OCR value withheld")
                             found = signatures(word)
                             if found and int(data.get("conf", ["-1"] * len(data["text"]))[index]) >= 0:
-                                result["ocr_matches"].append({
-                                    "signatures": found, "length": len(word), "sha256": digest(word),
-                                    "bounds": [int(data["left"][index]), int(data["top"][index]),
-                                               int(data["left"][index]) + int(data["width"][index]),
-                                               int(data["top"][index]) + int(data["height"][index])],
-                                })
+                                match = {"signatures": found, "length": len(word), "sha256": digest(word),
+                                         "bounds": [int(data["left"][index]), int(data["top"][index]),
+                                                    int(data["left"][index]) + int(data["width"][index]),
+                                                    int(data["top"][index]) + int(data["height"][index])]}
+                                if word.lower() in FIXED:
+                                    match["label"] = word
+                                result["ocr_matches"].append(match)
+                    except RuntimeError:
+                        raise
                     except Exception as exc:
                         result["ocr_error"] = type(exc).__name__
+                    rgb.save(out / "idle-1.png", format="PNG")
+                    result["idle_image_sha256"] = hashlib.sha256((out / "idle-1.png").read_bytes()).hexdigest()
         result["status"] = "passed"
     except Exception as exc:
         result["status"] = "failed"
