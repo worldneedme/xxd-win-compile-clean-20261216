@@ -490,7 +490,7 @@ def dismiss_external_ok_dialog():
 
 def open_profiles_page(method, stage):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
-    dismiss_external_ok_dialog()
+    dismiss_owned_ok_dialog()
     try:
         page_bounds = wait_for_content_page("Profiles", timeout=8)
     except RuntimeError:
@@ -505,7 +505,7 @@ def open_profiles_page(method, stage):
             click_accessible("Profiles", timeout=15)
             page_bounds = wait_for_content_page("Profiles", timeout=12)
         else:
-            dismiss_external_ok_dialog()
+            dismiss_owned_ok_dialog()
             stage("profiles-ocr-retry")
             click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
             method += "+ocr-page-retry"
