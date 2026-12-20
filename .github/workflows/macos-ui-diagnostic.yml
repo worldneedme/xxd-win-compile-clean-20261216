@@ -56,7 +56,7 @@ jobs:
           killall cfprefsd >/dev/null 2>&1 || true
           if ! open -a VoiceOver >/dev/null 2>&1; then echo 'VoiceOver launch returned unavailable' >&2; fi
           sleep 2
-          for attempt in 1 2 3; do
+          for _ in 1 2 3; do
             voiceover=$(defaults read com.apple.universalaccess VoiceOverEnabled 2>/dev/null || echo 0)
             if [ "$voiceover" = '1' ]; then break; fi
             osascript -e 'tell application "Finder" to activate' >/dev/null
