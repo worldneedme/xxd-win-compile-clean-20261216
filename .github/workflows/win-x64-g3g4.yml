@@ -112,7 +112,7 @@ jobs:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: |
           $ErrorActionPreference = 'Stop'
-          python -m pip install --disable-pip-version-check pyautogui pillow
+          python -m pip install --disable-pip-version-check pyautogui pillow pyperclip
           New-Item -ItemType Directory -Force official-evidence | Out-Null
           python phase2/official_win_screenshot.py --url "$env:SUBSCRIPTION_URL" --out official-evidence
       - uses: actions/upload-artifact@v4
@@ -189,7 +189,7 @@ jobs:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: |
           set -euo pipefail
-          python3 -m pip install --disable-pip-version-check pyautogui pillow
+          python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
           dmg=$(find build -name '*.dmg' -print -quit); test -s "$dmg"
           mount=$(hdiutil attach "$dmg" -nobrowse -plist | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); print(next(x["mount-point"] for x in p["system-entities"] if x.get("mount-point")))')
           app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
@@ -224,7 +224,7 @@ jobs:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: |
           set -euo pipefail
-          python3 -m pip install --disable-pip-version-check pyautogui pillow
+          python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
           dmg=$(find build -name '*.dmg' -print -quit); test -s "$dmg"
           mount=$(hdiutil attach "$dmg" -nobrowse -plist | python3 -c 'import plistlib,sys; p=plistlib.load(sys.stdin.buffer); print(next(x["mount-point"] for x in p["system-entities"] if x.get("mount-point")))')
           app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
