@@ -460,6 +460,7 @@ def click_ui_label(label, pattern, timeout):
 
 def open_profiles_page(method, stage):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
+    dismiss_external_ok_dialog()
     try:
         page_bounds = wait_for_content_page("Profiles", timeout=8)
     except RuntimeError:
@@ -474,6 +475,7 @@ def open_profiles_page(method, stage):
             click_accessible("Profiles", timeout=15)
             page_bounds = wait_for_content_page("Profiles", timeout=12)
         else:
+            dismiss_external_ok_dialog()
             stage("profiles-ocr-retry")
             click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
             method += "+ocr-page-retry"
@@ -977,6 +979,36 @@ def dismiss_owned_ok_dialog():
     time.sleep(1)
     return True
 
+
+def dismiss_external_ok_dialog():
+    """Close one unique visible external OK dialog before OCR navigation."""
+    try:
+        windows = Desktop(backend="uia").windows()
+    except Exception:
+        return False
+    candidates = []
+    for win in windows:
+        try:
+            title = (win.window_text() or "").strip().lower()
+            if not win.is_visible() or title in {"v1", "wonderx v1"}:
+                continue
+            for control in win.descendants():
+                if (control.window_text() or "").strip().lower() not in {"ok", "确定"} or not control.is_visible():
+                    continue
+                rect = control.rectangle()
+                if rect.width() > 0 and rect.height() > 0:
+                    candidates.append(control)
+        except Exception:
+            continue
+    if len(candidates) != 1:
+        return False
+    try:
+        rect = candidates[0].rectangle()
+        pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    except Exception:
+        return False
+    time.sleep(1)
+    return True
 
 def click_power_button(n=None, expected_running=None, attempt=1):
     """Click the unique official power semantics, with the proven scaled fallback."""
