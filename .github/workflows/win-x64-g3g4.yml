@@ -130,8 +130,17 @@ jobs:
           $setup = Get-ChildItem build -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
           if (-not $setup) { throw 'arm64 setup missing' }
           Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          $candidates = @('C:\Program Files\FlClash\FlClash.exe', "$env:LOCALAPPDATA\Programs\FlClash\FlClash.exe")
-          $app = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          $roots = @('C:\Program Files','C:\Program Files (x86)',"$env:LOCALAPPDATA")
+          $app = Get-ChildItem $roots -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.Name -in @('FlClash.exe','WONDERX-V1.exe') } | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $app) {
+            $portable = Get-ChildItem build -Filter '*.zip' | Select-Object -First 1
+            if ($portable) {
+              $portableDir = Join-Path $env:RUNNER_TEMP 'flclash-arm64-portable'
+              Expand-Archive -Path $portable.FullName -DestinationPath $portableDir -Force
+              $app = Get-ChildItem $portableDir -Recurse -File -Filter 'WONDERX-V1.exe' | Select-Object -First 1 -ExpandProperty FullName
+            }
+          }
           if (-not $app) { throw 'arm64 executable not found' }
           Start-Process $app
       - name: Fixed-coordinate screenshots only
