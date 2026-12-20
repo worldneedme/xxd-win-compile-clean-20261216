@@ -1,0 +1,17 @@
+name: Cross-platform acceptance harness self-test
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  self-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install synthetic-image test dependencies
+        run: python3 -m pip install --disable-pip-version-check pillow pyyaml
+      - name: Run shared acceptance regressions
+        run: python3 -m unittest -v phase2/test_acceptance_common.py
+      - name: Run existing Windows classifier regressions
+        run: python3 phase2/test_subscription_payload_info.py
