@@ -35,7 +35,11 @@ jobs:
           grep -Fx 'source_sha=44b0a99008f0afca58370a5aa9ca20e1f4b908f7' build/SOURCE-PROVENANCE.txt
           apk=$(find build -maxdepth 1 -name '*.apk' -type f | head -1); test -n "$apk"
           aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
-          "$aapt" dump badging "$apk" | grep -F "package: name='com.follow.clash' versionCode='2026121801' versionName='0.9.6'"
+          "$aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
+          grep -F "package: name='com.follow.clash' versionCode='2026121801' versionName='0.9.6'" "$RUNNER_TEMP/apk-badging.txt"
+          mapfile -t native_abis < <(unzip -Z1 "$apk" | awk -F/ 'NF >= 3 && $1 == "lib" && $2 ~ /^(arm64-v8a|armeabi-v7a|x86_64|x86)$/ && $3 ~ /\.so$/ {print $2}' | sort -u)
+          printf 'Packaged native ABI class: %s\n' "${native_abis[@]}"
+          printf '%s\n' "${native_abis[@]}" | grep -Fx '${{ inputs.arch }}'
           signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
           "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt"
           grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' <(tr -d ':' < "$RUNNER_TEMP/apk-cert.txt" | tr 'A-F' 'a-f') >/dev/null

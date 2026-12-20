@@ -33,6 +33,12 @@ INSTALL_SAFE_TOKENS = frozenset("""
     no not found one more than stat file directory system signature corrupt
     abort dead object null success performing push pkg data local tmp
     unknown option usage help version exception security shell java runtime
+    abi abis native library libraries extract extracted extraction downgrade downgraded
+    older newer current currently installed versioncode versionname code codes reason
+    signature signatures certificate certificates match matches mismatch
+    incompatible update existing exists same different sdk target minimum required
+    invalid parse parser package permission permissions duplicate shared user uid
+    null deprecated verify verification ignoring ignored res asset assets load loaded
 """.split())
 
 
@@ -102,19 +108,24 @@ def installer_diagnostics(result):
     # without an INSTALL_FAILED code. Classify only exact technical phrases;
     # never reconstruct or persist the surrounding output.
     phrase_classes = {
-        "version_downgrade": ("version downgrade", "older version", "version code", "older than the currently installed"),
+        "version_downgrade": ("version downgrade", "older version", "version code", "older than the currently installed", "currently installed version is newer"),
         "already_installed": ("already installed", "already exists"),
-        "signature_mismatch": ("signatures do not match", "signature mismatch"),
+        "signature_mismatch": ("signatures do not match", "signature mismatch", "signatures mismatch", "update incompatible", "certificate mismatch"),
         "insufficient_storage": ("insufficient storage", "not enough space"),
-        "incompatible_sdk": ("older sdk", "requires newer sdk", "minimum sdk"),
-        "native_library_error": ("native librar",),
+        "incompatible_sdk": ("older sdk", "requires newer sdk", "minimum sdk", "minimum sdk version"),
+        "native_library_error": ("native librar", "no matching abis", "failed to extract native"),
         "dexopt_error": ("dexopt",),
-        "package_parse_error": ("failed to parse", "package parser"),
+        "package_parse_error": ("failed to parse", "package parser", "invalid apk"),
         "install_canceled": ("canceled by user", "cancelled by user"),
         "package_manager_died": ("package manager has died", "system server has died"),
     }
     classes = sorted(set(classes) | {name for name, phrases in phrase_classes.items()
                                     if any(phrase in low for phrase in phrases)})
+    failure_bracket = re.search(r"(?i)\bFailure\s*\[([^\]\r\n]*)", combined)
+    bracket_value = failure_bracket.group(1).strip() if failure_bracket else ""
+    bracket_class = ("missing" if not failure_bracket else
+                     "install_failed_code" if bracket_value.upper().startswith("INSTALL_FAILED_") else
+                     "null" if bracket_value.lower() == "null" else "other")
     exception_classes = sorted(label for needle, label in {
         "java.lang.securityexception": "SecurityException",
         "java.lang.illegalargumentexception": "IllegalArgumentException",
@@ -126,6 +137,8 @@ def installer_diagnostics(result):
         "returncode": int(result.returncode),
         "error_codes": codes,
         "failure_codes": failure_codes,
+        "failure_bracket_class": bracket_class,
+        "failure_bracket_length": len(bracket_value),
         "error_classes": classes,
         "exception_classes": exception_classes,
         "stdout_class": ("performing_streamed_install" if "performing streamed install" in low

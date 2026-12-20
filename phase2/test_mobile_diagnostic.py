@@ -44,6 +44,7 @@ def main():
     install = android.installer_diagnostics(InstallResult())
     assert install["error_codes"] == ["INSTALL_FAILED_NO_MATCHING_ABIS"]
     assert install["failure_codes"] == ["INSTALL_FAILED_NO_MATCHING_ABIS"]
+    assert install["failure_bracket_class"] == "install_failed_code"
     assert install["stdout_class"] == "other"
     serialized = json.dumps(install)
     assert "/private/path" not in serialized and "/Users/runner" not in serialized
@@ -65,8 +66,18 @@ def main():
     version = android.installer_diagnostics(VersionResult())
     assert version["error_codes"] == []
     assert version["error_classes"] == ["version_downgrade"]
+    assert version["failure_bracket_class"] == "missing"
     assert "older version code" not in json.dumps(version)
     assert "/private/path" not in json.dumps(version)
+    class UncodedVersionResult:
+        returncode = 1
+        stdout = b"Failure [currently installed version is newer]\n"
+        stderr = b""
+    uncoded = android.installer_diagnostics(UncodedVersionResult())
+    assert uncoded["failure_bracket_class"] == "other"
+    assert uncoded["error_classes"] == ["version_downgrade"]
+    assert {"currently", "installed", "newer", "version"} <= set(uncoded["stdout_token_classes"])
+    assert "currently installed version is newer" not in json.dumps(uncoded)
     class SecurityResult:
         returncode = 1
         stdout = b""
