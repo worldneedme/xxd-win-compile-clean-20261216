@@ -269,6 +269,8 @@ FIXED_ERROR_MESSAGES = {
     "owned UI power control is not unique",
     "owned UI group target not found",
     "owned UI node target not found",
+    "owned UI node target is not unique",
+    "owned UI search query did not clear",
     "selected Chinese node label is not visible on Dashboard",
     "no attempted Chinese proxy node returned 204",
     "at least two distinct actual exit regions are required",
@@ -1133,27 +1135,42 @@ def select_node_ui(selection, n):
     expected = {"group_target": selection["group"], "node_target": selection["node"],
                 "query": selection["node"]}
     capture_owned_ui_state(n, "search-filtered", expected)
-    try:
-        click_owned_text(selection["group"], timeout=15, contains=True, unique=True, content_only=True)
-    except RuntimeError:
-        capture_owned_ui_state(n, "group-target", expected)
-        raise RuntimeError("owned UI group target not found") from None
-    time.sleep(1.5)
-    try:
-        click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True, content_only=True)
-    except RuntimeError:
-        capture_owned_ui_state(n, "node-target", expected)
-        raise RuntimeError("owned UI node target not found") from None
+    # The official ProxyCard commits to its own group on press. Prefer the
+    # unique filtered node card directly; clicking an aggregated group-tab
+    # semantic can open an unrelated popup and hide the filtered card.
+    node_matches = owned_text_elements(selection["node"], contains=True, content_only=True)
+    if len(node_matches) > 1:
+        raise RuntimeError("owned UI node target is not unique")
+    if len(node_matches) == 1:
+        rect = node_matches[0].rectangle()
+        pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+        group_scope = "filtered-node-card-group"
+        node_scope = "unique-visible-filtered-node-card"
+    else:
+        try:
+            click_owned_text(selection["group"], timeout=15, contains=True, unique=True, content_only=True)
+        except RuntimeError:
+            capture_owned_ui_state(n, "group-target", expected)
+            raise RuntimeError("owned UI group target not found") from None
+        time.sleep(1.5)
+        group_scope = "unique-visible-content-button"
+        node_scope = "unique-visible-content-button-after-group"
+        try:
+            click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True, content_only=True)
+        except RuntimeError:
+            capture_owned_ui_state(n, "node-target", expected)
+            raise RuntimeError("owned UI node target not found") from None
     time.sleep(1.5)
     # Clearing the query restores all groups; moving to Dashboard closes search.
     edit = owned_edit(n=n, stage="search-clear")
     edit.click_input()
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
-    time.sleep(1)
+    if not wait_for_edit_text(edit, "", timeout=5):
+        raise RuntimeError("owned UI search query did not clear")
     return {"search_open_method": method, "search_input_method": input_method,
-            "group_click_scope": "unique-visible-content-button",
-            "node_click_scope": "unique-visible-content-button"}
+            "group_click_scope": group_scope, "node_click_scope": node_scope,
+            "query_cleared": True}
 
 
 def selected_node_visible(name):
