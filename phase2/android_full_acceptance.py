@@ -39,6 +39,45 @@ def application_pids():
     values = r.stdout.decode("ascii", "replace").split()
     return [x for x in values if x.isdigit()] if r.returncode == 0 else []
 
+def installer_ok(result):
+    stdout = result.stdout.decode("utf-8", "replace")
+    return result.returncode == 0 and bool(re.search(r"(?im)^\s*Success\s*$", stdout))
+
+def install_with_fallback(apk):
+    attempts = []
+    installed = None
+    for mode, options in (("streaming", ("-r",)), ("no_streaming", ("-r", "--no-streaming"))):
+        installed = adb("install", *options, os.path.realpath(apk), timeout=180)
+        attempts.append({"mode": mode, "returncode": int(installed.returncode),
+                         "success_token": installer_ok(installed),
+                         "stdout_length": len(installed.stdout),
+                         "stdout_sha256": hashlib.sha256(installed.stdout).hexdigest(),
+                         "stderr_length": len(installed.stderr),
+                         "stderr_sha256": hashlib.sha256(installed.stderr).hexdigest()})
+        if installer_ok(installed): break
+        time.sleep(2)
+    return installed, attempts
+
+def launch_explicit_activity():
+    cleared = adb("logcat", "-c", timeout=10)
+    launched = adb("shell", "am", "start", "-W", "-n", ACT, timeout=30)
+    return cleared, launched
+
+def logcat_meta(pids):
+    payload = b""
+    for pid in pids:
+        row = adb("logcat", "-d", "-v", "brief", "--pid", pid, timeout=25)
+        payload += row.stdout + b"\n" + row.stderr
+    text = payload.decode("utf-8", "replace")
+    needles = {"fatal_exception":"FATAL EXCEPTION", "fatal_main":"FATAL EXCEPTION: main",
+               "android_runtime":"AndroidRuntime", "sigsegv":"SIGSEGV", "sigabrt":"SIGABRT",
+               "native_link_error":"UnsatisfiedLinkError", "flutter_error":"FlutterError",
+               "concord_native":"libclash.so", "anr":"ANR in "}
+    return {"scope":"application_pids", "process_count":len(pids),
+            "line_count":len(text.splitlines()), "byte_count":len(payload),
+            "sha256":hashlib.sha256(payload).hexdigest(),
+            "signature_counts":{k:text.count(v) for k,v in needles.items() if v in text}}
+
 def find_label(labels, timeout=20):
     end = time.time()+timeout
     while time.time() < end:
@@ -57,7 +96,7 @@ def launch():
         adb("shell", "settings", "put", "secure", "accessibility_enabled", "1", timeout=10)
         adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
             "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
-    adb("shell", "am", "start", "-W", "-n", ACT, timeout=30)
+    return launch_explicit_activity()
 
 def wait_process():
     end = time.time()+30
@@ -169,13 +208,40 @@ def dark_check(path, dark):
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--apk",required=True); ap.add_argument("--url",required=True); ap.add_argument("--out",required=True); args=ap.parse_args()
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
-    installed=adb("install", "-r", args.apk, timeout=180)
-    if installed.returncode: raise RuntimeError("APK installation failed")
-    launch()
+    installed, install_attempts = install_with_fallback(args.apk)
+    if not installer_ok(installed):
+        (out/"launch-failure.json").write_text(json.dumps({"stage":"install", "attempts":install_attempts}, indent=2))
+        raise RuntimeError("APK installation failed")
+    cleared, launched = launch()
+    pids=[]; end=time.time()+30
+    while time.time() < end:
+        pids=application_pids()
+        if pids: break
+        time.sleep(1)
+    launch_rows=[{"method":"explicit_activity", "returncode":int(launched.returncode),
+                  "stdout_length":len(launched.stdout), "stdout_sha256":hashlib.sha256(launched.stdout).hexdigest(),
+                  "stderr_length":len(launched.stderr), "stderr_sha256":hashlib.sha256(launched.stderr).hexdigest(),
+                  "pid_visible":bool(pids)}]
+    if not pids:
+        monkey=adb("shell", "monkey", "-p", PKG, "1", timeout=30)
+        time.sleep(3)
+        pids=application_pids()
+        launch_rows.append({"method":"monkey_package", "returncode":int(monkey.returncode),
+                            "stdout_length":len(monkey.stdout), "stdout_sha256":hashlib.sha256(monkey.stdout).hexdigest(),
+                            "stderr_length":len(monkey.stderr), "stderr_sha256":hashlib.sha256(monkey.stderr).hexdigest(),
+                            "pid_visible":bool(pids)})
+    if not pids:
+        (out/"launch-failure.json").write_text(json.dumps({"stage":"process_visibility", "attempts":launch_rows,
+            "logcat":logcat_meta([])}, indent=2))
+        raise RuntimeError("application process did not remain alive after explicit and monkey launch")
+    time.sleep(5)
+    if not application_pids():
+        (out/"launch-failure.json").write_text(json.dumps({"stage":"process_retention", "attempts":launch_rows,
+            "logcat":logcat_meta(pids)}, indent=2))
+        raise RuntimeError("application process was not retained after launch")
     # TalkBack's first-run notification prompt is a system sheet on Android 15;
-    # dismiss its fixed lower action before reading the app hierarchy.
+    # dismiss its fixed lower action only after the app process is proven alive.
     adb("shell", "input", "tap", "540", "1470", timeout=15); time.sleep(2)
-    wait_process()
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
