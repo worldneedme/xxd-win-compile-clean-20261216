@@ -226,6 +226,11 @@ jobs:
               printf 'Package: wonderx-v1\nVersion: 0.9.6\nArchitecture: amd64\nMaintainer: WONDERX\nDescription: Concord client\n' > "$root/DEBIAN/control"
               dpkg-deb --build "$root" dist/wonderx-v1-0.9.6-linux-amd64.deb;;
           esac
+      - name: Checkout hosted gate harness
+        uses: actions/checkout@v4
+        with:
+          path: ci-harness
+          persist-credentials: false
       - name: Preserve package before runtime gates
         uses: actions/upload-artifact@v4
         with:
@@ -242,9 +247,8 @@ jobs:
             grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' <(tr -d ':' < dist/APK-CERT.txt | tr 'A-F' 'a-f')
             for n in 1 2 3; do test -s "$apk"; done
           elif [ '${{ matrix.platform }}' = macos ]; then
-            app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); codesign --verify --deep --strict "$app"
-            exe=$(find "$app/Contents/MacOS" -type f -perm -111 | head -1); test -s "$exe"
-            smoke=passed; reason=none; for n in 1 2 3; do if ! open -n "$app"; then smoke=unavailable; reason=open_failed; break; fi; sleep 8; if ! pgrep -f 'WONDERX|FlClash' >/dev/null; then smoke=unavailable; reason=process_not_visible; break; fi; if ! screencapture -x "dist/macos-${{ matrix.arch }}-smoke-$n.png" || ! test -s "dist/macos-${{ matrix.arch }}-smoke-$n.png"; then smoke=unavailable; reason=no_display; break; fi; pkill -f 'WONDERX|FlClash' || true; done; printf 'smoke=%s reason=%s\n' "$smoke" "$reason" | tee dist/build-metadata-macos-${{ matrix.arch }}.txt; if [ "$smoke" != passed ]; then echo "macOS GUI smoke unavailable: $reason" >&2; fi
+            app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+            python3 ci-harness/phase2/macos_smoke.py --app "$app" --out dist --arch '${{ matrix.arch }}'
           else
             bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
             for n in 1 2 3; do xvfb-run -a bash -c "\"$bin\" >/tmp/wonderx-$n.log 2>&1 & p=\$!; sleep 8; kill -0 \$p; scrot -z dist/linux-smoke-$n.png; test -s dist/linux-smoke-$n.png; kill \$p"; done
