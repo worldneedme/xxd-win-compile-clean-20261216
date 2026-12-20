@@ -279,7 +279,9 @@ def file_signature(path):
 def _named_yaml_entries(text, key):
     """Count entries without retaining or reporting names/node contents."""
     block = re.search(r"(?ms)^" + re.escape(key) + r":\s*\n(.*?)(?=^[A-Za-z0-9_-]+:|\Z)", text)
-    count = len(re.findall(r"(?m)^\s*-\s*name:\s*[^\r\n]+", block.group(1))) if block else 0
+    # V2Board commonly emits block sequences of flow mappings, for example
+    # ``- {name: ..., type: ...}``. Count the key only; never retain its value.
+    count = len(re.findall(r"(?m)^\s*-\s*(?:\{\s*)?['\"]?name['\"]?\s*:\s*[^\r\n]+", block.group(1))) if block else 0
     inline = re.search(r"(?m)^" + re.escape(key) + r":\s*(\[[^\r\n]*\])\s*$", text)
     if inline:
         count += len(re.findall(r"(?:^|[,{]\s*)name:\s*[^,}\r\n]+", inline.group(1)))
