@@ -1,13 +1,9 @@
 name: macOS arm64 simplified screenshots
-on:
-  workflow_dispatch:
-    inputs:
-      source_run: {required: true, type: string}
-      arch: {required: true, type: choice, options: [arm64, x86_64]}
+on: workflow_dispatch
 permissions: {actions: read, contents: read}
 jobs:
   screenshots:
-    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    runs-on: macos-15
     timeout-minutes: 45
     environment: v1-public-encrypted-build
     steps:
@@ -16,8 +12,8 @@ jobs:
         with:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
-          run-id: ${{ inputs.source_run }}
-          name: phase3-concord-macos-${{ inputs.arch }}
+          run-id: 50571086028
+          name: phase3-concord-macos-arm64
           path: build
       - name: Install screenshot tooling
         run: python3 -m pip install --disable-pip-version-check pyautogui pillow
@@ -36,6 +32,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: macos-${{ inputs.arch }}-simplified-${{ inputs.source_run }}
+          name: macos-arm64-simplified-50571086028
           path: evidence/
           retention-days: 14
