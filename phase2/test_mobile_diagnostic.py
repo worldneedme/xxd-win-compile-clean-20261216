@@ -170,17 +170,31 @@ def main():
 
     class LogcatResult:
         returncode = 0
-        stdout = (b"AndroidRuntime: FATAL EXCEPTION: private synthetic text\n"
+        stdout = (b"AndroidRuntime: FATAL EXCEPTION: main private synthetic text\n"
                   b"UnsatisfiedLinkError: dlopen failed: libclash.so /private/path https://invalid.example\n"
                   b"SIGSEGV libflutter.so libapp.so FlutterJNI\n")
         stderr = b"raw serial and subscription must not be persisted"
     original_adb = android.adb
-    android.adb = lambda *args, **kwargs: LogcatResult()
+    logcat_calls = []
+    def fake_logcat_adb(*args, **kwargs):
+        logcat_calls.append(args)
+        return LogcatResult()
+    android.adb = fake_logcat_adb
     try:
-        logcat = android.logcat_diagnostics()
+        logcat = android.logcat_diagnostics(["98765"])
     finally:
         android.adb = original_adb
+    assert logcat_calls == [("logcat", "-d", "-v", "brief", "--pid", "98765")]
+    assert logcat["scope"] == "application_pids" and logcat["process_count"] == 1
+    assert "pids" not in logcat and "98765" not in json.dumps(logcat)
+    try:
+        android.logcat_diagnostics([])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("unscoped logcat was accepted")
     assert logcat["signature_counts"]["fatal_exception"] == 1
+    assert logcat["signature_counts"]["fatal_main"] == 1
     assert logcat["signature_counts"]["native_link_error"] == 1
     assert logcat["signature_counts"]["concord_native_mentioned"] == 1
     assert logcat["signature_counts"]["sigsegv"] == 1
@@ -281,6 +295,21 @@ def main():
     assert "emulator-1234" not in json.dumps(devices)
     assert "127.0.0.1" not in json.dumps(devices)
     assert "private serials" not in json.dumps(devices)
+
+    class PidResult:
+        returncode = 0
+        stdout = b"98765\n"
+        stderr = b"private serial must not be persisted"
+    pid_calls = []
+    def fake_pid_adb(*args, **kwargs):
+        pid_calls.append(args)
+        return PidResult()
+    android.adb = fake_pid_adb
+    try:
+        assert android.application_pids() == ["98765"]
+    finally:
+        android.adb = original_adb
+    assert pid_calls == [("shell", "pidof", "com.follow.clash")]
 
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:

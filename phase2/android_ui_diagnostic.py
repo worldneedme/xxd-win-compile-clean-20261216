@@ -180,12 +180,26 @@ def launch_explicit_activity():
     return cleared, launched
 
 
-def logcat_diagnostics():
-    """Classify launch failures without retaining logcat lines or device data."""
-    result = adb("logcat", "-d", "-v", "brief", timeout=25)
-    text = result.stdout.decode("utf-8", "replace") + "\n" + result.stderr.decode("utf-8", "replace")
+def application_pids():
+    """Return numeric app PIDs in memory; never persist identifiers or raw output."""
+    result = adb("shell", "pidof", "com.follow.clash", timeout=10)
+    values = result.stdout.decode("ascii", "replace").split()
+    if result.returncode != 0 or not values or any(not value.isdigit() for value in values):
+        return []
+    return sorted(values, key=int)
+
+
+def logcat_diagnostics(pids):
+    """Classify only app-PID logcat; empty scope and raw lines fail closed."""
+    if not pids:
+        raise ValueError("application PID scope required")
+    captures = [adb("logcat", "-d", "-v", "brief", "--pid", pid, timeout=25)
+                for pid in pids]
+    payload = b"\n".join(result.stdout + b"\n" + result.stderr for result in captures)
+    text = payload.decode("utf-8", "replace")
     signatures = {
         "fatal_exception": "FATAL EXCEPTION",
+        "fatal_main": "FATAL EXCEPTION: main",
         "android_runtime": "AndroidRuntime",
         "native_link_error": "UnsatisfiedLinkError",
         "dlopen_failed": "dlopen failed",
@@ -198,10 +212,12 @@ def logcat_diagnostics():
         "application_not_responding": "ANR in ",
     }
     return {
-        "returncode": int(result.returncode),
+        "scope": "application_pids",
+        "process_count": len(pids),
+        "returncode": next((int(result.returncode) for result in captures if result.returncode != 0), 0),
         "line_count": len(text.splitlines()),
-        "byte_count": len(result.stdout) + len(result.stderr),
-        "sha256": hashlib.sha256(result.stdout + result.stderr).hexdigest(),
+        "byte_count": len(payload),
+        "sha256": hashlib.sha256(payload).hexdigest(),
         "signature_counts": {name: text.count(needle) for name, needle in signatures.items()
                              if needle in text},
     }
@@ -355,21 +371,29 @@ def main():
         result["launch"] = installer_diagnostics(launched)
         deadline = time.time() + 30
         polls = 0
-        pid_alive = False
+        pids = []
         while time.time() < deadline:
             polls += 1
-            pid = adb("shell", "pidof", "com.follow.clash", timeout=10)
-            pid_alive = pid.returncode == 0 and bool(pid.stdout.strip())
-            if pid_alive:
+            pids = application_pids()
+            if pids:
                 break
             time.sleep(1)
         result["process_poll_count"] = polls
-        result["pid_alive"] = pid_alive
-        if launched.returncode != 0 or not pid_alive:
-            result["launch_logcat"] = logcat_diagnostics()
+        result["pid_alive"] = bool(pids)
+        result["application_process_count"] = len(pids)
+        if launched.returncode != 0 or not pids:
+            result["launch_logcat"] = (logcat_diagnostics(pids) if pids else {
+                "scope": "unavailable", "reason": "application_process_not_visible"})
             raise RuntimeError("application process not visible after explicit activity launch")
         time.sleep(5)
-        result["pre_uia_logcat"] = logcat_diagnostics()
+        pre_capture_pids = application_pids()
+        result["pre_capture_pid_alive"] = bool(pre_capture_pids)
+        result["pre_capture_process_retained"] = pre_capture_pids == pids
+        if not pre_capture_pids or pre_capture_pids != pids:
+            raise RuntimeError("application process changed before UI capture")
+        result["pre_uia_logcat"] = logcat_diagnostics(pids)
+        if result["pre_uia_logcat"]["returncode"] != 0:
+            raise RuntimeError("application-scoped logcat capture failed")
         dump = adb("exec-out", "uiautomator", "dump", "/dev/tty", timeout=30)
         result["uia_returncode"] = int(dump.returncode)
         result["uia_capture"] = {
@@ -424,6 +448,11 @@ def main():
                 raise
             except Exception as exc:
                 result["ocr_error"] = type(exc).__name__
+        post_capture_pids = application_pids()
+        result["post_capture_pid_alive"] = bool(post_capture_pids)
+        result["application_process_retained"] = post_capture_pids == pids
+        if not result["post_capture_pid_alive"] or not result["application_process_retained"]:
+            raise RuntimeError("application process changed during UI capture")
         result["status"] = "passed"
     except Exception as exc:
         result["status"] = "failed"
