@@ -788,7 +788,7 @@ def owned_windows():
             if (w.window_text() or "").strip().lower() in {"v1", "wonderx v1"}]
 
 
-def owned_text_elements(pattern, regex=False):
+def owned_text_elements(pattern, regex=False, contains=False):
     """Find visible app-owned text in memory; never include it in errors/evidence."""
     found = []
     matcher = re.compile(pattern, re.I) if regex else None
@@ -802,18 +802,20 @@ def owned_text_elements(pattern, regex=False):
                 if not element.is_visible():
                     continue
                 text = (element.window_text() or "").strip()
-                if (matcher.fullmatch(text) if matcher else text == pattern):
+                matched = (matcher.fullmatch(text) if matcher else
+                           (pattern in text if contains and text else text == pattern))
+                if matched:
                     found.append(element)
             except Exception:
                 continue
     return found
 
 
-def click_owned_text(pattern, timeout=15, regex=False, last=False):
+def click_owned_text(pattern, timeout=15, regex=False, last=False, contains=False, unique=False):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        found = owned_text_elements(pattern, regex=regex)
-        if found:
+        found = owned_text_elements(pattern, regex=regex, contains=contains)
+        if found and (not unique or len(found) == 1):
             element = found[-1] if last else found[0]
             rect = element.rectangle()
             pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
@@ -898,6 +900,50 @@ def owned_edit(timeout=10, n=None, stage="search"):
     raise RuntimeError("owned UI search field not found")
 
 
+def send_unicode_text(text):
+    """Send UTF-16 key events without putting node text in argv or logs."""
+    from ctypes import wintypes
+    class MOUSEINPUT(ctypes.Structure):
+        _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
+                    ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD), ("dwExtraInfo", wintypes.ULONG_PTR)]
+    class KEYBDINPUT(ctypes.Structure):
+        _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
+                    ("dwExtraInfo", wintypes.ULONG_PTR)]
+    class HARDWAREINPUT(ctypes.Structure):
+        _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD),
+                    ("wParamH", wintypes.WORD)]
+    class INPUTUNION(ctypes.Union):
+        _fields_ = [("mi", MOUSEINPUT), ("ki", KEYBDINPUT), ("hi", HARDWAREINPUT)]
+    class INPUT(ctypes.Structure):
+        _fields_ = [("type", wintypes.DWORD), ("union", INPUTUNION)]
+    user32 = ctypes.windll.user32
+    user32.SendInput.argtypes = [wintypes.UINT, ctypes.POINTER(INPUT), ctypes.c_int]
+    user32.SendInput.restype = wintypes.UINT
+    payload = text.encode("utf-16-le")
+    for offset in range(0, len(payload), 2):
+        scan = int.from_bytes(payload[offset:offset + 2], "little")
+        for flags in (0x0004, 0x0004 | 0x0002):
+            event = INPUT(type=1)
+            event.union.ki = KEYBDINPUT(wVk=0, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
+            if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
+                raise RuntimeError("Unicode key event injection failed")
+            time.sleep(.012)
+
+
+def wait_for_edit_text(edit, expected, timeout=5):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            if (edit.window_text() or "").strip() == expected:
+                return True
+        except Exception:
+            pass
+        time.sleep(.25)
+    return False
+
+
 def paste_owned_edit(text, n):
     edit = owned_edit(n=n, stage="search-focused")
     rect = edit.rectangle()
@@ -906,8 +952,22 @@ def paste_owned_edit(text, n):
     set_clipboard(text)
     try:
         pyautogui.hotkey("ctrl", "v")
+        # Flutter pastes asynchronously; clearing immediately can erase the
+        # payload before the text controller receives it.
+        time.sleep(1.5)
     finally:
         clear_clipboard()
+    if wait_for_edit_text(edit, text):
+        return "clipboard"
+    # Fall back to actual UTF-16 key events, then clear any partial value.
+    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.press("backspace")
+    send_unicode_text(text)
+    if wait_for_edit_text(edit, text):
+        return "unicode-sendinput"
+    capture_owned_ui_state(n, "query-not-committed", {"query": text})
+    raise RuntimeError("owned UI search query did not commit")
 
 
 def choose_routable_chinese_node(profile, n):
@@ -967,19 +1027,19 @@ def select_node_ui(selection, n):
         pyautogui.hotkey("ctrl", "f")
     time.sleep(2)
     capture_owned_ui_state(n, "search-open")
-    paste_owned_edit(selection["node"], n)
+    input_method = paste_owned_edit(selection["node"], n)
     time.sleep(2)
     expected = {"group_target": selection["group"], "node_target": selection["node"],
                 "query": selection["node"]}
     capture_owned_ui_state(n, "search-filtered", expected)
     try:
-        click_owned_text(re.escape(selection["group"]), timeout=15)
+        click_owned_text(selection["group"], timeout=15, contains=True, unique=True)
     except RuntimeError:
         capture_owned_ui_state(n, "group-target", expected)
         raise RuntimeError("owned UI group target not found") from None
     time.sleep(1.5)
     try:
-        click_owned_text(re.escape(selection["node"]), timeout=15, last=True)
+        click_owned_text(selection["node"], timeout=15, last=True, unique=True)
     except RuntimeError:
         capture_owned_ui_state(n, "node-target", expected)
         raise RuntimeError("owned UI node target not found") from None
@@ -991,7 +1051,7 @@ def select_node_ui(selection, n):
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
     time.sleep(1)
-    return {"search_open_method": method}
+    return {"search_open_method": method, "search_input_method": input_method}
 
 
 def selected_node_visible(name):
