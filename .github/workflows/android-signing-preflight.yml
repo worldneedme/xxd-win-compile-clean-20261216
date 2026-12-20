@@ -1,0 +1,39 @@
+name: Android signing preflight diagnostic
+on:
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    environment: v1-public-encrypted-build
+    timeout-minutes: 10
+    steps:
+      - name: Validate release credentials without disclosure
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 KEY_ALIAS STORE_PASSWORD KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then echo "Required Android signing input is empty: $name"; exit 1; fi
+            echo "$name present=true"
+          done
+          keystore="$RUNNER_TEMP/preflight-keystore.jks"
+          if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"; then
+            echo 'Android keystore base64 decoding failed'; exit 1
+          fi
+          test -s "$keystore" || { echo 'Decoded Android keystore is empty'; exit 1; }
+          if ! keytool -list -keystore "$keystore" -storepass "$STORE_PASSWORD" >/dev/null 2>&1; then
+            echo 'Android keystore authentication failed'; exit 1
+          fi
+          if ! keytool -exportcert -keystore "$keystore" -alias "$KEY_ALIAS" -storepass "$STORE_PASSWORD" -file "$RUNNER_TEMP/preflight-cert.der" >/dev/null 2>&1; then
+            echo 'Android release alias export failed'; exit 1
+          fi
+          actual=$(sha256sum "$RUNNER_TEMP/preflight-cert.der" | awk '{print $1}')
+          expected=440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94
+          test "$actual" = "$expected" || { echo 'Android release certificate digest mismatch'; exit 1; }
+          echo "signing_preflight=passed certificate_sha256=$actual"
+          rm -f "$keystore" "$RUNNER_TEMP/preflight-cert.der"
