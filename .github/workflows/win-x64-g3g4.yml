@@ -108,3 +108,42 @@ jobs:
         with:
           name: official-flclash-0.9.6-win-x64-screenshots
           path: official-evidence/
+
+  simplified-arm64-screenshots:
+    runs-on: windows-11-arm
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: 50570334970
+          name: phase3-concord-windows-arm64
+          path: build
+      - name: Install arm64 package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem build -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'arm64 setup missing' }
+          Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $candidates = @('C:\Program Files\FlClash\FlClash.exe', "$env:LOCALAPPDATA\Programs\FlClash\FlClash.exe")
+          $app = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $app) { throw 'arm64 executable not found' }
+          Start-Process $app
+      - name: Fixed-coordinate screenshots only
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check pyautogui pillow
+          New-Item -ItemType Directory -Force simplified-evidence | Out-Null
+          python phase2/win_simplified.py --url "$env:SUBSCRIPTION_URL" --out simplified-evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: win-arm64-simplified-${{ github.run_id }}
+          path: simplified-evidence/
