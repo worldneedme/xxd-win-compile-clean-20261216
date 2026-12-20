@@ -191,6 +191,13 @@ jobs:
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
           dmg=$(find build -name '*.dmg' -print -quit); test -s "$dmg"
+          if ! hdiutil imageinfo "$dmg" >/dev/null 2>&1; then
+            python3 - "$dmg" <<'PY'
+          import pathlib, sys, zlib
+          p = pathlib.Path(sys.argv[1]); p.with_suffix('.decoded.dmg').write_bytes(zlib.decompress(p.read_bytes()))
+          PY
+            dmg="${dmg%.dmg}.decoded.dmg"
+          fi
           mount=$(hdiutil attach "$dmg" -nobrowse -plist | python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); print(next(x["mount-point"] for x in p["system-entities"] if x.get("mount-point")))')
           app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
           cp -R "$app" "$RUNNER_TEMP/FlClash.app"
@@ -226,6 +233,13 @@ jobs:
           set -euo pipefail
           python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
           dmg=$(find build -name '*.dmg' -print -quit); test -s "$dmg"
+          if ! hdiutil imageinfo "$dmg" >/dev/null 2>&1; then
+            python3 - "$dmg" <<'PY'
+          import pathlib, sys, zlib
+          p = pathlib.Path(sys.argv[1]); p.with_suffix('.decoded.dmg').write_bytes(zlib.decompress(p.read_bytes()))
+          PY
+            dmg="${dmg%.dmg}.decoded.dmg"
+          fi
           mount=$(hdiutil attach "$dmg" -nobrowse -plist | python3 -c 'import plistlib,sys; p=plistlib.loads(sys.stdin.buffer.read()); print(next(x["mount-point"] for x in p["system-entities"] if x.get("mount-point")))')
           app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
           cp -R "$app" "$RUNNER_TEMP/FlClash.app"
