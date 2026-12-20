@@ -822,7 +822,53 @@ def click_owned_text(pattern, timeout=15, regex=False, last=False):
     raise RuntimeError("owned UI text target not found")
 
 
-def owned_edit(timeout=10):
+def capture_owned_ui_state(n, stage):
+    """Record control metadata only; never persist raw UIA text or node names."""
+    rows = []
+    visible_edits = 0
+    visible_buttons = 0
+    element_count = 0
+    fixed_text_classes = {
+        "search": "search", "搜索": "search", "proxies": "proxies",
+        "代理": "proxies", "节点": "proxies", "dashboard": "dashboard",
+        "仪表盘": "dashboard", "主页": "dashboard", "cancel": "cancel", "取消": "cancel",
+    }
+    for window_index, win in enumerate(owned_windows()):
+        try:
+            elements = [win] + list(win.descendants())
+        except Exception:
+            continue
+        for element in elements:
+            element_count += 1
+            try:
+                visible = bool(element.is_visible())
+                if not visible:
+                    continue
+                control = str(element.element_info.control_type)
+                text = (element.window_text() or "").strip()
+                rect = element.rectangle()
+                if control == "Edit":
+                    visible_edits += 1
+                elif control == "Button":
+                    visible_buttons += 1
+                row = {"window_index": window_index, "control_type": control,
+                       "bounds": [rect.left, rect.top, rect.right, rect.bottom],
+                       "text_length": len(text),
+                       "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None,
+                       "signatures": fixed_signatures(text)}
+                if text.lower() in fixed_text_classes:
+                    row["text_class"] = fixed_text_classes[text.lower()]
+                rows.append(row)
+            except Exception:
+                continue
+    (OUT / f"owned-ui-{n}-{stage}.json").write_text(json.dumps({
+        "window_count": len(owned_windows()), "element_count": element_count,
+        "visible_edit_count": visible_edits, "visible_button_count": visible_buttons,
+        "elements": rows[:800], "truncated": len(rows) > 800,
+    }, indent=2), encoding="utf-8")
+
+
+def owned_edit(timeout=10, n=None, stage="search"):
     deadline = time.time() + timeout
     while time.time() < deadline:
         found = []
@@ -834,11 +880,13 @@ def owned_edit(timeout=10):
         if found:
             return found[-1]
         time.sleep(.3)
+    if n is not None:
+        capture_owned_ui_state(n, stage)
     raise RuntimeError("owned UI search field not found")
 
 
-def paste_owned_edit(text):
-    edit = owned_edit()
+def paste_owned_edit(text, n):
+    edit = owned_edit(n=n, stage="search-focused")
     rect = edit.rectangle()
     pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
     pyautogui.hotkey("ctrl", "a")
@@ -887,28 +935,39 @@ def routable_node_selection(data, n):
     return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata}
 
 
-def select_node_ui(selection):
+def select_node_ui(selection, n):
     click_owned_text(r"(Proxies|代理|节点)", regex=True, timeout=20)
     time.sleep(1.5)
-    windows = owned_windows()
+    capture_owned_ui_state(n, "proxies")
+    windows = [w for w in owned_windows() if w.is_visible()] or owned_windows()
     if not windows:
         raise RuntimeError("owned UI application window not found")
     windows[0].set_focus()
-    pyautogui.hotkey("ctrl", "f")
-    time.sleep(1)
-    paste_owned_edit(selection["node"])
+    # The official Scaffold exposes a semantic Search button. Prefer that
+    # visible control over sending a shortcut to a possibly stale window.
+    method = "uia-search-button"
+    try:
+        click_owned_text(r"^(Search|搜索)$", regex=True, timeout=4)
+    except RuntimeError:
+        method = "ctrl-f"
+        windows[0].set_focus()
+        pyautogui.hotkey("ctrl", "f")
+    time.sleep(2)
+    capture_owned_ui_state(n, "search-open")
+    paste_owned_edit(selection["node"], n)
     time.sleep(2)
     click_owned_text(re.escape(selection["group"]), timeout=15)
     time.sleep(1.5)
     click_owned_text(re.escape(selection["node"]), timeout=15, last=True)
     time.sleep(1.5)
     # Clearing the query restores all groups; moving to Dashboard closes search.
-    edit = owned_edit()
+    edit = owned_edit(n=n, stage="search-clear")
     rect = edit.rectangle()
     pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
     time.sleep(1)
+    return {"search_open_method": method}
 
 
 def selected_node_visible(name):
@@ -1097,7 +1156,7 @@ def one_round(n):
         selection = choose_routable_chinese_node(profile, n)
         selection_metadata = selection["metadata"]
         (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-        select_node_ui(selection)
+        selection_metadata.update(select_node_ui(selection, n))
         selection_metadata["status"] = "clicked"
         (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
         try:
