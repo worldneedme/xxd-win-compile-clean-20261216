@@ -53,16 +53,22 @@ jobs:
           import os,time
           from pathlib import Path
           import pyautogui
+          from pywinauto import Desktop
           out=Path('screenshots')/('Win-'+os.environ['WONDERX_ARCH'])
           out.mkdir(parents=True,exist_ok=True)
           url=os.environ['SUBSCRIPTION_URL']
           def shot(name):
               time.sleep(3); pyautogui.screenshot(str(out/(name+'.png')))
+          for window in Desktop(backend='win32').windows():
+              try:
+                  if window.is_visible() and window.rectangle().width > 500 and 'WONDERX' in (window.window_text() or '').upper():
+                      window.set_focus(); break
+              except Exception: pass
           # Fixed dashboard coordinates at the hosted 1280x800 desktop.
           def import_subscription():
               pyautogui.click(600,190); time.sleep(1)
-              pyautogui.click(650,430); pyautogui.write(url,interval=0.001); time.sleep(.5)
-              pyautogui.click(700,600); time.sleep(8)
+              pyautogui.click(650,375); pyautogui.write(url,interval=0.001); time.sleep(.5)
+              pyautogui.click(780,505); time.sleep(20)
           def capture_theme(name, dark):
               import subprocess
               value='0' if dark else '1'
@@ -71,13 +77,14 @@ jobs:
           import_subscription(); capture_theme('light',False)
           pyautogui.click(880,590); time.sleep(2); capture_theme('dark',True)
           '@ | Set-Content capture.py
-          python -m pip install --disable-pip-version-check pyautogui pillow
+          python -m pip install --disable-pip-version-check pyautogui pillow pywinauto
           $env:FLCLASH_ACCEPT_DISCLAIMER='1'; $env:WONDERX_ARCH='${{ matrix.arch }}'
           $app=Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
           Start-Sleep 10
           $shell=New-Object -ComObject WScript.Shell
           [void]$shell.AppActivate($app.Id)
           Start-Sleep 2
+          $env:APP_PID=$app.Id
           python capture.py
           Stop-Process -Name WONDERX-V1,FlClash -Force -ErrorAction SilentlyContinue
         env:
@@ -129,7 +136,7 @@ jobs:
           url=os.environ['SUBSCRIPTION_URL']
           def shot(n): time.sleep(3); subprocess.run(['screencapture','-x','-m',str(out/(n+'.png'))],check=True)
           def import_subscription():
-              pyautogui.click(475,190); time.sleep(1); pyautogui.click(600,430); pyautogui.write(url,interval=.001); pyautogui.click(700,600); time.sleep(8)
+              pyautogui.click(475,190); time.sleep(1); pyautogui.click(650,375); pyautogui.write(url,interval=.001); pyautogui.click(780,505); time.sleep(20)
           def state(theme):
               subprocess.run(['osascript','-e',f'tell application "System Events" to tell appearance preferences to set dark mode to {str(theme=="dark").lower()}'],check=False); time.sleep(2)
               shot(theme+'-idle'); pyautogui.click(930,260); time.sleep(12); shot(theme+'-running')
@@ -185,7 +192,12 @@ jobs:
           PY
           adb shell settings put system screen_off_timeout 600000
           apk=$(find build -name '*.apk' | head -1); test -n "$apk"; adb install -r "$apk"
+          adb shell settings put global device_provisioned 1
+          adb shell settings put secure user_setup_complete 1
+          adb shell am force-stop com.google.android.calendar || true
+          adb shell input keyevent HOME
           adb shell am start -n com.follow.clash/.MainActivity; sleep 10
+          adb shell monkey -p com.follow.clash -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
           adb shell input tap 540 430; sleep 1; adb shell input tap 540 900
           adb shell input text "${SUBSCRIPTION_URL//:/%3A}"; adb shell input tap 700 1300; sleep 10
           capture(){ adb exec-out screencap -p > "screenshots/Android-x86_64/$1.png"; }
