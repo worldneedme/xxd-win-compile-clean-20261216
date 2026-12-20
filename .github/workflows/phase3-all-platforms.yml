@@ -302,7 +302,7 @@ jobs:
           elif [ '${{ matrix.platform }}' = macos ]; then
             app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
             echo 'Simplified macOS acceptance: skipping legacy strict smoke harness'
-            python3 -m pip install --disable-pip-version-check pyautogui pillow
+            python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
             open -n "$app"; sleep 10
             test -n "${V1_LIVE_SUBSCRIPTION_URL:-}"
             python3 ci-harness/phase2/macos_simplified.py --url "$V1_LIVE_SUBSCRIPTION_URL" --out dist/macos-screenshots
