@@ -44,8 +44,13 @@ jobs:
               if extra_flag is not None:
                   rows.append(('flag', extra_flag))
               return urllib.parse.urlunsplit((parts.scheme, parts.netloc, path, urllib.parse.urlencode(rows), ''))
+          def with_host(host):
+              return urllib.parse.urlunsplit((parts.scheme, host, parts.path, parts.query, ''))
           candidates = [
               ('original', original),
+              ('production-xv1a-same-token', with_host('xv1a.wonderx.link')),
+              ('production-xv2a-same-token', with_host('xv2a.wonderx.link')),
+              ('production-sub1-same-token', with_host('sub1.wonderx.link')),
               ('v2board-api', with_route('/api/v1/client/subscribe')),
               ('v2board-api-clash', with_route('/api/v1/client/subscribe', 'clash')),
               ('v2board-api-clashmeta', with_route('/api/v1/client/subscribe', 'clashmeta')),
