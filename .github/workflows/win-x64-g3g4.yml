@@ -96,7 +96,8 @@ jobs:
           Start-Process $app
       - name: Fixed-coordinate dashboard screenshots only
         shell: pwsh
-        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}}
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: |
           $ErrorActionPreference = 'Stop'
           python -m pip install --disable-pip-version-check pyautogui pillow
