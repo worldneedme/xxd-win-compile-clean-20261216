@@ -52,12 +52,18 @@ def passed_win_reference_test(root):
                     ) from None
                 assert metrics["theme_verified"]
                 actual_power = Image.open(out / f"{stem}-{round_number}-power-control.png").convert("RGB")
-                expected_power = reference_power(root, running, dark)
-                assert similarity(actual_power, expected_power) > 0.99
+                # Compare against the same accepted Win x64 source round.
+                # Rounds 2/4 have different surrounding UI and node content,
+                # so comparing their 160px neighbourhood to rounds 1/3 would
+                # test unrelated background pixels rather than normalization.
+                expected_power = reference_power(root, running, dark, round_number)
+                power_similarity = similarity(actual_power, expected_power)
+                assert power_similarity > 0.99, (round_number, running, "power", power_similarity)
                 if running:
                     actual_flag = Image.open(out / f"{stem}-{round_number}-flag.png").convert("RGB")
-                    expected_flag = reference_flag(root, country, dark)
-                    assert similarity(actual_flag, expected_flag) > 0.99
+                    expected_flag = reference_flag(root, country, dark, round_number)
+                    flag_similarity = similarity(actual_flag, expected_flag)
+                    assert flag_similarity > 0.99, (round_number, running, "flag", flag_similarity)
         # The locator must recover the known Win power neighbourhood at 1x.
         image = Image.open(root / "idle-1.png").convert("RGB")
         template = Image.open(root / "idle-1-power-control.png").convert("RGB")
