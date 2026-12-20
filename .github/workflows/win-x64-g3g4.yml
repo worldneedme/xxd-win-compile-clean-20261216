@@ -104,6 +104,7 @@ jobs:
           $app = Get-ChildItem $roots -Recurse -File -ErrorAction SilentlyContinue |
             Where-Object { $_.Name -in @('FlClash.exe','WONDERX-V1.exe') } | Select-Object -First 1 -ExpandProperty FullName
           if (-not $app) { throw 'official FlClash executable not found after install' }
+          $env:FLCLASH_ACCEPT_DISCLAIMER = '1'
           Start-Process $app
       - name: Fixed-coordinate dashboard screenshots only
         shell: pwsh
