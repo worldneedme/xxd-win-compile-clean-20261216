@@ -48,6 +48,16 @@ def main():
     serialized = json.dumps(install)
     assert "/private/path" not in serialized and "/Users/runner" not in serialized
     assert "raw path" not in serialized
+    class LowercaseInstallResult:
+        returncode = 1
+        stdout = b"Performing Push Install\n"
+        stderr = b"adb: failed to install /private/path/app.apk: Failure [install_failed_invalid_apk: bad package]\n"
+    lowercase = android.installer_diagnostics(LowercaseInstallResult())
+    assert lowercase["error_codes"] == ["INSTALL_FAILED_INVALID_APK"]
+    assert lowercase["failure_codes"] == ["INSTALL_FAILED_INVALID_APK"]
+    assert lowercase["stdout_class"] == "performing_push_install"
+    assert "push" in lowercase["stdout_token_classes"]
+    assert "/private/path" not in json.dumps(lowercase)
     class MultipleDevicesResult:
         returncode = 1
         stdout = b"Performing Streamed Install\n"
@@ -65,6 +75,22 @@ def main():
     assert closed["error_classes"] == ["connection_closed", "feature_set_failure"]
     assert "closed" in closed["stderr_token_classes"]
     assert "/private/path" not in json.dumps(closed)
+
+    class DevicesResult:
+        returncode = 0
+        stdout = b"List of devices attached\nemulator-1234\tdevice\n127.0.0.1:5555\toffline\n"
+        stderr = b"private serials must not be persisted\n"
+    original_adb = android.adb
+    android.adb = lambda *args, **kwargs: DevicesResult()
+    try:
+        devices = android.device_diagnostics()
+    finally:
+        android.adb = original_adb
+    assert devices["device_count"] == 2
+    assert devices["state_classes"] == ["device", "offline"]
+    assert "emulator-1234" not in json.dumps(devices)
+    assert "127.0.0.1" not in json.dumps(devices)
+    assert "private serials" not in json.dumps(devices)
 
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:

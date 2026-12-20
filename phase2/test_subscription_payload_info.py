@@ -230,5 +230,44 @@ exec(compile(ast.Module(body=[modal_node], type_ignores=[]), "gates_win_x64.py",
 assert modal_namespace["dismiss_owned_ok_dialog"]() is True
 assert modal_clicks == [(650, 490)]
 assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+# Two visible app-owned OK windows are ambiguous and must not be dismissed.
+modal.visible = True
+second_modal = FakeModal("", 42, [FakeElement("确定", FakeRect(700, 470, 800, 510), "Button")])
+modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [main_window, modal, second_modal, other_process])
+modal_clicks.clear()
+assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+assert modal_clicks == []
 assert 'click_add_profile_button(n)' in source
+
+# A modal-intercepted Profiles click retries through UIA only after strict
+# owned-modal dismissal; the content-header gate and OCR fallback remain.
+open_profiles_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "open_profiles_page")
+navigation_calls = []
+navigation_stages = []
+def navigation_wait(label, timeout):
+    navigation_calls.append(("wait", label, timeout))
+    if len([call for call in navigation_calls if call[0] == "wait"]) == 1:
+        raise RuntimeError("owned UI content page did not open")
+    return [400, 50, 520, 80]
+navigation_namespace = {
+    "wait_for_content_page": navigation_wait,
+    "dismiss_owned_ok_dialog": lambda: navigation_calls.append(("dismiss",)) or True,
+    "click_ui_label": lambda label, pattern, timeout: navigation_calls.append(("uia-retry", label, timeout)) or "uia",
+    "click_text": lambda pattern, timeout: (_ for _ in ()).throw(AssertionError("OCR must not run after owned-modal retry")),
+}
+exec(compile(ast.Module(body=[open_profiles_node], type_ignores=[]), "gates_win_x64.py", "exec"), navigation_namespace)
+method, bounds = navigation_namespace["open_profiles_page"]("uia", navigation_stages.append)
+assert method == "uia+owned-modal-page-retry"
+assert bounds == [400, 50, 520, 80]
+assert navigation_stages == ["profiles-owned-modal-retry"]
+assert [call[0] for call in navigation_calls] == ["wait", "dismiss", "uia-retry", "wait"]
+
+navigation_calls.clear()
+navigation_stages.clear()
+navigation_namespace["dismiss_owned_ok_dialog"] = lambda: False
+navigation_namespace["click_text"] = lambda pattern, timeout: navigation_calls.append(("ocr-retry", timeout))
+method, bounds = navigation_namespace["open_profiles_page"]("uia", navigation_stages.append)
+assert method == "uia+ocr-page-retry"
+assert navigation_stages == ["profiles-ocr-retry"]
+assert [call[0] for call in navigation_calls] == ["wait", "ocr-retry", "wait"]
 print("Windows UIA-first import fallback, coordinate, content-page, owned-modal, and fixed-stage regressions passed")

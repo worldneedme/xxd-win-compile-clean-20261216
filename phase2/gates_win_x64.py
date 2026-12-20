@@ -458,6 +458,27 @@ def click_ui_label(label, pattern, timeout):
         return "ocr"
 
 
+def open_profiles_page(method, stage):
+    """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
+    try:
+        page_bounds = wait_for_content_page("Profiles", timeout=8)
+    except RuntimeError:
+        # A modal can intercept a physically successful UIA click. Dismiss it
+        # only when exactly one eligible app-owned OK modal exists, then retry
+        # UIA and still require the content header. Otherwise retain OCR fallback.
+        if dismiss_owned_ok_dialog():
+            stage("profiles-owned-modal-retry")
+            method += "+owned-modal-page-retry"
+            click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=15)
+            page_bounds = wait_for_content_page("Profiles", timeout=12)
+        else:
+            stage("profiles-ocr-retry")
+            click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
+            method += "+ocr-page-retry"
+            page_bounds = wait_for_content_page("Profiles", timeout=12)
+    return method, page_bounds
+
+
 def ui_import_subscription(n):
     """Use the visible Profiles UI; URL never enters argv or evidence."""
     def stage(value):
@@ -466,15 +487,7 @@ def ui_import_subscription(n):
     set_clipboard(URL)
     stage("profiles")
     method = click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
-    try:
-        page_bounds = wait_for_content_page("Profiles", timeout=8)
-    except RuntimeError:
-        # ARM64 hosted OCR and UIA trees can expose different parts of the
-        # Flutter semantics tree. Use the other visible path, then require the
-        # content header rather than assuming that a click changed the page.
-        click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
-        method += "+ocr-page-retry"
-        page_bounds = wait_for_content_page("Profiles", timeout=12)
+    method, page_bounds = open_profiles_page(method, stage)
     (OUT / f"ui-import-navigation-{n}.json").write_text(json.dumps({
         "page": "Profiles", "method": method, "content_header_bounds": page_bounds,
     }, indent=2), encoding="utf-8")
@@ -876,13 +889,15 @@ def dismiss_startup_error_dialog():
     return False
 
 def dismiss_owned_ok_dialog():
-    """Dismiss one unique OK modal owned by the app, never an arbitrary dialog."""
+    """Dismiss one globally unique OK modal owned by the app, never another dialog."""
     try:
         app_pids = {w.process_id() for w in owned_windows()}
     except Exception:
         return False
     if not app_pids:
         return False
+    candidates = []
+    ambiguous = False
     for win in Desktop(backend="uia").windows():
         try:
             if win.process_id() not in app_pids or not win.is_visible():
@@ -895,17 +910,24 @@ def dismiss_owned_ok_dialog():
                     continue
                 if control.is_visible():
                     buttons.append(control)
+            if not buttons:
+                continue
             if len(buttons) != 1:
+                ambiguous = True
                 continue
             rect = buttons[0].rectangle()
             if rect.width() <= 0 or rect.height() <= 0:
+                ambiguous = True
                 continue
-            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
-            time.sleep(1)
-            return True
+            candidates.append(buttons[0])
         except Exception:
-            continue
-    return False
+            ambiguous = True
+    if ambiguous or len(candidates) != 1:
+        return False
+    rect = candidates[0].rectangle()
+    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    time.sleep(1)
+    return True
 
 
 def click_power_button(n=None, expected_running=None, attempt=1):

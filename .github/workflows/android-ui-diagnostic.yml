@@ -12,7 +12,7 @@ on:
 permissions: {actions: read, contents: read}
 jobs:
   diagnostic:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.arch == 'arm64-v8a' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       EVIDENCE_DIR: evidence
@@ -40,13 +40,16 @@ jobs:
           "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt"
           grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' <(tr -d ':' < "$RUNNER_TEMP/apk-cert.txt" | tr 'A-F' 'a-f') >/dev/null
           echo 'Formal package, certificate, and parent SHA verified'
-      - name: Start hosted x86_64 emulator
+      - name: Start hosted ${{ inputs.arch }} emulator
         shell: bash
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
           set -euo pipefail
           image='system-images;android-35;google_apis;x86_64'
+          if [[ '${{ inputs.arch }}' == 'arm64-v8a' ]]; then
+            image='system-images;android-35;google_apis;arm64-v8a'
+          fi
           sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
           test -n "$sdkmanager"
           tools_dir=$(dirname "$sdkmanager")

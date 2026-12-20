@@ -30,7 +30,8 @@ INSTALL_SAFE_TOKENS = frozenset("""
     eof unexpected eof invalid argument timeout timed out refused reset
     denied unauthorized offline online permission read write status length
     no not found one more than stat file directory system signature corrupt
-    abort dead object null success performing
+    abort dead object null success performing push pkg data local tmp
+    unknown option usage help version exception security shell java runtime
 """.split())
 
 
@@ -65,8 +66,10 @@ def installer_diagnostics(result):
     stderr = result.stderr.decode("utf-8", "replace")
     combined = stdout + "\n" + stderr
     low = combined.lower()
-    codes = sorted(set(re.findall(r"INSTALL_FAILED_[A-Z0-9_]+", combined)))
-    failure_codes = sorted(set(re.findall(r"Failure \[([A-Z0-9_]+)(?::[^\]]+)?\]", combined)))
+    codes = sorted({code.upper() for code in re.findall(
+        r"INSTALL_FAILED_[A-Z0-9_]+", combined, re.IGNORECASE)})
+    failure_codes = sorted({code.upper() for code in re.findall(
+        r"Failure \[([A-Z0-9_]+)(?::[^\]]+)?\]", combined, re.IGNORECASE)})
     # adb failures before package manager returns an INSTALL_FAILED code need
     # classification too. Record only fixed signatures, never paths or text.
     signatures = {
@@ -100,11 +103,40 @@ def installer_diagnostics(result):
         "failure_codes": failure_codes,
         "error_classes": classes,
         "stdout_class": ("performing_streamed_install" if "performing streamed install" in low
-                         else "success" if stdout.strip().lower() == "success" else "other"),
+                         else "performing_push_install" if "performing push install" in low
+                         else "success" if re.search(r"(?im)^success$", stdout) else "other"),
+        "stdout_line_count": len(stdout.splitlines()),
+        "stdout_line_lengths": [len(line) for line in stdout.splitlines()],
+        "stdout_token_classes": sorted(set(re.findall(r"[a-z][a-z0-9_-]+", stdout.lower())) & INSTALL_SAFE_TOKENS),
         "stderr_line_count": len(stderr.splitlines()),
         "stderr_has_adb_prefix": "adb:" in low,
         "stderr_token_classes": sorted(set(re.findall(r"[a-z][a-z0-9_-]+", stderr.lower())) & INSTALL_SAFE_TOKENS),
         "stderr_line_lengths": [len(line) for line in stderr.splitlines()],
+        "stdout_length": len(result.stdout),
+        "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
+        "stderr_length": len(result.stderr),
+        "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
+    }
+
+
+def device_diagnostics():
+    """Return device counts/states only; serials and raw adb text stay withheld."""
+    result = adb("devices", timeout=15)
+    stdout = result.stdout.decode("utf-8", "replace")
+    states = []
+    for line in stdout.splitlines()[1:]:
+        if not line.strip():
+            continue
+        fields = line.strip().split("\t")
+        state = fields[1] if len(fields) > 1 else "other"
+        states.append(state if state in {
+            "device", "offline", "unauthorized", "recovery", "sideload",
+            "bootloader", "unknown",
+        } else "other")
+    return {
+        "returncode": int(result.returncode),
+        "device_count": len(states),
+        "state_classes": sorted(set(states)),
         "stdout_length": len(result.stdout),
         "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
         "stderr_length": len(result.stderr),
@@ -149,6 +181,14 @@ def main():
         if not booted:
             raise RuntimeError("emulator did not boot")
         result["emulator_booted"] = True
+        result["preinstall_devices"] = device_diagnostics()
+        abi = adb("shell", "getprop", "ro.product.cpu.abilist", timeout=10)
+        abi_text = abi.stdout.decode("utf-8", "replace")
+        result["abi_capture_stage"] = "preinstall"
+        result["abi_returncode"] = int(abi.returncode)
+        result["abi_list_sha256"] = hashlib.sha256(abi.stdout).hexdigest()
+        result["abi_list_length"] = len(abi_text.strip().split(","))
+        result["emulator_abi_classes"] = [name for name in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if name in abi_text.split(",")]
         if args.apk:
             installed, attempts = install_with_fallback(args.apk)
             result["install"] = attempts[0]
@@ -159,11 +199,6 @@ def main():
                 raise RuntimeError("APK installation failed: " + ",".join(
                     final["error_codes"] + final["failure_codes"] + final["error_classes"]
                 ))
-        abi = adb("shell", "getprop", "ro.product.cpu.abilist", timeout=10)
-        abi_text = abi.stdout.decode("utf-8", "replace")
-        result["abi_list_sha256"] = hashlib.sha256(abi.stdout).hexdigest()
-        result["abi_list_length"] = len(abi_text.strip().split(","))
-        result["emulator_abi_classes"] = [name for name in ("arm64-v8a", "armeabi-v7a", "x86_64", "x86") if name in abi_text.split(",")]
         talkback = adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15)
         result["talkback_available"] = talkback.returncode == 0 and bool(talkback.stdout.strip())
         if result["talkback_available"]:
