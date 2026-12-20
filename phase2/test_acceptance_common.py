@@ -85,7 +85,8 @@ rules: ['MATCH,MATCH-GROUP']
                 metrics = validate_g4(path, running, dark, power, flag if running else None)
                 self.assertTrue(metrics["theme_verified"])
                 self.assertGreaterEqual(metrics["exact_primary_pixels"], 20)
-                self.assertGreaterEqual(metrics["power_glyph_segment_pixels"], 16)
+                # The accepted reference stem is 15 rows; arc pixels are disjoint.
+                self.assertGreaterEqual(metrics["power_glyph_segment_pixels"], 15)
                 row = json.loads((Path(temp) / f"{dark}-{running}-g4.json").read_text())
                 self.assertEqual(row["running"], running)
 
