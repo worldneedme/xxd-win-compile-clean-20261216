@@ -60,7 +60,9 @@ jobs:
           set -o pipefail
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
-          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          sudo chmod a+rw /dev/kvm
+          test -w /dev/kvm
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
           python3 - <<'PY'
           import subprocess,time
           end=time.time()+180
