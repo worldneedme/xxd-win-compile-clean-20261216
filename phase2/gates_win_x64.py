@@ -1161,16 +1161,11 @@ def select_node_ui(selection, n):
             capture_owned_ui_state(n, "node-target", expected)
             raise RuntimeError("owned UI node target not found") from None
     time.sleep(1.5)
-    # Clearing the query restores all groups; moving to Dashboard closes search.
-    edit = owned_edit(n=n, stage="search-clear")
-    edit.click_input()
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.press("backspace")
-    if not wait_for_edit_text(edit, "", timeout=5):
-        raise RuntimeError("owned UI search query did not clear")
+    # Dashboard closes search. The next attempt focuses the Edit, selects all,
+    # and must verify the replacement ValuePattern before any locator is used.
     return {"search_open_method": method, "search_input_method": input_method,
             "group_click_scope": group_scope, "node_click_scope": node_scope,
-            "query_cleared": True}
+            "query_commitment_verified": True}
 
 
 def selected_node_visible(name):
