@@ -824,10 +824,25 @@ def click_owned_text(pattern, timeout=15, regex=False, last=False, contains=Fals
     raise RuntimeError("owned UI text target not found")
 
 
+def owned_edit_value(edit):
+    """Read an Edit ValuePattern in memory; its Name is often only a hint."""
+    try:
+        value = edit.iface_value.GetValue()
+        return "" if value is None else str(value)
+    except Exception:
+        pass
+    try:
+        value = edit.get_value()
+        return "" if value is None else str(value)
+    except Exception:
+        return None
+
+
 def capture_owned_ui_state(n, stage, expected=None):
     """Record control metadata only; never persist raw UIA text or node names."""
     rows = []
     visible_texts = []
+    visible_values = []
     expected = expected or {}
     visible_edits = 0
     visible_buttons = 0
@@ -851,6 +866,9 @@ def capture_owned_ui_state(n, stage, expected=None):
                 control = str(element.element_info.control_type)
                 text = (element.window_text() or "").strip()
                 visible_texts.append((control, text))
+                value = owned_edit_value(element) if control == "Edit" else None
+                if value is not None:
+                    visible_values.append(value)
                 rect = element.rectangle()
                 if control == "Edit":
                     visible_edits += 1
@@ -860,6 +878,9 @@ def capture_owned_ui_state(n, stage, expected=None):
                        "bounds": [rect.left, rect.top, rect.right, rect.bottom],
                        "text_length": len(text),
                        "text_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest() if text else None,
+                       "value_pattern_available": value is not None if control == "Edit" else None,
+                       "value_length": len(value) if value is not None else None,
+                       "value_sha256": hashlib.sha256(value.encode("utf-8")).hexdigest() if value is not None else None,
                        "signatures": fixed_signatures(text)}
                 if text.lower() in fixed_text_classes:
                     row["text_class"] = fixed_text_classes[text.lower()]
@@ -873,7 +894,8 @@ def capture_owned_ui_state(n, stage, expected=None):
             "target_sha256": hashlib.sha256(target.encode("utf-8")).hexdigest(),
             "exact_matches": sum(text == target for _, text in visible_texts),
             "containing_matches": sum(target in text for _, text in visible_texts if text),
-            "edit_exact_matches": sum(control == "Edit" and text == target for control, text in visible_texts),
+            "edit_exact_matches": sum(value == target for value in visible_values),
+            "edit_containing_matches": sum(target in value for value in visible_values),
         })
     (OUT / f"owned-ui-{n}-{stage}.json").write_text(json.dumps({
         "window_count": len(owned_windows()), "element_count": element_count,
@@ -928,15 +950,17 @@ def send_unicode_text(text):
             event = INPUT(type=1)
             event.union.ki = KEYBDINPUT(wVk=0, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=0)
             if user32.SendInput(1, ctypes.byref(event), ctypes.sizeof(INPUT)) != 1:
-                raise RuntimeError("Unicode key event injection failed")
+                return int(ctypes.windll.kernel32.GetLastError())
             time.sleep(.012)
+    return 0
 
 
 def wait_for_edit_text(edit, expected, timeout=5):
     deadline = time.time() + timeout
     while time.time() < deadline:
         try:
-            if (edit.window_text() or "").strip() == expected:
+            value = owned_edit_value(edit)
+            if value is not None and value == expected:
                 return True
         except Exception:
             pass
@@ -952,21 +976,26 @@ def paste_owned_edit(text, n):
     set_clipboard(text)
     try:
         pyautogui.hotkey("ctrl", "v")
-        # Flutter pastes asynchronously; clearing immediately can erase the
-        # payload before the text controller receives it.
-        time.sleep(1.5)
+        # Keep the payload available until Flutter's asynchronous paste has
+        # actually updated the ValuePattern; never clear it prematurely.
+        committed = wait_for_edit_text(edit, text, timeout=8)
     finally:
         clear_clipboard()
-    if wait_for_edit_text(edit, text):
+    if committed:
         return "clipboard"
-    # Fall back to actual UTF-16 key events, then clear any partial value.
+    capture_owned_ui_state(n, "clipboard-not-committed", {"query": text})
+    # Fall back to actual UTF-16 key events after clearing any partial value.
     pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
-    send_unicode_text(text)
-    if wait_for_edit_text(edit, text):
+    error_code = send_unicode_text(text)
+    if error_code == 0 and wait_for_edit_text(edit, text):
         return "unicode-sendinput"
     capture_owned_ui_state(n, "query-not-committed", {"query": text})
+    (OUT / f"search-input-error-{n}.json").write_text(json.dumps({
+        "unicode_send_input_error_code": error_code,
+        "value_pattern_verified": False,
+    }, indent=2), encoding="utf-8")
     raise RuntimeError("owned UI search query did not commit")
 
 
