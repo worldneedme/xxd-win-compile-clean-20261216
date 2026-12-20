@@ -1,5 +1,5 @@
 name: macOS arm64 simplified screenshots
-on: workflow_dispatch
+on: [workflow_dispatch]
 permissions: {actions: read, contents: read}
 jobs:
   screenshots:
