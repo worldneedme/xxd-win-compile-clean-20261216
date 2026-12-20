@@ -19,7 +19,7 @@ jobs:
         run: python3 -m pip install --disable-pip-version-check pillow numpy opencv-python-headless scikit-image pyyaml pytesseract
       - name: Run shared acceptance regressions
         env:
-          PYTHONPATH: phase2
+          PYTHONPATH: .:phase2
           WIN_X64_REFERENCE: reference
         run: |
           set -euo pipefail

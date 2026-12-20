@@ -480,7 +480,7 @@ def ui_import_subscription(n):
     }, indent=2), encoding="utf-8")
     # Tesseract often splits the empty-state button into "Add" + "profile".
     stage("add-profile")
-    click_add_profile_button()
+    click_add_profile_button(n)
     time.sleep(.8)
     stage("link")
     click_ui_label("Link", r"^(Link|URL|链接|订阅链接)$", timeout=15)
@@ -532,7 +532,10 @@ def ui_import_subscription(n):
     stage("wait-for-profile")
     time.sleep(20)
 
-def click_add_profile_button():
+def click_add_profile_button(n):
+    dialog_dismissals = 0
+    if dismiss_owned_ok_dialog():
+        dialog_dismissals += 1
     try:
         click_accessible("Add profile", timeout=15)
         return
@@ -540,6 +543,15 @@ def click_add_profile_button():
         pass
     end = time.time() + 20
     while time.time() < end:
+        # ARM64 can expose a native/app-owned OK modal after the Profiles
+        # navigation. Clear only that unique owned modal, then retry the real
+        # Add profile control; profile file/database validation remains fatal.
+        if dismiss_owned_ok_dialog():
+            dialog_dismissals += 1
+            (OUT / f"add-profile-dialog-{n}.json").write_text(json.dumps({
+                "owned_ok_dialogs_dismissed": dialog_dismissals,
+            }, indent=2), encoding="utf-8")
+            continue
         sw, sh = ImageGrab.grab().size
         for s, x, y, w, h in ocr():
             if s not in {"add", "profile", "添加配置", "添加订阅"}:
@@ -552,6 +564,9 @@ def click_add_profile_button():
                 time.sleep(1)
                 return
         time.sleep(.5)
+    (OUT / f"add-profile-dialog-{n}.json").write_text(json.dumps({
+        "owned_ok_dialogs_dismissed": dialog_dismissals,
+    }, indent=2), encoding="utf-8")
     raise RuntimeError("OCR could not locate empty-state Add profile button")
 
 def wait_for_scheme(timeout=25):
@@ -859,6 +874,39 @@ def dismiss_startup_error_dialog():
                     c.click_input(); time.sleep(2); return True
         time.sleep(.4)
     return False
+
+def dismiss_owned_ok_dialog():
+    """Dismiss one unique OK modal owned by the app, never an arbitrary dialog."""
+    try:
+        app_pids = {w.process_id() for w in owned_windows()}
+    except Exception:
+        return False
+    if not app_pids:
+        return False
+    for win in Desktop(backend="uia").windows():
+        try:
+            if win.process_id() not in app_pids or not win.is_visible():
+                continue
+            if (win.window_text() or "").strip().lower() in {"v1", "wonderx v1"}:
+                continue
+            buttons = []
+            for control in win.descendants(control_type="Button"):
+                if (control.window_text() or "").strip().lower() not in {"ok", "确定"}:
+                    continue
+                if control.is_visible():
+                    buttons.append(control)
+            if len(buttons) != 1:
+                continue
+            rect = buttons[0].rectangle()
+            if rect.width() <= 0 or rect.height() <= 0:
+                continue
+            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            time.sleep(1)
+            return True
+        except Exception:
+            continue
+    return False
+
 
 def click_power_button(n=None, expected_running=None, attempt=1):
     """Click the unique official power semantics, with the proven scaled fallback."""

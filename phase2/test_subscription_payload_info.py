@@ -200,4 +200,35 @@ exec(compile(ast.Module(body=uia_nodes, type_ignores=[]), "gates_win_x64.py", "e
 uia_namespace["click_accessible"]("Profiles", timeout=5)
 assert clicks == [(500, 330)]
 assert uia_namespace["wait_for_content_page"]("Profiles", timeout=5) == [400, 50, 520, 80]
-print("Windows UIA-first import fallback, coordinate, content-page, and fixed-stage regressions passed")
+
+# Only a unique visible OK button in a modal owned by the app may be dismissed.
+class FakeModal(FakeWindow):
+    def __init__(self, title, pid, elements):
+        super().__init__(elements)
+        self.text, self.pid, self.visible = title, pid, True
+    def process_id(self): return self.pid
+    def is_visible(self): return self.visible
+    def descendants(self, control_type=None):
+        return self.elements if control_type == "Button" else []
+
+main_window = FakeModal("V1", 42, [])
+ok_button = FakeElement("OK", FakeRect(600, 470, 700, 510), "Button")
+modal = FakeModal("", 42, [ok_button])
+other_process = FakeModal("", 99, [FakeElement("OK", FakeRect(0, 0, 90, 40), "Button")])
+modal_clicks = []
+def click_modal(x, y):
+    modal_clicks.append((x, y))
+    modal.visible = False
+modal_namespace = {
+    "owned_windows": lambda: [main_window],
+    "Desktop": lambda backend: SimpleNamespace(windows=lambda: [main_window, modal, other_process]),
+    "pyautogui": SimpleNamespace(click=click_modal),
+    "time": SimpleNamespace(sleep=lambda _: None),
+}
+modal_node = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "dismiss_owned_ok_dialog")
+exec(compile(ast.Module(body=[modal_node], type_ignores=[]), "gates_win_x64.py", "exec"), modal_namespace)
+assert modal_namespace["dismiss_owned_ok_dialog"]() is True
+assert modal_clicks == [(650, 490)]
+assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+assert 'click_add_profile_button(n)' in source
+print("Windows UIA-first import fallback, coordinate, content-page, owned-modal, and fixed-stage regressions passed")

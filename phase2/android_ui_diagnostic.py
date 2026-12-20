@@ -21,6 +21,17 @@ FIXED = {
 }
 URL_RE = re.compile(r"(?i)(?:https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic)://")
 RAW_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:root|home|Users|tmp|var|private)/)")
+# Only these fixed technical words may be reported from installer stderr.
+# Paths, URLs, serials, package data, and arbitrary adb text remain withheld.
+INSTALL_SAFE_TOKENS = frozenset("""
+    adb error failed failure install installed streaming stream package apk
+    device devices emulator emulators feature set get protocol fault closed
+    connection connect cannot daemon server client host transport state
+    eof unexpected eof invalid argument timeout timed out refused reset
+    denied unauthorized offline online permission read write status length
+    no not found one more than stat file directory system signature corrupt
+    abort dead object null success performing
+""".split())
 
 
 def digest(value):
@@ -71,7 +82,13 @@ def installer_diagnostics(result):
         "address_in_use": "address already in use",
         "feature_set_failure": "failed to get feature set",
         "connection_reset": "connection reset",
+        "connection_refused": "connection refused",
+        "connection_closed": "closed",
+        "cannot_connect": "cannot connect",
         "protocol_error": "protocol error",
+        "protocol_fault": "protocol fault",
+        "unexpected_eof": "unexpected eof",
+        "invalid_argument": "invalid argument",
         "timeout": "timed out",
         "signature_error": "signature",
         "corrupt_apk": "corrupt",
@@ -86,11 +103,28 @@ def installer_diagnostics(result):
                          else "success" if stdout.strip().lower() == "success" else "other"),
         "stderr_line_count": len(stderr.splitlines()),
         "stderr_has_adb_prefix": "adb:" in low,
+        "stderr_token_classes": sorted(set(re.findall(r"[a-z][a-z0-9_-]+", stderr.lower())) & INSTALL_SAFE_TOKENS),
+        "stderr_line_lengths": [len(line) for line in stderr.splitlines()],
         "stdout_length": len(result.stdout),
         "stdout_sha256": hashlib.sha256(result.stdout).hexdigest(),
         "stderr_length": len(result.stderr),
         "stderr_sha256": hashlib.sha256(result.stderr).hexdigest(),
     }
+
+
+def install_with_fallback(apk):
+    """Try standard streamed and non-streamed installs; retain both outcomes."""
+    attempts = []
+    installed = None
+    for mode, options in (("streaming", ("-r",)), ("no_streaming", ("-r", "--no-streaming"))):
+        installed = adb("install", *options, os.path.realpath(apk), timeout=180)
+        row = installer_diagnostics(installed)
+        row["mode"] = mode
+        attempts.append(row)
+        if installed.returncode == 0:
+            break
+        time.sleep(2)
+    return installed, attempts
 
 
 def main():
@@ -116,12 +150,14 @@ def main():
             raise RuntimeError("emulator did not boot")
         result["emulator_booted"] = True
         if args.apk:
-            installed = adb("install", "-r", os.path.realpath(args.apk), timeout=180)
-            result["install"] = installer_diagnostics(installed)
+            installed, attempts = install_with_fallback(args.apk)
+            result["install"] = attempts[0]
+            result["install_attempts"] = attempts
             result["install_returncode"] = int(installed.returncode)
             if installed.returncode != 0:
+                final = attempts[-1]
                 raise RuntimeError("APK installation failed: " + ",".join(
-                    result["install"]["error_codes"] + result["install"]["failure_codes"]
+                    final["error_codes"] + final["failure_codes"] + final["error_classes"]
                 ))
         abi = adb("shell", "getprop", "ro.product.cpu.abilist", timeout=10)
         abi_text = abi.stdout.decode("utf-8", "replace")

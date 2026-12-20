@@ -56,6 +56,15 @@ def main():
     assert multiple["stdout_class"] == "performing_streamed_install"
     assert multiple["error_classes"] == ["feature_set_failure", "multiple_devices"]
     assert "more than one" not in json.dumps(multiple)
+    assert multiple["stderr_token_classes"] == ["adb", "device", "emulator", "error", "failed", "feature", "get", "more", "one", "set", "than"]
+    class ClosedResult:
+        returncode = 1
+        stdout = b"Performing Streamed Install\n"
+        stderr = b"adb: error: failed to get feature set: closed\n/private/path/must-not-leak\n"
+    closed = android.installer_diagnostics(ClosedResult())
+    assert closed["error_classes"] == ["connection_closed", "feature_set_failure"]
+    assert "closed" in closed["stderr_token_classes"]
+    assert "/private/path" not in json.dumps(closed)
 
     verifier = load("verify_evidence")
     with tempfile.TemporaryDirectory() as temporary:
