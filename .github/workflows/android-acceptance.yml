@@ -48,7 +48,8 @@ jobs:
           printf 'apk_sha256='; sha256sum "$apk" | awk '{print $1}'
       - name: Create hosted x86_64 emulator
         shell: bash
-        env: {ANDROID_AVD_HOME: ${{ runner.temp }}/avd}
+        env:
+          ANDROID_AVD_HOME: "${{ runner.temp }}/avd"
         run: |
           set -euo pipefail
           sdkmanager --licenses </dev/null >/dev/null || true
