@@ -58,6 +58,8 @@ def launch():
         adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
             "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
     adb("shell", "am", "start", "-W", "-n", ACT, timeout=30)
+
+def wait_process():
     end = time.time()+30
     while time.time() < end:
         if application_pids(): return
@@ -173,6 +175,7 @@ def main():
     # TalkBack's first-run notification prompt is a system sheet on Android 15;
     # dismiss its fixed lower action before reading the app hierarchy.
     adb("shell", "input", "tap", "540", "1470", timeout=15); time.sleep(2)
+    wait_process()
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
