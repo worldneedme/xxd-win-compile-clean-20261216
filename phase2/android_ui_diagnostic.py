@@ -20,7 +20,7 @@ FIXED = {
     "运行中", "未运行", "仪表盘",
 }
 URL_RE = re.compile(r"(?i)(?:https?|ss|ssr|vmess|vless|trojan|hysteria2?|hy2|tuic)://")
-RAW_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:root|home|Users|tmp|var|private)/")
+RAW_PATH_RE = re.compile(r"(?:[A-Za-z]:[\\/]|\\\\|/(?:root|home|Users|tmp|var|private)/)")
 
 
 def digest(value):
