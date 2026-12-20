@@ -18,6 +18,27 @@ jobs:
       EVIDENCE_DIR: evidence
     steps:
       - uses: actions/checkout@v4
+      - name: Locate hosted Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_home="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_home" || ! -d "$sdk_home/build-tools" ]]; then
+            sdk_home=''
+            while IFS= read -r aapt; do
+              candidate=$(cd "$(dirname "$aapt")/../.." && pwd)
+              if [[ -d "$candidate/build-tools" && -d "$candidate/cmdline-tools" ]]; then
+                sdk_home="$candidate"
+                break
+              fi
+            done < <(find /opt /usr/local /home/runner -type f -name aapt -path '*/build-tools/*' -print 2>/dev/null | head -20)
+          fi
+          test -n "$sdk_home"
+          test -d "$sdk_home/build-tools"
+          test -d "$sdk_home/cmdline-tools"
+          echo "ANDROID_HOME=$sdk_home" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_home" >> "$GITHUB_ENV"
+          echo 'Hosted Android SDK located'
       - name: Test hosted diagnostic guards
         shell: bash
         run: python3 phase2/test_mobile_diagnostic.py
@@ -102,6 +123,7 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pillow pytesseract
           if ! command -v tesseract >/dev/null; then sudo apt-get update >/dev/null; sudo apt-get install -y tesseract-ocr >/dev/null; fi
       - name: Install APK and capture redacted UI metadata
+        id: capture
         shell: bash
         run: |
           set -euo pipefail
@@ -111,7 +133,14 @@ jobs:
         id: verify
         if: always()
         shell: bash
-        run: python3 phase2/verify_evidence.py
+        run: |
+          set -euo pipefail
+          if [[ -d evidence ]]; then
+            python3 phase2/verify_evidence.py
+          else
+            test '${{ steps.capture.outcome }}' != 'success'
+            echo 'No evidence directory produced; there is no artifact to redact'
+          fi
       - uses: actions/upload-artifact@v4
         if: always() && steps.verify.outcome == 'success'
         with:
