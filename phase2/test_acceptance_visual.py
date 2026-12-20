@@ -44,7 +44,12 @@ def passed_win_reference_test(root):
                 target.write_bytes(source.read_bytes())
                 bounds = [842, 222, 898, 278]
                 flag_bounds = flag["attempts"][0][0]["bounds"] if running else None
-                metrics = validate_g4(target, running, dark, bounds, flag_bounds)
+                try:
+                    metrics = validate_g4(target, running, dark, bounds, flag_bounds)
+                except RuntimeError as exc:
+                    raise RuntimeError(
+                        f"Win reference round={round_number}, running={running}, dark={dark}: {exc}"
+                    ) from None
                 assert metrics["theme_verified"]
                 actual_power = Image.open(out / f"{stem}-{round_number}-power-control.png").convert("RGB")
                 expected_power = reference_power(root, running, dark)
