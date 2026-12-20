@@ -928,11 +928,11 @@ def send_unicode_text(text):
     class MOUSEINPUT(ctypes.Structure):
         _fields_ = [("dx", wintypes.LONG), ("dy", wintypes.LONG),
                     ("mouseData", wintypes.DWORD), ("dwFlags", wintypes.DWORD),
-                    ("time", wintypes.DWORD), ("dwExtraInfo", wintypes.ULONG_PTR)]
+                    ("time", wintypes.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
     class KEYBDINPUT(ctypes.Structure):
         _fields_ = [("wVk", wintypes.WORD), ("wScan", wintypes.WORD),
                     ("dwFlags", wintypes.DWORD), ("time", wintypes.DWORD),
-                    ("dwExtraInfo", wintypes.ULONG_PTR)]
+                    ("dwExtraInfo", ctypes.c_size_t)]
     class HARDWAREINPUT(ctypes.Structure):
         _fields_ = [("uMsg", wintypes.DWORD), ("wParamL", wintypes.WORD),
                     ("wParamH", wintypes.WORD)]
@@ -970,8 +970,8 @@ def wait_for_edit_text(edit, expected, timeout=5):
 
 def paste_owned_edit(text, n):
     edit = owned_edit(n=n, stage="search-focused")
-    rect = edit.rectangle()
-    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    edit.click_input()
+    time.sleep(.4)
     pyautogui.hotkey("ctrl", "a")
     set_clipboard(text)
     try:
@@ -985,10 +985,19 @@ def paste_owned_edit(text, n):
         return "clipboard"
     capture_owned_ui_state(n, "clipboard-not-committed", {"query": text})
     # Fall back to actual UTF-16 key events after clearing any partial value.
-    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    edit.click_input()
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
-    error_code = send_unicode_text(text)
+    try:
+        error_code = send_unicode_text(text)
+    except Exception as exc:
+        capture_owned_ui_state(n, "query-not-committed", {"query": text})
+        (OUT / f"search-input-error-{n}.json").write_text(json.dumps({
+            "error_type": type(exc).__name__,
+            "error_attribute": getattr(exc, "name", None),
+            "value_pattern_verified": False,
+        }, indent=2), encoding="utf-8")
+        raise RuntimeError("owned UI Unicode input setup failed") from None
     if error_code == 0 and wait_for_edit_text(edit, text):
         return "unicode-sendinput"
     capture_owned_ui_state(n, "query-not-committed", {"query": text})
@@ -1075,8 +1084,7 @@ def select_node_ui(selection, n):
     time.sleep(1.5)
     # Clearing the query restores all groups; moving to Dashboard closes search.
     edit = owned_edit(n=n, stage="search-clear")
-    rect = edit.rectangle()
-    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    edit.click_input()
     pyautogui.hotkey("ctrl", "a")
     pyautogui.press("backspace")
     time.sleep(1)
