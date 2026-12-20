@@ -469,7 +469,9 @@ def open_profiles_page(method, stage):
         if dismiss_owned_ok_dialog():
             stage("profiles-owned-modal-retry")
             method += "+owned-modal-page-retry"
-            click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=15)
+            # Once a modal was dismissed, retry UIA only. click_ui_label
+            # could silently fall back to OCR and obscure which path ran.
+            click_accessible("Profiles", timeout=15)
             page_bounds = wait_for_content_page("Profiles", timeout=12)
         else:
             stage("profiles-ocr-retry")
@@ -647,24 +649,46 @@ def capture_import_diagnostics(n, roots):
     """Record counts/fixed signatures only; never persist UI text or node names."""
     rows = []
     try:
+        app_pids = {w.process_id() for w in owned_windows()}
+    except Exception:
+        app_pids = set()
+    try:
         for win in Desktop(backend="uia").windows():
-            texts = [c.window_text() or "" for c in win.descendants() if c.window_text()]
+            try:
+                elements = list(win.descendants())
+                texts = [c.window_text() or "" for c in elements if c.window_text()]
+                title = (win.window_text() or "").strip().lower()
+                pid = win.process_id()
+                window_state = {
+                    "process_relation": "application" if pid in app_pids else "other",
+                    "window_title_class": "main" if title in {"v1", "wonderx v1"} else "empty" if not title else "other",
+                    "visible": bool(win.is_visible()),
+                }
+            except Exception as exc:
+                rows.append({"uia_error": type(exc).__name__})
+                continue
             if texts:
                 labels = []
-                for element in win.descendants():
+                for element in elements:
                     label = fixed_ui_label(element.window_text() or "")
                     if not label:
                         continue
                     try:
+                        control_type = str(element.element_info.control_type)
+                        if control_type not in {"Button", "Text", "Edit", "Image", "Pane", "Group", "ListItem", "Window", "Custom"}:
+                            control_type = "Other"
+                        visible = bool(element.is_visible())
                         rect = element.rectangle()
                         bounds = [rect.left, rect.top, rect.right, rect.bottom]
-                    except Exception:
-                        bounds = None
-                    labels.append({"label": label, "bounds": bounds})
+                        bounds_valid = rect.width() > 0 and rect.height() > 0
+                    except Exception as exc:
+                        control_type, visible, bounds, bounds_valid = "InspectionError", False, None, False
+                    labels.append({"label": label, "bounds": bounds, "bounds_valid": bounds_valid,
+                                   "control_type": control_type, "visible": visible})
                     if len(labels) >= 40:
                         break
                 rows.append({"text_count": len(texts), "signatures": fixed_signatures("\n".join(texts)),
-                             "fixed_labels": labels})
+                             "fixed_labels": labels, **window_state})
     except Exception as exc:
         rows.append({"uia_error": type(exc).__name__})
     (OUT / f"import-popup-uia-{n}.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
@@ -892,40 +916,49 @@ def dismiss_owned_ok_dialog():
     """Dismiss one globally unique OK modal owned by the app, never another dialog."""
     try:
         app_pids = {w.process_id() for w in owned_windows()}
+        windows = Desktop(backend="uia").windows()
     except Exception:
         return False
     if not app_pids:
         return False
     candidates = []
     ambiguous = False
-    for win in Desktop(backend="uia").windows():
+    for win in windows:
         try:
             if win.process_id() not in app_pids or not win.is_visible():
                 continue
             if (win.window_text() or "").strip().lower() in {"v1", "wonderx v1"}:
                 continue
-            buttons = []
-            for control in win.descendants(control_type="Button"):
+            controls = []
+            # Flutter may expose OK on a Text child rather than a Button.
+            # Physical clicking is safe only after the same app-PID, separate
+            # modal-window, visibility, global-uniqueness and rectangle checks.
+            for control in win.descendants():
                 if (control.window_text() or "").strip().lower() not in {"ok", "确定"}:
                     continue
                 if control.is_visible():
-                    buttons.append(control)
-            if not buttons:
+                    controls.append(control)
+            if not controls:
                 continue
-            if len(buttons) != 1:
+            if len(controls) != 1:
                 ambiguous = True
                 continue
-            rect = buttons[0].rectangle()
+            rect = controls[0].rectangle()
             if rect.width() <= 0 or rect.height() <= 0:
                 ambiguous = True
                 continue
-            candidates.append(buttons[0])
+            candidates.append(controls[0])
         except Exception:
             ambiguous = True
     if ambiguous or len(candidates) != 1:
         return False
-    rect = candidates[0].rectangle()
-    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    try:
+        rect = candidates[0].rectangle()
+        if rect.width() <= 0 or rect.height() <= 0:
+            return False
+        pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    except Exception:
+        return False
     time.sleep(1)
     return True
 

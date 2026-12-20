@@ -201,7 +201,7 @@ uia_namespace["click_accessible"]("Profiles", timeout=5)
 assert clicks == [(500, 330)]
 assert uia_namespace["wait_for_content_page"]("Profiles", timeout=5) == [400, 50, 520, 80]
 
-# Only a unique visible OK button in a modal owned by the app may be dismissed.
+# Only a unique visible OK control in a modal owned by the app may be dismissed.
 class FakeModal(FakeWindow):
     def __init__(self, title, pid, elements):
         super().__init__(elements)
@@ -209,7 +209,10 @@ class FakeModal(FakeWindow):
     def process_id(self): return self.pid
     def is_visible(self): return self.visible
     def descendants(self, control_type=None):
-        return self.elements if control_type == "Button" else []
+        if control_type is None:
+            return self.elements
+        return [element for element in self.elements
+                if str(element.element_info.control_type) == control_type]
 
 main_window = FakeModal("V1", 42, [])
 ok_button = FakeElement("OK", FakeRect(600, 470, 700, 510), "Button")
@@ -230,6 +233,13 @@ exec(compile(ast.Module(body=[modal_node], type_ignores=[]), "gates_win_x64.py",
 assert modal_namespace["dismiss_owned_ok_dialog"]() is True
 assert modal_clicks == [(650, 490)]
 assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+# Flutter text-child OK controls use the identical ownership/uniqueness checks.
+modal.visible = True
+modal.elements = [FakeElement("OK", FakeRect(600, 470, 700, 510), "Text")]
+modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [main_window, modal, other_process])
+modal_clicks.clear()
+assert modal_namespace["dismiss_owned_ok_dialog"]() is True
+assert modal_clicks == [(650, 490)]
 # Two visible app-owned OK windows are ambiguous and must not be dismissed.
 modal.visible = True
 second_modal = FakeModal("", 42, [FakeElement("确定", FakeRect(700, 470, 800, 510), "Button")])
@@ -237,6 +247,29 @@ modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [ma
 modal_clicks.clear()
 assert modal_namespace["dismiss_owned_ok_dialog"]() is False
 assert modal_clicks == []
+# Multiple controls, invalid rectangles, other-process windows and inspection
+# errors are all fail-closed with zero clicks.
+modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [main_window, modal])
+modal.elements = [FakeElement("OK", FakeRect(600, 470, 700, 510), "Text"),
+                  FakeElement("确定", FakeRect(700, 470, 800, 510), "Button")]
+assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+assert modal_clicks == []
+modal.elements = [FakeElement("OK", FakeRect(600, 470, 600, 510), "Text")]
+assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+assert modal_clicks == []
+modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [main_window, other_process])
+other_process.visible = True
+assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+assert modal_clicks == []
+class BrokenModal(FakeModal):
+    def descendants(self, control_type=None):
+        raise RuntimeError("synthetic inspection failure")
+broken = BrokenModal("", 42, [])
+modal_namespace["Desktop"] = lambda backend: SimpleNamespace(windows=lambda: [main_window, broken])
+assert modal_namespace["dismiss_owned_ok_dialog"]() is False
+assert modal_clicks == []
+assert '"process_relation": "application" if pid in app_pids else "other"' in source
+assert '"control_type": control_type, "visible": visible' in source
 assert 'click_add_profile_button(n)' in source
 
 # A modal-intercepted Profiles click retries through UIA only after strict
@@ -252,7 +285,8 @@ def navigation_wait(label, timeout):
 navigation_namespace = {
     "wait_for_content_page": navigation_wait,
     "dismiss_owned_ok_dialog": lambda: navigation_calls.append(("dismiss",)) or True,
-    "click_ui_label": lambda label, pattern, timeout: navigation_calls.append(("uia-retry", label, timeout)) or "uia",
+    "click_accessible": lambda label, timeout: navigation_calls.append(("uia-retry", label, timeout)) or "uia",
+    "click_ui_label": lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("implicit OCR fallback must not run after owned-modal retry")),
     "click_text": lambda pattern, timeout: (_ for _ in ()).throw(AssertionError("OCR must not run after owned-modal retry")),
 }
 exec(compile(ast.Module(body=[open_profiles_node], type_ignores=[]), "gates_win_x64.py", "exec"), navigation_namespace)

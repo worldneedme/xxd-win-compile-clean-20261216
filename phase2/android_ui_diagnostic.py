@@ -97,11 +97,36 @@ def installer_diagnostics(result):
         "corrupt_apk": "corrupt",
     }
     classes = sorted(name for name, needle in signatures.items() if needle in low)
+    # Some adb/package-manager versions print a fixed natural-language reason
+    # without an INSTALL_FAILED code. Classify only exact technical phrases;
+    # never reconstruct or persist the surrounding output.
+    phrase_classes = {
+        "version_downgrade": ("version downgrade", "older version", "version code", "older than the currently installed"),
+        "already_installed": ("already installed", "already exists"),
+        "signature_mismatch": ("signatures do not match", "signature mismatch"),
+        "insufficient_storage": ("insufficient storage", "not enough space"),
+        "incompatible_sdk": ("older sdk", "requires newer sdk", "minimum sdk"),
+        "native_library_error": ("native librar",),
+        "dexopt_error": ("dexopt",),
+        "package_parse_error": ("failed to parse", "package parser"),
+        "install_canceled": ("canceled by user", "cancelled by user"),
+        "package_manager_died": ("package manager has died", "system server has died"),
+    }
+    classes = sorted(set(classes) | {name for name, phrases in phrase_classes.items()
+                                    if any(phrase in low for phrase in phrases)})
+    exception_classes = sorted(label for needle, label in {
+        "java.lang.securityexception": "SecurityException",
+        "java.lang.illegalargumentexception": "IllegalArgumentException",
+        "java.lang.illegalstateexception": "IllegalStateException",
+        "java.io.ioexception": "IOException",
+        "android.content.pm.packagemanager": "PackageManagerException",
+    }.items() if needle in low)
     return {
         "returncode": int(result.returncode),
         "error_codes": codes,
         "failure_codes": failure_codes,
         "error_classes": classes,
+        "exception_classes": exception_classes,
         "stdout_class": ("performing_streamed_install" if "performing streamed install" in low
                          else "performing_push_install" if "performing push install" in low
                          else "success" if re.search(r"(?im)^success$", stdout) else "other"),

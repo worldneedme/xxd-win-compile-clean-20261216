@@ -58,6 +58,22 @@ def main():
     assert lowercase["stdout_class"] == "performing_push_install"
     assert "push" in lowercase["stdout_token_classes"]
     assert "/private/path" not in json.dumps(lowercase)
+    class VersionResult:
+        returncode = 1
+        stdout = b"Performing Streamed Install\n"
+        stderr = b"adb: failed to install /private/path/app.apk: The new package has an older version code than the currently installed package\n"
+    version = android.installer_diagnostics(VersionResult())
+    assert version["error_codes"] == []
+    assert version["error_classes"] == ["version_downgrade"]
+    assert "older version code" not in json.dumps(version)
+    assert "/private/path" not in json.dumps(version)
+    class SecurityResult:
+        returncode = 1
+        stdout = b""
+        stderr = b"java.lang.SecurityException: fixed synthetic exception\n"
+    security = android.installer_diagnostics(SecurityResult())
+    assert security["exception_classes"] == ["SecurityException"]
+    assert "fixed synthetic exception" not in json.dumps(security)
     class MultipleDevicesResult:
         returncode = 1
         stdout = b"Performing Streamed Install\n"
