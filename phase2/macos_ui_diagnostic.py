@@ -1,4 +1,4 @@
-"""Redacted macOS diagnostic; persists only fixed labels and a fresh idle app window."""
+"""Redacted macOS diagnostic; persists fixed labels and capture metadata only."""
 import argparse
 import hashlib
 import json
@@ -29,6 +29,17 @@ def digest(value):
 def signatures(value):
     low = value.strip().lower()
     return sorted(s for s in FIXED if s in low)
+
+
+def metadata(value):
+    if not isinstance(value, str) or not value:
+        return {}
+    if URL_RE.search(value) or RAW_PATH_RE.search(value):
+        raise RuntimeError("URL-like or path-like AX value withheld")
+    row = {"length": len(value), "sha256": digest(value), "signatures": signatures(value)}
+    if value.strip().lower() in FIXED:
+        row["label"] = value.strip()
+    return row
 
 
 def copy_attr(element, attribute):
@@ -63,7 +74,8 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     app_path = os.path.realpath(args.app)
     result = {"status": "diagnostic", "diagnostic": True, "fresh_launch": True,
-              "profile_import_attempted": False, "rounds": [], "controls": [], "windows": [], "ocr_matches": []}
+              "profile_import_attempted": False, "raw_screenshot_persisted": False,
+              "rounds": [], "controls": [], "windows": [], "ocr_matches": []}
     image_path = None
     try:
         from AppKit import NSWorkspace
@@ -85,16 +97,6 @@ def main():
         root = AXUIElementCreateApplication(pid)
         seen = set()
         truncated = 0
-
-        def text_metadata(value):
-            if not isinstance(value, str):
-                return {}
-            if URL_RE.search(value) or RAW_PATH_RE.search(value):
-                raise RuntimeError("URL-like or path-like AX value withheld")
-            row = {"length": len(value), "sha256": digest(value), "signatures": signatures(value)}
-            if value.strip().lower() in FIXED:
-                row["label"] = value.strip()
-            return row
 
         def walk(element, depth=0):
             nonlocal truncated
@@ -123,9 +125,9 @@ def main():
                 if subrole:
                     row["subrole"] = str(subrole)
                 for key, item in (("title", title), ("value", value), ("description", description)):
-                    metadata = text_metadata(item)
-                    if metadata:
-                        row[key] = metadata
+                    item_metadata = metadata(item)
+                    if item_metadata:
+                        row[key] = item_metadata
                 result["controls"].append(row)
             else:
                 truncated += 1
@@ -193,8 +195,6 @@ def main():
                         raise
                     except Exception as exc:
                         result["ocr_error"] = type(exc).__name__
-                    rgb.save(out / "idle-1.png", format="PNG")
-                    result["idle_image_sha256"] = hashlib.sha256((out / "idle-1.png").read_bytes()).hexdigest()
         result["status"] = "passed"
     except Exception as exc:
         result["status"] = "failed"
