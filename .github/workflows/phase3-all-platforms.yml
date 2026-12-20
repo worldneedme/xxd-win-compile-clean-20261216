@@ -151,14 +151,11 @@ jobs:
               echo 'Android keystore base64 decoding failed' >&2; exit 1
             fi
             if [ ! -s android/app/keystore.jks ]; then echo 'Decoded Android keystore is empty' >&2; exit 1; fi
-            {
-              printf 'keyAlias=%s\n' "$KEY_ALIAS"
-              printf 'storePassword=%s\n' "$STORE_PASSWORD"
-              printf 'keyPassword=%s\n' "$KEY_PASSWORD"
-            } >> android/local.properties
             # Do not let Gradle silently fall back to the debug applicationId.
             # Read the same step environment directly and anchor the keystore
-            # to the app module; print no secret values or keystore contents.
+            # to the app module. Do not serialize passwords into local.properties:
+            # environment fallback also preserves every legal password character.
+            # Print no secret values or keystore contents.
             python3 - <<'PY'
           from pathlib import Path
           p = Path('android/app/build.gradle.kts')
@@ -175,9 +172,9 @@ jobs:
               s = s.replace(old, new, 1)
           p.write_text(s)
           PY
-            test -s android/app/keystore.jks
-            grep -q '^keyAlias=.' android/local.properties; grep -q '^storePassword=.' android/local.properties; grep -q '^keyPassword=.' android/local.properties
-            echo 'Android release signing inputs present; values withheld'
+            echo 'Android release signing declarations patched'
+            if [ ! -s android/app/keystore.jks ]; then echo 'Decoded Android keystore is missing at app module' >&2; exit 1; fi
+            echo 'Android release signing inputs present; values withheld; properties file not used'
           fi
           case '${{ matrix.platform }}' in
             android)
