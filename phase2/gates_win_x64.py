@@ -266,6 +266,8 @@ FIXED_ERROR_MESSAGES = {
     "imported profile has no valid loopback mixed-port",
     "proxy power-off did not stop FlClashCore.exe",
     "proxy power-off did not close configured loopback listener",
+    "FlClashCore.exe did not open configured loopback listener",
+    "configured loopback listener did not remain alive for 30 seconds",
     "owned UI power control is not unique",
     "owned UI group target not found",
     "owned UI node target not found",
@@ -1228,6 +1230,10 @@ def core_listeners():
     return rows
 
 
+def configured_core_listeners(port):
+    return [row for row in core_listeners() if row.get("local_port") == port]
+
+
 def proxy_check(n, port, attempt=1):
     primary = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
     attempts = [primary]
@@ -1461,10 +1467,15 @@ def one_round(n):
             time.sleep(15)
             if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
             core = next(install_dir.rglob("FlClashCore.exe"))
-            before = {item.pid for item in core_proc()}
+            active_before = configured_core_listeners(proxy_port)
+            before = {row["pid"] for row in active_before}
+            if not before:
+                raise RuntimeError("FlClashCore.exe did not open configured loopback listener")
             time.sleep(30)
-            surviving = sorted(before & {item.pid for item in core_proc()})
-            if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
+            active_after = configured_core_listeners(proxy_port)
+            surviving = sorted(before & {row["pid"] for row in active_after} & {item.pid for item in core_proc()})
+            if not surviving:
+                raise RuntimeError("configured loopback listener did not remain alive for 30 seconds")
             try:
                 proxy = proxy_check(n, proxy_port, attempt_offset + 1)
             except RuntimeError as exc:
@@ -1489,15 +1500,10 @@ def one_round(n):
                 }, indent=2), encoding="utf-8")
                 if listener_remaining:
                     raise RuntimeError("proxy power-off did not close configured loopback listener")
-                # Some cores remain resident after the app closes its listener.
-                # Clean up only that verified stopped instance before re-powering.
-                for proc in remaining_processes:
-                    subprocess.run(["taskkill", "/PID", str(proc.pid), "/F"], capture_output=True, check=False)
-                deadline = time.time() + 5
-                while core_proc() and time.time() < deadline:
-                    time.sleep(.25)
-                if core_proc():
-                    raise RuntimeError("proxy power-off did not stop FlClashCore.exe")
+                # A core may intentionally remain resident after the app closes
+                # its listener. Never force-kill it between attempts: doing so
+                # can raise a crash-recovery modal and is not an app power cycle.
+                # The next power-on must prove a configured-listener PID anew.
                 for image_path in OUT.glob(f"idle-{n}*.png"):
                     image_path.unlink()
                 idle_g4 = OUT / f"idle-{n}-g4.json"
@@ -1518,7 +1524,8 @@ def one_round(n):
         g3_state = {"round": n, "setup": SETUP.name, "real_ui_import": True,
                     "new_profile_files": len(new_profiles), "database_row_created": database_created,
                     "core_alive_seconds": 30, "core_pids_before": sorted(before),
-                    "core_pids": surviving, "proxy": proxy, "status": "passed"}
+                    "core_pids": surviving, "core_listeners_after_30_seconds": active_after,
+                    "proxy": proxy, "status": "passed"}
         (OUT / f"g3-{n}.json").write_text(json.dumps(g3_state, indent=2), encoding="utf-8")
         country = exit_country(n, proxy_port)
         matched_flag = verify_flag_country(n, country["country_code"])
