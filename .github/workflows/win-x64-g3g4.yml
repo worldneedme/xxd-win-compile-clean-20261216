@@ -13,6 +13,11 @@ on:
         default: amd64
         type: choice
         options: [amd64, arm64]
+      round1_base_index:
+        description: Zero-based Chinese candidate index for round 1; later rounds retain their spread bases
+        required: true
+        default: '0'
+        type: string
 permissions:
   actions: read
   contents: read
@@ -25,6 +30,7 @@ jobs:
       SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
       EVIDENCE_DIR: evidence
       ARCH: ${{ inputs.arch }}
+      GATE_ROUND1_BASE_INDEX: ${{ inputs.round1_base_index }}
     steps:
       - uses: actions/checkout@v4
       - name: Download setup artifact only
