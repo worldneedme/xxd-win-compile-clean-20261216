@@ -195,6 +195,7 @@ jobs:
           app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
           cp -R "$app" "$RUNNER_TEMP/FlClash.app"
           hdiutil detach "$mount" -quiet || true
+          open -n "$RUNNER_TEMP/FlClash.app"
           mkdir -p macos-evidence
           python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out macos-evidence
       - uses: actions/upload-artifact@v4
@@ -229,6 +230,7 @@ jobs:
           app=$(find "$mount" -maxdepth 2 -type d -name '*.app' -print -quit); test -n "$app"
           cp -R "$app" "$RUNNER_TEMP/FlClash.app"
           hdiutil detach "$mount" -quiet || true
+          open -n "$RUNNER_TEMP/FlClash.app"
           mkdir -p macos-evidence
           python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out macos-evidence
       - uses: actions/upload-artifact@v4
