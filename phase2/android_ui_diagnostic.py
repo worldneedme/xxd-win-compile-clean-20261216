@@ -39,6 +39,8 @@ INSTALL_SAFE_TOKENS = frozenset("""
     incompatible update existing exists same different sdk target minimum required
     invalid parse parser package permission permissions duplicate shared user uid
     null deprecated verify verification ignoring ignored res asset assets load loaded
+    parsefailed bad manifest inconsistent unexpected packageparser inflate inflating
+    binary xml line during installpackageli
 """.split())
 
 
@@ -74,9 +76,11 @@ def installer_diagnostics(result):
     combined = stdout + "\n" + stderr
     low = combined.lower()
     codes = sorted({code.upper() for code in re.findall(
-        r"INSTALL_FAILED_[A-Z0-9_]+", combined, re.IGNORECASE)})
+        r"\bINSTALL_[A-Z0-9_]+", combined, re.IGNORECASE)})
+    # Package-parser failures often contain nested brackets, so do not require
+    # the outer Failure bracket to close immediately after the technical code.
     failure_codes = sorted({code.upper() for code in re.findall(
-        r"Failure \[([A-Z0-9_]+)(?::[^\]]+)?\]", combined, re.IGNORECASE)})
+        r"\bFailure\s*\[\s*(INSTALL_[A-Z0-9_]+|-?\d+)", combined, re.IGNORECASE)})
     # adb failures before package manager returns an INSTALL_FAILED code need
     # classification too. Record only fixed signatures, never paths or text.
     signatures = {
@@ -115,7 +119,7 @@ def installer_diagnostics(result):
         "incompatible_sdk": ("older sdk", "requires newer sdk", "minimum sdk", "minimum sdk version"),
         "native_library_error": ("native librar", "no matching abis", "failed to extract native"),
         "dexopt_error": ("dexopt",),
-        "package_parse_error": ("failed to parse", "package parser", "invalid apk"),
+        "package_parse_error": ("failed to parse", "failed parse during installpackageli", "package parser", "packageparser", "invalid apk", "bad manifest", "no certificates", "inconsistent certificates", "bad package name"),
         "install_canceled": ("canceled by user", "cancelled by user"),
         "package_manager_died": ("package manager has died", "system server has died"),
     }
@@ -124,7 +128,8 @@ def installer_diagnostics(result):
     failure_bracket = re.search(r"(?i)\bFailure\s*\[([^\]\r\n]*)", combined)
     bracket_value = failure_bracket.group(1).strip() if failure_bracket else ""
     bracket_class = ("missing" if not failure_bracket else
-                     "install_failed_code" if bracket_value.upper().startswith("INSTALL_FAILED_") else
+                     "install_failed_code" if bracket_value.upper().startswith("INSTALL_") else
+                     "numeric_code" if re.fullmatch(r"-?\d+", bracket_value) else
                      "null" if bracket_value.lower() == "null" else "other")
     exception_classes = sorted(label for needle, label in {
         "java.lang.securityexception": "SecurityException",
@@ -132,6 +137,8 @@ def installer_diagnostics(result):
         "java.lang.illegalstateexception": "IllegalStateException",
         "java.io.ioexception": "IOException",
         "android.content.pm.packagemanager": "PackageManagerException",
+        "android.content.pm.packageparser": "PackageParserException",
+        "packageparserexception": "PackageParserException",
     }.items() if needle in low)
     return {
         "returncode": int(result.returncode),
