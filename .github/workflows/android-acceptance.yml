@@ -87,3 +87,35 @@ jobs:
           name: android-x86_64-full-acceptance-${{ inputs.source_run }}
           retention-days: 14
           path: evidence/
+
+  macos-simplified:
+    runs-on: macos-15
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: 50571086028
+          name: phase3-concord-macos-arm64
+          path: build
+      - run: python3 -m pip install --disable-pip-version-check pyautogui pillow
+      - name: Mount and launch
+        run: |
+          set -euo pipefail
+          dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -n "$dmg"
+          mkdir -p "$RUNNER_TEMP/mounted" evidence
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+          app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/acceptance.app"; hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+          open -n "$RUNNER_TEMP/acceptance.app"; sleep 10
+      - name: Fixed-coordinate screenshots
+        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}}
+        run: python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-arm64-simplified-${{ github.run_id }}
+          path: evidence/
