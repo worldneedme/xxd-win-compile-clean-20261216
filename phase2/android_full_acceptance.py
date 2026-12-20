@@ -55,7 +55,7 @@ def launch():
     adb("shell", "am", "start", "-W", "-n", ACT, timeout=30)
     end = time.time()+30
     while time.time() < end:
-        if adb("shell", "pidof", PKG, timeout=10).returncode == 0: return
+        if application_pids(): return
         time.sleep(1)
     raise RuntimeError("application process did not remain alive")
 
