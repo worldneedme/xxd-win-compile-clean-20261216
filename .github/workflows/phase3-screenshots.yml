@@ -45,7 +45,8 @@ jobs:
           $dir=Join-Path $env:RUNNER_TEMP ('wonderx-'+('${{ matrix.arch }}'))
           $p=Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/SP-',('/DIR='+$dir) -PassThru
           if(-not $p.WaitForExit(180000)){Stop-Process $p -Force; throw 'installer timeout'}
-          $exe=Get-ChildItem $dir -Filter '*.exe' -Recurse | Where-Object Name -notlike '*unins*' | Select-Object -First 1
+          $exe=Get-ChildItem $dir -Filter 'WONDERX-V1.exe' -Recurse | Select-Object -First 1
+          if (-not $exe) { $exe=Get-ChildItem $dir -Filter 'FlClash.exe' -Recurse | Select-Object -First 1 }
           if(-not $exe){throw 'installed exe missing'}
           New-Item -ItemType Directory -Force -Path "ev-official-placeholder" | Out-Null
           New-Item -ItemType Directory -Force -Path "screenshots/Win-${{ matrix.arch }}" | Out-Null
@@ -196,10 +197,14 @@ jobs:
           adb shell settings put secure user_setup_complete 1
           adb shell am force-stop com.google.android.calendar || true
           adb shell input keyevent HOME
-          adb shell am start -n com.follow.clash/.MainActivity; sleep 10
+          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity; sleep 8
           adb shell monkey -p com.follow.clash -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
-          adb shell input tap 540 430; sleep 1; adb shell input tap 540 900
-          adb shell input text "${SUBSCRIPTION_URL//:/%3A}"; adb shell input tap 700 1300; sleep 10
+          adb shell input tap 540 1400; sleep 2
+          adb shell input tap 540 2260; sleep 2
+          adb shell input tap 540 520; sleep 2
+          adb shell input tap 540 820; sleep 2
+          adb shell input tap 540 650
+          adb shell input text "${SUBSCRIPTION_URL//:/%3A}"; adb shell input tap 900 1850; sleep 20
           capture(){ adb exec-out screencap -p > "screenshots/Android-x86_64/$1.png"; }
           adb shell cmd uimode night no; sleep 2; capture light-idle; adb shell input tap 880 590; sleep 12; capture light-running
           adb shell input tap 880 590; adb shell cmd uimode night yes; sleep 3; capture dark-idle; adb shell input tap 880 590; sleep 12; capture dark-running
