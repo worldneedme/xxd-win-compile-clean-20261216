@@ -53,6 +53,13 @@ def main():
             return Size()
     assert macos.point_value(Value(), "point") == [1.25, 2.5]
     assert macos.point_value(Value(), "size") == [30.0, 40.0]
+    class CoreGraphicsValue:
+        def CGPointValue(self):
+            return Point()
+        def CGSizeValue(self):
+            return Size()
+    assert macos.point_value(CoreGraphicsValue(), "point") == [1.25, 2.5]
+    assert macos.point_value(CoreGraphicsValue(), "size") == [30.0, 40.0]
     fake_accessibility = types.SimpleNamespace(
         AXUIElementCopyAttributeValue=lambda element, attribute, unused: (0, "Dashboard"),
         AXUIElementSetAttributeValue=lambda element, attribute, value: 0,

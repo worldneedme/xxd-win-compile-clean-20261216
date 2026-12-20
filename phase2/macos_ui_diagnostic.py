@@ -60,13 +60,19 @@ def set_attr(element, attribute, value):
 def point_value(value, kind):
     if value is None:
         return None
-    for method in (kind + "Value", "CG" + kind + "Value"):
+    core_graphics_kind = kind[:1].upper() + kind[1:]
+    for method in (kind + "Value", "CG" + core_graphics_kind + "Value"):
         fn = getattr(value, method, None)
         if fn:
             try:
                 point = fn()
-                return [round(float(point.x), 2), round(float(point.y), 2)] if kind == "point" else [round(float(point.width), 2), round(float(point.height), 2)]
-            except Exception:
+                if kind == "point":
+                    coordinates = (point.x, point.y) if hasattr(point, "x") else (point[0], point[1])
+                else:
+                    coordinates = ((point.width, point.height) if hasattr(point, "width")
+                                   else (point[0], point[1]))
+                return [round(float(item), 2) for item in coordinates]
+            except (AttributeError, IndexError, TypeError, ValueError):
                 pass
     try:
         return [round(float(v), 2) for v in value]
