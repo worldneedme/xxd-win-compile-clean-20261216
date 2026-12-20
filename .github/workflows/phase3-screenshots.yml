@@ -168,8 +168,10 @@ jobs:
           sdkmanager platform-tools emulator "$image" >/dev/null
           export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package "$image" --device pixel_6 >/dev/null
-          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 >/dev/null 2>&1 &
-          adb wait-for-device; adb shell settings put system screen_off_timeout 600000
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >/dev/null 2>&1 &
+          adb wait-for-device
+          timeout 240 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 2; done'
+          adb shell settings put system screen_off_timeout 600000
           apk=$(find build -name '*.apk' | head -1); test -n "$apk"; adb install -r "$apk"
           adb shell am start -n com.follow.clash/.MainActivity; sleep 10
           adb shell input tap 540 430; sleep 1; adb shell input tap 540 900
