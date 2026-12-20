@@ -48,6 +48,10 @@ def tap_label(labels, timeout=20):
     row = find_label(set(labels), timeout); tap(row); return row
 
 def launch():
+    if adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15).returncode == 0:
+        adb("shell", "settings", "put", "secure", "accessibility_enabled", "1", timeout=10)
+        adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
+            "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
     adb("shell", "am", "start", "-W", "-n", ACT, timeout=30)
     end = time.time()+30
     while time.time() < end:
