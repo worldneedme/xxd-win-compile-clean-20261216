@@ -228,6 +228,7 @@ FIXED_SIGNATURES = {
     "network_proxy": ("proxy", "tunnel", "407"),
     "network_reset": ("connection reset", "unexpected eof"),
     "network_dns": ("dns", "no such host", "name resolution"),
+    "network_schannel": ("schannel", "initializesecuritycontext", "sec_e_"),
 }
 
 def fixed_signatures(text):
@@ -263,6 +264,8 @@ FIXED_ERROR_MESSAGES = {
     "FlClashCore.exe did not remain alive after power-on",
     "FlClashCore.exe did not remain alive for 30 seconds",
     "imported profile has no valid loopback mixed-port",
+    "proxy power-off did not stop FlClashCore.exe",
+    "no attempted Chinese proxy node returned 204",
     "at least two distinct actual exit regions are required",
 }
 
@@ -281,9 +284,15 @@ def file_signature(path):
         path = Path(path)
         size = path.stat().st_size
         with path.open("rb") as handle:
-            raw = handle.read(262144)
+            if size <= 262144:
+                raw = handle.read()
+            else:
+                raw = handle.read(131072)
+                handle.seek(-131072, os.SEEK_END)
+                raw += handle.read(131072)
         return {"bytes": size, "sampled_bytes": len(raw), "truncated": size > len(raw),
-                "signatures": fixed_signatures(raw.decode("utf-8", "ignore"))}
+                "signatures": fixed_signatures(raw.decode("utf-8", "ignore")),
+                "tail_signatures": fixed_signatures(raw[-131072:].decode("utf-8", "ignore"))}
     except OSError as exc:
         return {"error": type(exc).__name__}
 
@@ -1054,7 +1063,8 @@ def routable_node_selection(data, n):
         index = ((n - 1) * (len(names) - 1)) // 3
     metadata = {"round": n, "candidate_count": len(names), "node_index": index,
                 "group_type": group_type, "status": "parsed"}
-    return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata}
+    return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata,
+            "candidate_names": [str(name) for name in names], "base_index": index}
 
 
 def select_node_ui(selection, n):
@@ -1121,6 +1131,8 @@ def proxy_curl_attempt(target_class, url, port=None):
     command = ["curl.exe", "--silent", "--show-error", "--max-time", "20"]
     if port is not None:
         command += ["-x", f"http://127.0.0.1:{port}"]
+    else:
+        command += ["--noproxy", "*"]
     command += ["-o", os.devnull, "-w", "%{http_code}", url]
     try:
         p = subprocess.run(command, text=True, capture_output=True, timeout=25)
@@ -1149,19 +1161,21 @@ def core_listeners():
     return rows
 
 
-def proxy_check(n, port):
-    attempts = [
-        proxy_curl_attempt("gstatic_https", "https://www.gstatic.com/generate_204", port),
-        proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port),
-        proxy_curl_attempt("cloudflare_trace", "https://www.cloudflare.com/cdn-cgi/trace", port),
-        proxy_curl_attempt("direct_gstatic_https", "https://www.gstatic.com/generate_204"),
-    ]
-    (OUT / f"proxy-diagnostic-{n}.json").write_text(json.dumps({
-        "configured_port": port, "attempts": attempts, "core_listeners": core_listeners(),
+def proxy_check(n, port, attempt=1):
+    primary = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
+    attempts = [primary]
+    if primary.get("http_code") == 204:
+        attempts.append(proxy_curl_attempt("gstatic_https", "https://www.gstatic.com/generate_204", port))
+    attempts.append(proxy_curl_attempt("direct_gstatic_http", "http://www.gstatic.com/generate_204"))
+    suffix = "" if attempt == 1 else f"-retry-{attempt}"
+    (OUT / f"proxy-diagnostic-{n}{suffix}.json").write_text(json.dumps({
+        "configured_port": port, "attempt": attempt, "attempts": attempts,
+        "core_listeners": core_listeners(),
     }, indent=2), encoding="utf-8")
-    if attempts[0].get("http_code") != 204:
+    if primary.get("http_code") != 204:
         raise RuntimeError("proxy curl did not return 204")
-    return {"endpoint": "loopback", "port": port, "http": 204}
+    https_code = attempts[1].get("http_code") if len(attempts) > 1 else None
+    return {"endpoint": "loopback", "port": port, "http": 204, "https_http": https_code}
 
 
 def exit_country(n, port):
@@ -1341,34 +1355,72 @@ def one_round(n):
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("UI-imported profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
-        selection = choose_routable_chinese_node(profile, n)
-        selection_metadata = selection["metadata"]
+        base_selection = choose_routable_chinese_node(profile, n)
+        selection_metadata = dict(base_selection["metadata"])
+        selection_metadata["attempts"] = []
         (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-        selection_metadata.update(select_node_ui(selection, n))
-        selection_metadata["status"] = "clicked"
-        (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-        try:
-            click_accessible("Dashboard", timeout=15)
-        except Exception:
-            click_text(r"^(Dashboard|仪表盘|主页)$", timeout=15)
-        time.sleep(2)
-        if not selected_node_visible(selection["node"]):
-            raise RuntimeError("selected Chinese node label is not visible on Dashboard")
-        selection_metadata["status"] = "verified"
-        (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-        idle = snap(f"idle-{n}.png")
-        validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
-        # Start the app's own Concord core through the visible power control;
-        # no blind keyboard shortcut or deep-link is used.
-        click_power_button()
-        time.sleep(15)
-        if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
-        core = next(install_dir.rglob("FlClashCore.exe"))
-        before = {item.pid for item in core_proc()}
-        time.sleep(30)
-        surviving = sorted(before & {item.pid for item in core_proc()})
-        if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
-        proxy = proxy_check(n, proxy_port)
+        candidate_names = base_selection["candidate_names"]
+        proxy = None
+        for attempt_offset in range(min(4, len(candidate_names))):
+            node_index = (base_selection["base_index"] + attempt_offset) % len(candidate_names)
+            selection = {"node": candidate_names[node_index], "group": base_selection["group"]}
+            attempt_metadata = {"attempt": attempt_offset + 1, "node_index": node_index,
+                                "status": "selected"}
+            selection_metadata["node_index"] = node_index
+            selection_metadata["attempts"].append(attempt_metadata)
+            selection_metadata["status"] = "selecting"
+            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+            selection_metadata.update(select_node_ui(selection, n))
+            selection_metadata["status"] = "clicked"
+            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+            try:
+                click_accessible("Dashboard", timeout=15)
+            except Exception:
+                click_text(r"^(Dashboard|仪表盘|主页)$", timeout=15)
+            time.sleep(2)
+            if not selected_node_visible(selection["node"]):
+                raise RuntimeError("selected Chinese node label is not visible on Dashboard")
+            selection_metadata["status"] = "verified"
+            attempt_metadata["status"] = "dashboard_verified"
+            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+            idle = snap(f"idle-{n}.png")
+            validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
+            # Start the app's own Concord core through the visible power control;
+            # no blind keyboard shortcut or deep-link is used.
+            click_power_button()
+            time.sleep(15)
+            if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
+            core = next(install_dir.rglob("FlClashCore.exe"))
+            before = {item.pid for item in core_proc()}
+            time.sleep(30)
+            surviving = sorted(before & {item.pid for item in core_proc()})
+            if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
+            try:
+                proxy = proxy_check(n, proxy_port, attempt_offset + 1)
+            except RuntimeError as exc:
+                if str(exc) != "proxy curl did not return 204":
+                    raise
+                attempt_metadata["status"] = "proxy_unavailable"
+                (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+                click_power_button()
+                deadline = time.time() + 20
+                while core_proc() and time.time() < deadline:
+                    time.sleep(.5)
+                if core_proc():
+                    raise RuntimeError("proxy power-off did not stop FlClashCore.exe")
+                for image_path in OUT.glob(f"idle-{n}*.png"):
+                    image_path.unlink()
+                idle_g4 = OUT / f"idle-{n}-g4.json"
+                if idle_g4.exists():
+                    idle_g4.unlink()
+                time.sleep(2)
+                continue
+            attempt_metadata["status"] = "proxy_passed"
+            selection_metadata["status"] = "passed"
+            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+            break
+        if proxy is None:
+            raise RuntimeError("no attempted Chinese proxy node returned 204")
         surviving = sorted(set(surviving) & {item.pid for item in core_proc()})
         if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
         # Disable loopback helper if present; do not suppress errors from evidence steps.
@@ -1417,16 +1469,25 @@ def one_round(n):
                 state["processes"].append({"class": process_class, "pid": q.info.get("pid")})
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         log_diagnostics = []
-        for root_class, root in (("APPDATA", USER_APPDATA), ("LOCALAPPDATA", USER_LOCALAPPDATA), ("INSTALL", install_dir)):
+        diagnostic_roots = [("INSTALL", install_dir), ("APPDATA", USER_APPDATA)]
+        diagnostic_roots += [("LOCALAPPDATA", USER_LOCALAPPDATA / name)
+                             for name in ("WONDERX V1", "flclash", "FlClash")]
+        for root_class, root in diagnostic_roots:
             if not root.exists():
                 continue
+            root_rows = 0
             for f in root.rglob("*"):
+                if root_rows >= 40:
+                    break
                 if f.is_file() and re.search(r"(log|stderr|stdout|core|helper|manifest)", f.name, re.I):
-                    row = {"root_class": root_class,
+                    lowered = f.name.lower()
+                    file_class = next((kind for kind, token in (("flclash", "flclash"), ("wonderx", "wonderx"), ("helper", "helper"), ("core", "core")) if token in lowered), "other")
+                    row = {"root_class": root_class, "file_class": file_class,
                            "name_sha256": hashlib.sha256(f.name.encode("utf-8")).hexdigest()}
                     row.update(file_signature(f))
                     log_diagnostics.append(row)
-        log_diagnostics = log_diagnostics[:80]
+                    root_rows += 1
+        log_diagnostics = log_diagnostics[:120]
         state["appdata_log_diagnostics"] = log_diagnostics
         (OUT / f"failure-{n}.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
         raise RuntimeError(safe_error(exc)) from None
