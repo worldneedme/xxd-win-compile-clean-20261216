@@ -242,6 +242,24 @@ def main():
     # TalkBack's first-run notification prompt is a system sheet on Android 15;
     # dismiss its fixed lower action only after the app process is proven alive.
     adb("shell", "input", "tap", "540", "1470", timeout=15); time.sleep(2)
+    # The successful diagnostic uses TalkBack to obtain a stable PID/UIA
+    # channel, but TalkBack can leave the Flutter activity behind the launcher
+    # focus surface. Turn the service off after that proof and relaunch the
+    # verified activity; require a fresh PID before touching app controls.
+    adb("shell", "settings", "put", "secure", "accessibility_enabled", "0", timeout=10)
+    adb("shell", "settings", "put", "secure", "enabled_accessibility_services", "", timeout=10)
+    adb("shell", "am", "force-stop", PKG, timeout=15)
+    launch_explicit_activity()
+    fresh=[]; end=time.time()+30
+    while time.time() < end:
+        fresh=application_pids()
+        if fresh: break
+        time.sleep(1)
+    if not fresh:
+        (out/"launch-failure.json").write_text(json.dumps({"stage":"post_talkback_relaunch",
+            "logcat":logcat_meta(pids)}, indent=2))
+        raise RuntimeError("application process did not remain alive after accessibility relaunch")
+    time.sleep(3)
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
