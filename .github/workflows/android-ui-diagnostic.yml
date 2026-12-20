@@ -12,7 +12,9 @@ on:
 permissions: {actions: read, contents: read}
 jobs:
   diagnostic:
-    runs-on: ${{ inputs.arch == 'arm64-v8a' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    # Linux ARM64 images do not provision Android. Use GitHub's native ARM64
+    # macOS image for an arm64 guest; retain the validated Linux x86_64 path.
+    runs-on: ${{ inputs.arch == 'arm64-v8a' && 'macos-15' || 'ubuntu-24.04' }}
     timeout-minutes: 60
     env:
       EVIDENCE_DIR: evidence
@@ -75,15 +77,15 @@ jobs:
               raise SystemExit("invalid resources.arsc package metadata") from None
           print("resources.arsc compression=stored data_offset_mod4=0")
           PY
-          aligner=$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1)
+          aligner=$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort | tail -1)
           "$aligner" -c -p 4 "$apk"
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort | tail -1)
           "$aapt" dump badging "$apk" > "$RUNNER_TEMP/apk-badging.txt"
           grep -F "package: name='com.follow.clash' versionCode='2026121801' versionName='0.9.6'" "$RUNNER_TEMP/apk-badging.txt"
-          mapfile -t native_abis < <(unzip -Z1 "$apk" | awk -F/ 'NF >= 3 && $1 == "lib" && $2 ~ /^(arm64-v8a|armeabi-v7a|x86_64|x86)$/ && $3 ~ /\.so$/ {print $2}' | sort -u)
-          printf 'Packaged native ABI class: %s\n' "${native_abis[@]}"
-          printf '%s\n' "${native_abis[@]}" | grep -Fx '${{ inputs.arch }}'
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          native_abis=$(unzip -Z1 "$apk" | awk -F/ 'NF >= 3 && $1 == "lib" && $2 ~ /^(arm64-v8a|armeabi-v7a|x86_64|x86)$/ && $3 ~ /\.so$/ {print $2}' | sort -u)
+          printf 'Packaged native ABI classes:\n%s\n' "$native_abis"
+          printf '%s\n' "$native_abis" | grep -Fx '${{ inputs.arch }}' >/dev/null
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1)
           "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt"
           grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' <(tr -d ':' < "$RUNNER_TEMP/apk-cert.txt" | tr 'A-F' 'a-f') >/dev/null
           echo 'Formal package, certificate, and parent SHA verified'
@@ -97,31 +99,71 @@ jobs:
           if [[ '${{ inputs.arch }}' == 'arm64-v8a' ]]; then
             image='system-images;android-35;google_apis;arm64-v8a'
           fi
-          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort -V | tail -1)
+          sdkmanager=$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | sort | tail -1)
           test -n "$sdkmanager"
           tools_dir=$(dirname "$sdkmanager")
           export PATH="$tools_dir:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           printf '%s\n' "$tools_dir" "$ANDROID_HOME/platform-tools" "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
-          set +o pipefail
-          yes | timeout 60 sdkmanager --licenses >/dev/null
-          set -o pipefail
-          timeout 300 sdkmanager 'platform-tools' 'emulator' "$image" >/dev/null
           mkdir -p "$ANDROID_AVD_HOME"
-          echo no | timeout 30 avdmanager create avd --force --name acceptance --package "$image" --device 'pixel_6' >/dev/null
-          sudo chmod a+rw /dev/kvm
-          test -w /dev/kvm
-          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          if ! timeout 180 adb wait-for-device; then
-            tail -40 "$RUNNER_TEMP/emulator.log" >&2
-            exit 1
+          IMAGE="$image" python3 - <<'PY'
+          import os
+          import subprocess
+
+          image = os.environ["IMAGE"]
+          commands = [
+              ("sdkmanager_licenses", ["sdkmanager", "--licenses"], 60, "y\n" * 30),
+              ("sdkmanager_packages", ["sdkmanager", "platform-tools", "emulator", image], 300, None),
+              ("avdmanager_create", ["avdmanager", "create", "avd", "--force", "--name", "acceptance", "--package", image, "--device", "pixel_6"], 30, "no\n"),
+          ]
+          for label, command, seconds, input_text in commands:
+              try:
+                  completed = subprocess.run(
+                      command,
+                      input=input_text,
+                      text=True,
+                      stdout=subprocess.DEVNULL,
+                      stderr=subprocess.DEVNULL,
+                      timeout=seconds,
+                  )
+              except subprocess.TimeoutExpired:
+                  raise SystemExit(f"bounded {label} timed out")
+              if completed.returncode != 0:
+                  raise SystemExit(f"{label} failed")
+          PY
+          if [[ "$(uname -s)" != "Darwin" ]]; then
+            sudo chmod a+rw /dev/kvm
+            test -w /dev/kvm
           fi
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess
+
+          try:
+              completed = subprocess.run(
+                  ["adb", "wait-for-device"],
+                  stdout=subprocess.DEVNULL,
+                  stderr=subprocess.DEVNULL,
+                  timeout=180,
+              )
+          except subprocess.TimeoutExpired:
+              raise SystemExit("bounded emulator wait timed out; raw log withheld")
+          if completed.returncode != 0:
+              raise SystemExit("emulator wait failed; raw log withheld")
+          PY
       - name: Install Python image tooling
         shell: bash
         run: |
           set -euo pipefail
           python3 -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install --disable-pip-version-check pillow pytesseract
-          if ! command -v tesseract >/dev/null; then sudo apt-get update >/dev/null; sudo apt-get install -y tesseract-ocr >/dev/null; fi
+          if ! command -v tesseract >/dev/null; then
+            if [[ "$(uname -s)" == "Darwin" ]]; then
+              brew install tesseract
+            else
+              sudo apt-get update >/dev/null
+              sudo apt-get install -y tesseract-ocr >/dev/null
+            fi
+          fi
       - name: Install APK and capture redacted UI metadata
         id: capture
         shell: bash
@@ -150,4 +192,12 @@ jobs:
       - name: Stop emulator
         if: always()
         shell: bash
-        run: timeout 15 adb emu kill >/dev/null 2>&1 || true
+        run: |
+          python3 - <<'PY'
+          import subprocess
+
+          try:
+              subprocess.run(["adb", "emu", "kill"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
+          except subprocess.TimeoutExpired:
+              pass
+          PY
