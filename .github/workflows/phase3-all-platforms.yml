@@ -31,7 +31,7 @@ jobs:
           all_platforms = [
               {'platform': 'android', 'arch': 'arm64-v8a', 'os': 'ubuntu-24.04'},
               {'platform': 'android', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
-              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
+              {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-13'},
               # macos-14 was cancelled twice during runner allocation with zero
               # steps; macos-15 is the current GitHub-hosted arm64 alternative.
               {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
@@ -217,7 +217,8 @@ jobs:
               # explicitly before re-signing.
               packdir="$RUNNER_TEMP/apk-repack"; mkdir -p "$packdir"; unzip -q -o "$apk" -d "$packdir"
               cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libclash.so"
-              libcxx=$(find "$ANDROID_HOME/ndk" -type f -name libc++_shared.so -path '*/${{ matrix.arch }}/*' | sort -V | tail -1)
+              libcxx_triple='${{ matrix.arch == 'arm64-v8a' && 'aarch64-linux-android' || 'x86_64-linux-android' }}'
+              libcxx=$(find "$ANDROID_HOME/ndk" -type f -name libc++_shared.so -path "*/$libcxx_triple/*" | sort -V | tail -1)
               test -s "$libcxx"
               cp "$libcxx" "$packdir/lib/${{ matrix.arch }}/libc++_shared.so"
               repacked="$RUNNER_TEMP/fl-clash-concord.apk"; (cd "$packdir" && zip -q -r "$repacked" .)
