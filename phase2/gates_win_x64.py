@@ -495,6 +495,26 @@ def dismiss_external_ok_dialog():
     time.sleep(1)
     return True
 
+def dismiss_stale_import_dialog():
+    """Cancel only a pre-existing app-owned Import dialog before navigation."""
+    try:
+        for win in owned_windows():
+            if not win.is_visible():
+                continue
+            buttons = {}
+            for control in win.descendants(control_type="Button"):
+                label = (control.window_text() or "").strip().lower()
+                if label in {"cancel", "取消"} and control.is_visible():
+                    buttons[label] = control
+            if buttons:
+                rect = buttons[sorted(buttons)[0]].rectangle()
+                pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                time.sleep(1)
+                return True
+    except Exception:
+        return False
+    return False
+
 def open_profiles_page(method, stage):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
     # Hosted runners can surface a separate Windows OK dialog a moment after
@@ -509,13 +529,23 @@ def open_profiles_page(method, stage):
         # A modal can intercept a physically successful UIA click. Dismiss it
         # only when exactly one eligible app-owned OK modal exists, then retry
         # UIA and still require the content header. Otherwise retain OCR fallback.
-        if dismiss_external_ok_dialog() or dismiss_owned_ok_dialog():
+        if dismiss_external_ok_dialog() or dismiss_owned_ok_dialog() or dismiss_stale_import_dialog():
             stage("profiles-owned-modal-retry")
             method += "+owned-modal-page-retry"
-            # Once a modal was dismissed, retry UIA only. click_ui_label
-            # could silently fall back to OCR and obscure which path ran.
-            click_accessible("Profiles", timeout=20)
-            page_bounds = wait_for_content_page("Profiles", timeout=12)
+            # Re-focus the app after a modal disappears.  Hosted Windows ARM
+            # can expose stale UIA trees for one polling cycle.
+            last_error = None
+            for _ in range(3):
+                dismiss_external_ok_dialog()
+                try:
+                    click_accessible("Profiles", timeout=8)
+                    page_bounds = wait_for_content_page("Profiles", timeout=8)
+                    break
+                except RuntimeError as exc:
+                    last_error = exc
+                    time.sleep(.8)
+            else:
+                raise last_error
         else:
             stage("profiles-ocr-retry")
             click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
@@ -533,6 +563,7 @@ def ui_import_subscription(n):
     for _ in range(3):
         dismiss_external_ok_dialog()
         time.sleep(.5)
+    dismiss_stale_import_dialog()
     stage("profiles")
     method = click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
     method, page_bounds = open_profiles_page(method, stage)
