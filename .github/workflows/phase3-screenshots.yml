@@ -63,6 +63,7 @@ jobs:
           out=Path('screenshots')/('Win-'+os.environ['WONDERX_ARCH'])
           out.mkdir(parents=True,exist_ok=True)
           url=os.environ['SUBSCRIPTION_URL']
+          pyautogui.click(500,45); time.sleep(2)
           def shot(name):
               time.sleep(3); pyautogui.screenshot(str(out/(name+'.png')))
           pids={int(x) for x in os.environ.get('APP_PIDS',os.environ.get('APP_PID','0')).split(',') if x}
@@ -186,7 +187,11 @@ jobs:
           osascript -e "tell application \"System Events\" to set frontmost of first process whose unix id is $app_pid to true" 2>/dev/null || true
           osascript -e 'tell application "System Events" to set frontmost of process "V1" to true' 2>/dev/null || true
           osascript -e 'tell application "WONDERX-V1" to activate' 2>/dev/null || osascript -e 'tell application "FlClash" to activate' 2>/dev/null || true
-          sleep 3; python3 "$RUNNER_TEMP/capture.py"
+          sleep 3; python3 - <<'PY'
+          import pyautogui,time
+          pyautogui.click(858,720); time.sleep(3)
+          PY
+          python3 "$RUNNER_TEMP/capture.py"
           pkill -f 'WONDERX|FlClash' || true
         env:
           WONDERX_ARCH: ${{ matrix.arch }}
