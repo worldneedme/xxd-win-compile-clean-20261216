@@ -199,7 +199,12 @@ jobs:
           test -x "$zipalign"; test -x "$apksigner"
           aligned="$RUNNER_TEMP/fl-clash-aligned.apk"
           signed="$RUNNER_TEMP/fl-clash-signed.apk"
-          "$zipalign" -f -p 4 "$apk" "$aligned"
+          rewritten="$RUNNER_TEMP/fl-clash-rewritten.apk"
+          cp "$apk" "$rewritten"
+          mkdir -p "$RUNNER_TEMP/apk-rewrite"
+          (cd "$RUNNER_TEMP/apk-rewrite" && unzip -q "$rewritten" resources.arsc)
+          (cd "$RUNNER_TEMP/apk-rewrite" && zip -q -0 "$rewritten" resources.arsc)
+          "$zipalign" -f 4 "$rewritten" "$aligned"
           debug_keystore="$RUNNER_TEMP/fl-clash-debug.keystore"
           keytool -genkeypair -noprompt -keystore "$debug_keystore" -storepass android -keypass android \
             -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
