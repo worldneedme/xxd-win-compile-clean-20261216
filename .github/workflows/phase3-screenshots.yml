@@ -202,16 +202,29 @@ jobs:
           adb shell pm clear com.follow.clash >/dev/null
           adb shell logcat -c
           started=0
-          for n in $(seq 1 3); do
+          for n in $(seq 1 5); do
+            # Proven streamed-install + explicit MainActivity path. A
+            # successful am result alone is insufficient: Launcher can remain
+            # foreground after the app process exits.
             start_output=$(adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity 2>&1) || true
             printf '%s\n' "$start_output"
-            if printf '%s\n' "$start_output" | grep -q 'Status: ok'; then started=1; break; fi
-            sleep 3
+            if printf '%s\n' "$start_output" | grep -q 'Status: ok'; then
+              for wait in $(seq 1 12); do
+                if adb shell pidof com.follow.clash | tr -d '\r' | grep -Eq '[0-9]'; then
+                  started=1
+                  break 2
+                fi
+                sleep 2
+              done
+            fi
+            sleep 2
           done
           if [ "$started" -ne 1 ]; then
-            adb shell dumpsys activity activities | tail -80 || true
+            echo 'Android app did not keep a PID after explicit MainActivity launch' >&2
+            adb shell dumpsys activity exit-info com.follow.clash || true
+            adb shell dumpsys activity activities | tail -120 || true
             adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true
-            adb shell logcat -d -t 240 | tail -160 || true
+            adb shell logcat -b all -d -t 4000 | tail -3000 || true
             exit 1
           fi
           sleep 8
