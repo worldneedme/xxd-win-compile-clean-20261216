@@ -83,18 +83,26 @@ jobs:
           set -euo pipefail
           git rev-parse --verify HEAD >/dev/null
           git checkout -q --detach "$BASE_SHA"
+          echo ASSEMBLE_AFTER_CHECKOUT
           git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
+          echo ASSEMBLE_AFTER_UI_ARCHIVE
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
+          echo ASSEMBLE_AFTER_LEGACY_ARCHIVE
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
+          echo ASSEMBLE_AFTER_TOOLS_ARCHIVE
           python3 tools/phase3/bump_version.py
+          echo ASSEMBLE_AFTER_BUMP
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
           git -C concord checkout -q --detach FETCH_HEAD
+          echo ASSEMBLE_AFTER_CONCORD_FETCH
           perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh
           bash tools/concord-v1/apply-v1-win11-overlays.sh concord
           bash tools/concord-v1/legacy/native.sh concord
+          echo ASSEMBLE_AFTER_OVERLAYS
           python3 tools/phase3/patch_concord.py --android
           python3 tools/phase3/patch_build.py
+          echo ASSEMBLE_AFTER_PATCH
       - name: Install exact hosted Rust toolchain
         shell: bash
         run: |
@@ -334,10 +342,13 @@ jobs:
         run: |
           set -euo pipefail
           git checkout -q --detach "$BASE_SHA"
+          echo WIN64_AFTER_CHECKOUT
           git -c core.autocrlf=false archive "$SOURCE_REF" lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
+          echo WIN64_AFTER_ARCHIVES
           python tools/phase3/bump_version.py
+          echo WIN64_AFTER_BUMP
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
           perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh; bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
@@ -345,6 +356,7 @@ jobs:
           python tools/phase3/rpc_audit.py
           python tools/phase3/patch_concord.py
           python tools/phase3/patch_build.py
+          echo WIN64_AFTER_PATCH
           choco install nasm -y --no-progress
           (cd concord && cargo +1.100.0 build --release -p concord-desktop)
           bin="$PWD/concord/target/release/concord.exe"; test -s "$bin"; strings "$bin" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"
@@ -391,13 +403,17 @@ jobs:
           rustup toolchain install 1.100.0 --profile minimal
           rustup target add aarch64-pc-windows-msvc --toolchain 1.100.0
           git checkout -q --detach "$BASE_SHA"
+          echo WINARM_AFTER_CHECKOUT
           git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
+          echo WINARM_AFTER_ARCHIVES
           python tools/phase3/bump_version.py
+          echo WINARM_AFTER_BUMP
           git init -q concord; git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
           perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh; bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/patch_concord.py
+          echo WINARM_AFTER_PATCH
           printf '\nset(CMAKE_SYSTEM_PROCESSOR ARM64)\nset(OPENSSL_NO_ASM ON CACHE BOOL "" FORCE)\n' >> concord/cmake/boring-arm64-windows.cmake
           choco install nasm -y --no-progress
           (cd concord && cargo +1.100.0 build --release --target aarch64-pc-windows-msvc -p concord-desktop)
