@@ -529,7 +529,11 @@ def open_profiles_page(method, stage):
         # A modal can intercept a physically successful UIA click. Dismiss it
         # only when exactly one eligible app-owned OK modal exists, then retry
         # UIA and still require the content header. Otherwise retain OCR fallback.
-        if dismiss_external_ok_dialog() or dismiss_owned_ok_dialog() or dismiss_stale_import_dialog():
+        dismissed = False
+        dismissed = dismiss_external_ok_dialog() or dismissed
+        dismissed = dismiss_owned_ok_dialog() or dismissed
+        dismissed = dismiss_stale_import_dialog() or dismissed
+        if dismissed:
             stage("profiles-owned-modal-retry")
             method += "+owned-modal-page-retry"
             # Re-focus the app after a modal disappears.  Hosted Windows ARM
