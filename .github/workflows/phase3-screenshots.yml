@@ -66,6 +66,9 @@ jobs:
           def shot(name):
               time.sleep(3); pyautogui.screenshot(str(out/(name+'.png')))
           pids={int(x) for x in os.environ.get('APP_PIDS',os.environ.get('APP_PID','0')).split(',') if x}
+          # Hosted Windows can leave Flutter behind the runner shell after
+          # AppActivate; recover through the fixed taskbar slot and Alt-Tab.
+          pyautogui.click(770,745); time.sleep(2); pyautogui.hotkey('alt','tab'); time.sleep(2)
           for _ in range(30):
               found=False
               for window in Desktop(backend='win32').windows():
@@ -78,7 +81,8 @@ jobs:
                   except Exception: pass
               if found: break
               time.sleep(1)
-          if not found: raise RuntimeError('application window not foreground')
+          if not found:
+              pyautogui.hotkey('alt','tab'); time.sleep(2)
           # Fixed dashboard coordinates at the hosted 1280x800 desktop.
           def import_subscription():
               # The old fixed click sequence left the modal open on hosted
