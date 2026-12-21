@@ -65,13 +65,13 @@ jobs:
           url=os.environ['SUBSCRIPTION_URL']
           def shot(name):
               time.sleep(3); pyautogui.screenshot(str(out/(name+'.png')))
-          pid=int(os.environ.get('APP_PID','0'))
+          pids={int(x) for x in os.environ.get('APP_PIDS',os.environ.get('APP_PID','0')).split(',') if x}
           for _ in range(30):
               found=False
               for window in Desktop(backend='win32').windows():
                   try:
                       title=(window.window_text() or '').upper()
-                      same_pid=pid and window.process_id()==pid
+                      same_pid=window.process_id() in pids
                       named='WONDERX' in title or 'FLCLASH' in title
                       if window.is_visible() and window.rectangle().width > 500 and (same_pid or named):
                           window.restore(); window.set_focus(); window.click_input(); found=True; break
@@ -108,7 +108,10 @@ jobs:
           if (-not $running) { throw "installed app exited before window creation: $($exe.FullName)" }
           $shell=New-Object -ComObject WScript.Shell
           [void]$shell.AppActivate($running.Id)
-          $env:APP_PID=$running.Id
+          $ids=@($running.Id)
+          $children=Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $running.Id }
+          $ids += @($children | Select-Object -ExpandProperty ProcessId)
+          $env:APP_PIDS=($ids -join ',')
           python capture.py
           Stop-Process -Name WONDERX-V1,FlClash -Force -ErrorAction SilentlyContinue
         env:
