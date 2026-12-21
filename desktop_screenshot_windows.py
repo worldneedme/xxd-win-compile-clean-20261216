@@ -11,8 +11,14 @@ OUT.mkdir(parents=True, exist_ok=True)
 def launch(): return subprocess.Popen([str(EXE)], cwd=str(EXE.parent))
 def stop(): subprocess.run(["taskkill", "/IM", EXE.name, "/F"], capture_output=True); time.sleep(2)
 def find_db():
+    candidates=[]
     for root in (Path(os.environ["APPDATA"]), Path(os.environ["LOCALAPPDATA"])):
-        for db in root.rglob("database.sqlite"): return db
+        for db in root.rglob("database.sqlite"):
+            try:
+                with sqlite3.connect(str(db),timeout=5) as c:
+                    if c.execute("select 1 from sqlite_master where type='table' and name='profiles'").fetchone(): candidates.append(db)
+            except Exception: pass
+    if candidates: return max(candidates,key=lambda p:p.stat().st_mtime)
     raise RuntimeError("app database was not created")
 def seed(db):
     payload=urllib.request.urlopen(urllib.request.Request(URL,headers={"User-Agent":"WONDERX-V1/0.9.7"}),timeout=30).read(); home=db.parent; pid=1900000000000000999; prof=home/"profiles"; prof.mkdir(parents=True,exist_ok=True); (prof/f"{pid}.yaml").write_bytes(payload)
@@ -38,5 +44,6 @@ def shot(h,name):
     finally: win32gui.DeleteObject(bmp.GetHandle()); dst.DeleteDC(); src.DeleteDC(); win32gui.ReleaseDC(h,dc)
 def click(x,y): pyautogui.click(x,y); time.sleep(2)
 if not URL: raise RuntimeError("subscription secret missing")
-p=launch(); time.sleep(10); db=find_db(); seed(db); p.terminate(); stop(); p=launch(); time.sleep(12); h=hwnd(); win32gui.ShowWindow(h,win32con.SW_RESTORE); win32gui.SetWindowPos(h,win32con.HWND_TOP,0,0,1280,800,win32con.SWP_SHOWWINDOW); time.sleep(3)
-click(870,250); time.sleep(15); shot(h,"light-running"); click(870,250); time.sleep(3); shot(h,"light-idle"); click(600,300); time.sleep(2); click(600,410); time.sleep(4); subprocess.run(["powershell","-NoProfile","-Command","Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme 0; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' SystemUsesLightTheme 0"],check=False); time.sleep(3); shot(h,"dark-idle"); click(870,250); time.sleep(15); shot(h,"dark-running"); stop()
+p=launch(); time.sleep(10); db=find_db(); seed(db); p.terminate(); stop(); p=launch(); time.sleep(25); h=hwnd(); win32gui.ShowWindow(h,win32con.SW_RESTORE); win32gui.SetWindowPos(h,win32con.HWND_TOP,0,0,1280,800,win32con.SWP_SHOWWINDOW); time.sleep(3)
+left,top,right,bottom=win32gui.GetWindowRect(h); play=(left+int((right-left)*.91),top+int((bottom-top)*.27))
+shot(h,"light-idle"); click(*play); time.sleep(15); shot(h,"light-running"); click(*play); time.sleep(3); subprocess.run(["powershell","-NoProfile","-Command","Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme 0; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' SystemUsesLightTheme 0"],check=False); time.sleep(3); shot(h,"dark-idle"); click(*play); time.sleep(15); shot(h,"dark-running"); stop()
