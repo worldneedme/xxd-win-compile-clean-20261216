@@ -66,16 +66,13 @@ jobs:
           def shot(name):
               time.sleep(3); pyautogui.screenshot(str(out/(name+'.png')))
           pids={int(x) for x in os.environ.get('APP_PIDS',os.environ.get('APP_PID','0')).split(',') if x}
-          # Hosted Windows can leave Flutter behind the runner shell after
-          # AppActivate; recover through the fixed taskbar slot and Alt-Tab.
-          pyautogui.click(770,745); time.sleep(2); pyautogui.hotkey('alt','tab'); time.sleep(2)
           for _ in range(30):
               found=False
               for window in Desktop(backend='win32').windows():
                   try:
                       title=(window.window_text() or '').upper()
                       same_pid=window.process_id() in pids
-                      named='WONDERX' in title or 'FLCLASH' in title
+                      named='WONDERX' in title or 'FLCLASH' in title or title.strip()=='V1'
                       if window.is_visible() and window.rectangle().width > 500 and (same_pid or named):
                           window.restore(); window.set_focus(); window.click_input(); found=True; break
                   except Exception: pass
@@ -112,6 +109,7 @@ jobs:
           if (-not $running) { throw "installed app exited before window creation: $($exe.FullName)" }
           $shell=New-Object -ComObject WScript.Shell
           [void]$shell.AppActivate($running.Id)
+          [void]$shell.AppActivate('V1')
           $ids=@($running.Id)
           $children=Get-CimInstance Win32_Process | Where-Object { $_.ParentProcessId -eq $running.Id }
           $ids += @($children | Select-Object -ExpandProperty ProcessId)
@@ -186,6 +184,7 @@ jobs:
           app_pid=$!; export APP_PID="$app_pid"; sleep 10
           open -a "$RUNNER_TEMP/WonderX.app" 2>/dev/null || true
           osascript -e "tell application \"System Events\" to set frontmost of first process whose unix id is $app_pid to true" 2>/dev/null || true
+          osascript -e 'tell application "System Events" to set frontmost of process "V1" to true' 2>/dev/null || true
           osascript -e 'tell application "WONDERX-V1" to activate' 2>/dev/null || osascript -e 'tell application "FlClash" to activate' 2>/dev/null || true
           sleep 3; python3 "$RUNNER_TEMP/capture.py"
           pkill -f 'WONDERX|FlClash' || true
