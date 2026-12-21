@@ -523,7 +523,11 @@ jobs:
           # The hosted Flutter text field is a real edit controller.  Paste the
           # secret from the clipboard so URL punctuation is not transformed by
           # pyautogui keyboard layout handling; keep the UI/database checks.
-          python -c "from pathlib import Path; p=Path('phase2/gates_win_x64.py'); s=p.read_text(); s=s.replace('pyautogui.write(URL, interval=0.001)', \"pyautogui.hotkey('ctrl', 'v')\"); s=s.replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)'); p.write_text(s)"
+          $harness = 'phase2/gates_win_x64.py'
+          $text = Get-Content -Raw $harness
+          $text = $text.Replace('pyautogui.write(URL, interval=0.001)', "pyautogui.hotkey('ctrl', 'v')")
+          $text = $text.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
+          Set-Content -Path $harness -Value $text -NoNewline
           python phase2/gates_win_x64.py $setup.FullName
       - uses: actions/upload-artifact@v4
         if: always()
@@ -539,7 +543,7 @@ jobs:
       matrix:
         include:
           - {arch: arm64, runner: macos-15}
-          - {arch: x86_64, runner: macos-15-intel}
+          - {arch: x86_64, runner: macos-13}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     environment: v1-public-encrypted-build
@@ -557,6 +561,15 @@ jobs:
           test -n "$SUBSCRIPTION_URL"
           python3 -m venv "$RUNNER_TEMP/smoke-venv"
           "$RUNNER_TEMP/smoke-venv/bin/python" -m pip install --disable-pip-version-check pyautogui pillow
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('phase2/macos_simplified.py')
+          s = p.read_text()
+          old = 'pyautogui.write(args.url, interval=0.001); click(int(w*.72), int(h*.70)); time.sleep(20)'
+          new = "subprocess.run(['pbcopy'], input=args.url, text=True, check=True); pyautogui.hotkey('command', 'v'); click(int(w*.72), int(h*.70)); time.sleep(20)"
+          if old not in s: raise SystemExit('macOS URL input hook not found')
+          p.write_text(s.replace(old, new, 1))
+          PY
           dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
           mkdir -p "$RUNNER_TEMP/mounted" evidence
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
@@ -564,7 +577,7 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"
           hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           open -n "$RUNNER_TEMP/wonderx-smoke.app"
-          "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+          timeout --signal=TERM 35m "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
           test -s evidence/light-idle.png -a -s evidence/light-running.png -a -s evidence/dark-idle.png -a -s evidence/dark-running.png
           if rg -i 'Legacy request failed|startup failed|red toast' "$HOME/Library/Application Support" "$HOME/Library/Logs" 2>/dev/null; then exit 1; fi
       - uses: actions/upload-artifact@v4
@@ -591,8 +604,6 @@ jobs:
         with:
           name: phase3-concord-android-${{ matrix.arch }}
           path: build
-      - name: Set up Android SDK for hosted smoke runner
-        uses: android-actions/setup-android@v3
       - name: Boot matching architecture emulator
         shell: bash
         env:
@@ -600,15 +611,17 @@ jobs:
         run: |
           set -euo pipefail
           sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$sdk_root" ] || [ ! -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]; then
-            sdkmanager_path=$(find /usr/local/lib/android /opt/hostedtoolcache "$RUNNER_TOOL_CACHE" -type f -name sdkmanager -perm -111 2>/dev/null | head -1 || true)
+          sdkmanager_path=''
+          if [ -n "$sdk_root" ]; then sdkmanager_path=$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -perm -111 2>/dev/null | sort -V | tail -1 || true); fi
+          if [ -z "$sdkmanager_path" ]; then
+            sdkmanager_path=$(find /usr/local/lib/android /home/runner/.android/sdk /opt/hostedtoolcache "$RUNNER_TOOL_CACHE" -type f -name sdkmanager -perm -111 2>/dev/null | sort -V | tail -1 || true)
             test -n "$sdkmanager_path"
-            sdk_root=$(cd "$(dirname "$sdkmanager_path")/../.." && pwd)
+            sdk_root=$(cd "$(dirname "$sdkmanager_path")/../../.." && pwd)
           fi
           export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
-          export PATH="$sdk_root/cmdline-tools/latest/bin:$sdk_root/cmdline-tools/bin:$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
-          echo "$sdk_root/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
-          echo "$sdk_root/cmdline-tools/bin" >> "$GITHUB_PATH"
+          sdk_bin=$(dirname "$sdkmanager_path")
+          export PATH="$sdk_bin:$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
+          echo "$sdk_bin" >> "$GITHUB_PATH"
           echo "$sdk_root/platform-tools" >> "$GITHUB_PATH"
           echo "$sdk_root/emulator" >> "$GITHUB_PATH"
           yes | sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;${{ matrix.image }}' >/dev/null
