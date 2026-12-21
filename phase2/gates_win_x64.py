@@ -490,6 +490,12 @@ def dismiss_external_ok_dialog():
 
 def open_profiles_page(method, stage):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
+    # Hosted runners can surface a separate Windows OK dialog a moment after
+    # the app starts.  Clear only the unique external dialog before resolving
+    # the app-owned navigation target; never dismiss an ambiguous dialog.
+    for _ in range(3):
+        dismiss_external_ok_dialog()
+        time.sleep(.5)
     try:
         page_bounds = wait_for_content_page("Profiles", timeout=8)
     except RuntimeError:
@@ -517,7 +523,9 @@ def ui_import_subscription(n):
         (OUT / f"ui-import-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
 
     set_clipboard(URL)
-    dismiss_external_ok_dialog()
+    for _ in range(3):
+        dismiss_external_ok_dialog()
+        time.sleep(.5)
     stage("profiles")
     method = click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
     method, page_bounds = open_profiles_page(method, stage)
@@ -532,6 +540,12 @@ def ui_import_subscription(n):
     click_ui_label("Link", r"^(Link|URL|链接|订阅链接)$", timeout=15)
     time.sleep(.8)
     stage("input")
+    # The link dialog normally gives the text controller focus.  Paste once
+    # immediately, before any DPI-dependent coordinate fallback, so URL
+    # punctuation remains exact and the controller receives a real paste.
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.hotkey("ctrl", "v")
+    time.sleep(.5)
     # The dialog's OCR label is left-aligned; focus the editable portion of
     # the same row before pasting, rather than the label itself.
     for s, x, y, w, h in ocr():
