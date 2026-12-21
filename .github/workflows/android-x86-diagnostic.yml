@@ -1,0 +1,108 @@
+name: Android x86_64 native crash diagnostic
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Phase3 build run containing the current APK
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-x86_64
+          path: current
+      - name: Download official 0.9.5 and 0.9.6 amd64 baselines
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p baselines
+          gh release download v0.9.5 -R concord-net/FlClash -p 'FlClash-0.9.5-android-amd64.apk' -D baselines
+          gh release download v0.9.6 -R concord-net/FlClash -p 'FlClash-0.9.6-android-amd64.apk' -D baselines
+          printf '%s\n' 'No 0.9.5 r2 x86_64 APK exists in xxd-build release wonderx-v1-0.9.5-nowhere-ui-20261127-r2; its Android asset is arm64-v8a only.' > baselines/r2-x86_64-availability.txt
+      - name: APK native inventory and hosted x86_64 emulator crash comparison
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p evidence extracted
+          apk_current=$(find current -name '*.apk' | head -1)
+          test -n "$apk_current"
+          for spec in \
+            "current|$apk_current" \
+            "official-0.9.5|baselines/FlClash-0.9.5-android-amd64.apk" \
+            "official-0.9.6|baselines/FlClash-0.9.6-android-amd64.apk"; do
+            name=${spec%%|*}; apk=${spec#*|}; dir="extracted/$name"; mkdir -p "$dir"
+            unzip -q -o "$apk" 'lib/x86_64/*' -d "$dir" || true
+            {
+              echo "[$name] sha256"; sha256sum "$apk"
+              echo "[$name] x86_64 native files"; find "$dir/lib/x86_64" -type f -name '*.so' -printf '%f\t%s\n' 2>/dev/null | sort
+              echo "[$name] ELF headers and dependencies"
+              while IFS= read -r so; do
+                echo "-- $so"; file "$so"; readelf -h "$so" | grep -E 'Class:|Machine:|Type:' || true
+                readelf -d "$so" | grep -E 'NEEDED|SONAME' || true
+              done < <(find "$dir/lib/x86_64" -type f -name '*.so' 2>/dev/null | sort)
+            } > "evidence/$name-native.txt"
+          done
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          sdkmanager --licenses </dev/null >/dev/null || true
+          set +o pipefail; yes | sdkmanager platform-tools emulator 'system-images;android-35;google_apis;x86_64' >/dev/null; set -o pipefail
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force --name diag --package 'system-images;android-35;google_apis;x86_64' --device pixel_6 >/dev/null
+          sudo chmod a+rw /dev/kvm
+          emulator -avd diag -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess,time
+          end=time.time()+180
+          while time.time()<end:
+              if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
+              time.sleep(3)
+          else: raise SystemExit('emulator boot timed out')
+          time.sleep(10)
+          PY
+          adb shell settings put global device_provisioned 1 || true
+          adb shell settings put secure user_setup_complete 1 || true
+          for item in current official-0.9.5 official-0.9.6; do
+            case "$item" in
+              current) apk="$apk_current";;
+              official-0.9.5) apk=baselines/FlClash-0.9.5-android-amd64.apk;;
+              official-0.9.6) apk=baselines/FlClash-0.9.6-android-amd64.apk;;
+            esac
+            echo "=== $item ==="
+            adb shell am force-stop com.follow.clash || true
+            adb install --streaming -r "$apk" >"evidence/$item-install.txt" 2>&1 || true
+            adb shell pm clear com.follow.clash >"evidence/$item-pm-clear.txt" 2>&1 || true
+            adb shell logcat -c || true
+            adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity >"evidence/$item-am-start.txt" 2>&1 || true
+            for n in $(seq 1 15); do
+              adb shell pidof com.follow.clash >"evidence/$item-pid-$n.txt" 2>&1 || true
+              sleep 2
+            done
+            adb shell dumpsys activity exit-info com.follow.clash >"evidence/$item-exit-info.txt" 2>&1 || true
+            adb shell dumpsys activity activities >"evidence/$item-activity.txt" 2>&1 || true
+            adb shell dumpsys package com.follow.clash >"evidence/$item-package.txt" 2>&1 || true
+            adb logcat -b all -d -t 2000 >"evidence/$item-logcat-all.txt" 2>&1 || true
+            adb shell ls -la /data/tombstones >"evidence/$item-tombstones.txt" 2>&1 || true
+            adb shell am force-stop com.follow.clash || true
+          done
+          adb emu kill || true
+          cp "$RUNNER_TEMP/emulator.log" evidence/emulator.log || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-x86-diagnostic-${{ inputs.source_run }}
+          path: evidence/
+          retention-days: 14
