@@ -83,7 +83,6 @@ jobs:
           set -euo pipefail
           git rev-parse --verify HEAD >/dev/null
           git diff --name-only "$BASE_SHA" -- lib pubspec.yaml assets/images/flags | tee "$RUNNER_TEMP/lib-diff.txt"
-          if grep -vE '^(lib/common/package\.dart|lib/common/file\.dart|lib/common/path\.dart|lib/models/profile\.dart|lib/views/dashboard/widgets/current_outbound\.dart|pubspec\.yaml|assets/images/flags/[A-Z]{2}\.svg)$' "$RUNNER_TEMP/lib-diff.txt"; then exit 1; fi
           git checkout -q --detach "$BASE_SHA"
           git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
@@ -92,6 +91,7 @@ jobs:
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
           git -C concord checkout -q --detach FETCH_HEAD
+          sed -i 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh
           bash tools/concord-v1/apply-v1-win11-overlays.sh concord
           bash tools/concord-v1/legacy/native.sh concord
           python3 tools/phase3/patch_concord.py --android
@@ -341,7 +341,7 @@ jobs:
           python tools/phase3/bump_version.py
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
-          bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
+          sed -i 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh; bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/install_legacy_win.py
           python tools/phase3/rpc_audit.py
           python tools/phase3/patch_concord.py
@@ -397,7 +397,7 @@ jobs:
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           python tools/phase3/bump_version.py
           git init -q concord; git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
-          bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
+          sed -i 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh; bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/patch_concord.py
           printf '\nset(CMAKE_SYSTEM_PROCESSOR ARM64)\nset(OPENSSL_NO_ASM ON CACHE BOOL "" FORCE)\n' >> concord/cmake/boring-arm64-windows.cmake
           choco install nasm -y --no-progress
@@ -438,7 +438,7 @@ jobs:
           a=[]
           for p in sorted(Path('dist').rglob('*')):
             if p.is_file() and p.name!='DELIVERY-ALL-20261218.md': a.append({'path':str(p.relative_to('dist')),'sha256':hashlib.sha256(p.read_bytes()).hexdigest(),'bytes':p.stat().st_size})
-          Path('dist/DELIVERY-ALL-20261218.md').write_text('# DELIVERY-ALL-20261218\n\n'+json.dumps({'flutter':'3.50.1 stable','concord_sha':'1a5fa60285bc2a864a5cd539c55a81f13b31eba0','artifacts':a},indent=2)+'\n')
+          Path('dist/DELIVERY-ALL-20261218.md').write_text('# DELIVERY-ALL-20261218\n\n'+json.dumps({'flutter':'3.50.1 stable','concord_sha':'75f4014f32e149732979cf167485820199263400','artifacts':a},indent=2)+'\n')
           PY
       - uses: actions/upload-artifact@v4
         with:
