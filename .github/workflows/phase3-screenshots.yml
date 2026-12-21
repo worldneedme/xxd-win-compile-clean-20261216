@@ -7,6 +7,11 @@ on:
         description: Phase3 all-platforms run containing the six packages
         required: true
         type: string
+      include_android:
+        description: Run the limited Android x86_64 screenshot attempt
+        required: false
+        default: 'true'
+        type: boolean
 
 permissions:
   actions: read
@@ -63,7 +68,7 @@ jobs:
           pid=int(os.environ.get('APP_PID','0'))
           for _ in range(30):
               found=False
-              for window in Desktop(backend='uia').windows():
+              for window in Desktop(backend='win32').windows():
                   try:
                       title=(window.window_text() or '').upper()
                       same_pid=pid and window.process_id()==pid
@@ -97,9 +102,13 @@ jobs:
           python -m pip install --disable-pip-version-check pyautogui pillow pywinauto pyperclip
           python -c "import pyautogui,time; [pyautogui.click(870,660) or time.sleep(1) for _ in range(5)]"
           $env:FLCLASH_ACCEPT_DISCLAIMER='1'; $env:WONDERX_ARCH='${{ matrix.arch }}'
-          $app=Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName -PassThru
+          $app=Start-Process $exe.FullName -WorkingDirectory $exe.DirectoryName -WindowStyle Normal -PassThru
           Start-Sleep 10
-          $env:APP_PID=$app.Id
+          $running=Get-Process | Where-Object { $_.Path -eq $exe.FullName } | Select-Object -First 1
+          if (-not $running) { throw "installed app exited before window creation: $($exe.FullName)" }
+          $shell=New-Object -ComObject WScript.Shell
+          [void]$shell.AppActivate($running.Id)
+          $env:APP_PID=$running.Id
           python capture.py
           Stop-Process -Name WONDERX-V1,FlClash -Force -ErrorAction SilentlyContinue
         env:
@@ -164,9 +173,12 @@ jobs:
           PY
           python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow pyperclip
           export FLCLASH_ACCEPT_DISCLAIMER=1 WONDERX_ARCH='${{ matrix.arch }}'
-          open -n "$RUNNER_TEMP/WonderX.app"; sleep 10
+          xattr -dr com.apple.quarantine "$RUNNER_TEMP/WonderX.app" 2>/dev/null || true
+          executable=$(plutil -extract CFBundleExecutable raw "$RUNNER_TEMP/WonderX.app/Contents/Info.plist")
+          "$RUNNER_TEMP/WonderX.app/Contents/MacOS/$executable" >"$RUNNER_TEMP/wonderx.log" 2>&1 &
+          app_pid=$!; export APP_PID="$app_pid"; sleep 10
           open -a "$RUNNER_TEMP/WonderX.app" 2>/dev/null || true
-          osascript -e 'tell application "System Events" to set frontmost of first process whose name contains "WONDER" to true' 2>/dev/null || true
+          osascript -e "tell application \"System Events\" to set frontmost of first process whose unix id is $app_pid to true" 2>/dev/null || true
           osascript -e 'tell application "WONDERX-V1" to activate' 2>/dev/null || osascript -e 'tell application "FlClash" to activate' 2>/dev/null || true
           sleep 3; python3 "$RUNNER_TEMP/capture.py"
           pkill -f 'WONDERX|FlClash' || true
@@ -180,6 +192,7 @@ jobs:
           retention-days: 14
 
   android-x86_64:
+    if: ${{ inputs.include_android == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
