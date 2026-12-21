@@ -472,13 +472,21 @@ jobs:
           path: build
       - name: Install previous x64 release before overwrite
         if: ${{ matrix.arch == 'x64' }}
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: 50776585398
+          name: phase3-concord-windows-amd64
+          path: previous
+      - name: Install previous x64 package before overwrite
+        if: ${{ matrix.arch == 'x64' }}
         shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           $ErrorActionPreference = 'Stop'
-          gh api -H 'Accept: application/octet-stream' '/repos/worldneedme/xxd-build/releases/assets/903771346' > "$env:RUNNER_TEMP\previous-0.9.6.exe"
-          Start-Process "$env:RUNNER_TEMP\previous-0.9.6.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $old = Get-ChildItem previous -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
+          if (-not $old) { throw 'previous 0.9.6 setup artifact missing' }
+          Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Install Windows smoke tooling
         shell: pwsh
         run: |
