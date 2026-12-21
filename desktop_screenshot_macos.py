@@ -6,8 +6,13 @@ info=plistlib.loads((APP/"Contents/Info.plist").read_bytes()); BIN=APP/"Contents
 def launch(): return subprocess.Popen([str(BIN)],cwd=str(BIN.parent))
 def stop(): subprocess.run(["pkill","-f",str(BIN)],capture_output=True); time.sleep(2)
 def find_db():
-    root=Path.home()/"Library/Application Support"
-    for db in root.rglob("database.sqlite"): return db
+    roots=[Path.home()/"Library/Application Support",Path.home()/"Library/Containers"]
+    end=time.time()+30
+    while time.time()<end:
+        for root in roots:
+            for db in root.rglob("database.sqlite"):
+                return db
+        time.sleep(2)
     raise RuntimeError("app database was not created")
 def seed(db):
     payload=urllib.request.urlopen(urllib.request.Request(URL,headers={"User-Agent":"WONDERX-V1/0.9.7"}),timeout=30).read(); home=db.parent; pid=1900000000000000999; prof=home/"profiles"; prof.mkdir(parents=True,exist_ok=True); (prof/f"{pid}.yaml").write_bytes(payload)
@@ -26,5 +31,5 @@ def wid():
     d=Path(tempfile.mkdtemp()); s=d/"w.swift"; b=d/"w"; s.write_text(swift); subprocess.run(["swiftc",str(s),"-o",str(b)],check=True); return subprocess.check_output([str(b)],text=True).strip()
 def shot(name): subprocess.run(["screencapture","-x","-o","-l",wid(),str(OUT/(name+".png"))],check=True); time.sleep(2)
 if not URL: raise RuntimeError("subscription secret missing")
-p=launch(); time.sleep(10); db=find_db(); seed(db); p.terminate(); stop(); p=launch(); time.sleep(12); subprocess.run(["osascript","-e",'tell application "System Events" to set frontmost of first process whose unix id is '+str(p.pid)+' to true'],check=False); time.sleep(3)
+p=launch(); time.sleep(10); db=find_db(); seed(db); p.terminate(); stop(); p=launch(); time.sleep(12); time.sleep(3)
 pyautogui.click(930,260); time.sleep(15); shot("light-running"); pyautogui.click(930,260); time.sleep(3); shot("light-idle"); pyautogui.click(650,300); time.sleep(2); pyautogui.click(650,410); time.sleep(4); subprocess.run(["osascript","-e",'tell application "System Events" to tell appearance preferences to set dark mode to true'],check=False); time.sleep(3); shot("dark-idle"); pyautogui.click(930,260); time.sleep(15); shot("dark-running"); stop()
