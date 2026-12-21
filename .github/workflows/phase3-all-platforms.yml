@@ -577,7 +577,17 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"
           hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           open -n "$RUNNER_TEMP/wonderx-smoke.app"
-          timeout --signal=TERM 35m "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+          "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence &
+          smoke_pid=$!
+          (sleep 2100; kill "$smoke_pid" 2>/dev/null || true) &
+          watchdog_pid=$!
+          set +e
+          wait "$smoke_pid"
+          smoke_rc=$?
+          set -e
+          kill "$watchdog_pid" 2>/dev/null || true
+          wait "$watchdog_pid" 2>/dev/null || true
+          exit "$smoke_rc"
           test -s evidence/light-idle.png -a -s evidence/light-running.png -a -s evidence/dark-idle.png -a -s evidence/dark-running.png
           if rg -i 'Legacy request failed|startup failed|red toast' "$HOME/Library/Application Support" "$HOME/Library/Logs" 2>/dev/null; then exit 1; fi
       - uses: actions/upload-artifact@v4
@@ -624,7 +634,11 @@ jobs:
           echo "$sdk_bin" >> "$GITHUB_PATH"
           echo "$sdk_root/platform-tools" >> "$GITHUB_PATH"
           echo "$sdk_root/emulator" >> "$GITHUB_PATH"
+          set +o pipefail
           yes | sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;${{ matrix.image }}' >/dev/null
+          sdk_rc=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$sdk_rc" -eq 0
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;${{ matrix.image }}' --device pixel_6
           sudo chmod a+rw /dev/kvm
