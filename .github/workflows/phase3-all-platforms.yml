@@ -12,7 +12,7 @@ permissions: {contents: read}
 env:
   FLUTTER_VERSION: '3.50.1'
   SOURCE_REF: ${{ inputs.source_ref || 'hark/v1-096-ui-delta-20261218' }}
-  CONCORD_SHA: 1a5fa60285bc2a864a5cd539c55a81f13b31eba0
+  CONCORD_SHA: 75f4014f32e149732979cf167485820199263400
   BASE_SHA: ffec41127ea4e73566417a64aaa202d45935b17f
   BUILD_PLATFORMS: ${{ inputs.platforms || 'all' }}
 jobs:
@@ -208,7 +208,7 @@ jobs:
               apk=$(find build/app/outputs/apk/release -name '*.apk' | head -1); test -s "$apk"
               aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -1)
               "$aapt" dump badging "$apk" > dist/ANDROID-BADGING.txt
-              grep -F "package: name='com.follow.clash' versionCode='2026121801' versionName='0.9.6'" dist/ANDROID-BADGING.txt | tee dist/ANDROID-PACKAGE.txt
+                grep -F "package: name='com.follow.clash' versionCode='2026122101' versionName='0.9.7'" dist/ANDROID-BADGING.txt | tee dist/ANDROID-PACKAGE.txt
               # The legacy Android hook still emits libclash.so from its Go
               # path. Replace that packaging slot with the exact Concord
               # artifact. Concord's Android x86_64/arm64 native bridge links
@@ -255,19 +255,19 @@ jobs:
               done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
               test -n "$found"
               printf 'Concord native ABI entry: %s\n' "$found" | tee dist/CONCORD-NATIVE.txt
-              cp "$apk" "dist/fl_clash-0.9.6-android-${{ matrix.arch }}.apk";;
+              cp "$apk" "dist/fl_clash-0.9.7-android-${{ matrix.arch }}.apk";;
             macos)
               flutter build macos --release
               app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
               expected_id=$(otool -l "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/LC_UUID/{getline; print $2; exit}'); found=''; while IFS= read -r f; do got_id=$(otool -l "$f" 2>/dev/null | awk '/LC_UUID/{getline; print $2; exit}'); if [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; then found="$f"; break; fi; done < <(find "$app" -type f -perm -111); test -n "$found"
-              hdiutil create -volname WONDERX-V1 -srcfolder "$app" -ov -format UDZO "dist/fl_clash-0.9.6-macos-${{ matrix.arch }}.dmg";;
+              hdiutil create -volname WONDERX-V1 -srcfolder "$app" -ov -format UDZO "dist/fl_clash-0.9.7-macos-${{ matrix.arch }}.dmg";;
             linux)
               sudo apt-get update; sudo apt-get install -y --no-install-recommends libgtk-3-dev libayatana-appindicator3-dev dpkg-dev xvfb scrot
               flutter build linux --release -v; bundle=build/linux/x64/release/bundle; test -d "$bundle"
               expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); found=''; while IFS= read -r f; do got_id=$(readelf -n "$f" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); if [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; then found="$f"; break; fi; done < <(find "$bundle" -maxdepth 1 -type f -perm -111); test -n "$found"
               root="$RUNNER_TEMP/debroot"; mkdir -p "$root/opt/wonderx-v1" "$root/DEBIAN"; cp -a "$bundle/." "$root/opt/wonderx-v1/"
-              printf 'Package: wonderx-v1\nVersion: 0.9.6\nArchitecture: amd64\nMaintainer: WONDERX\nDescription: Concord client\n' > "$root/DEBIAN/control"
-              dpkg-deb --build "$root" dist/wonderx-v1-0.9.6-linux-amd64.deb;;
+              printf 'Package: wonderx-v1\nVersion: 0.9.7\nArchitecture: amd64\nMaintainer: WONDERX\nDescription: Concord client\n' > "$root/DEBIAN/control"
+              dpkg-deb --build "$root" dist/wonderx-v1-0.9.7-linux-amd64.deb;;
           esac
       - name: Checkout hosted gate harness
         uses: actions/checkout@v4
