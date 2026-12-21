@@ -193,7 +193,18 @@ jobs:
           time.sleep(15)
           PY
           adb shell settings put system screen_off_timeout 600000
-          apk=$(find build -name '*.apk' | head -1); test -n "$apk"; adb install --streaming -r "$apk"
+          apk=$(find build -name '*.apk' | head -1); test -n "$apk"
+          zipalign=$(find "$ANDROID_HOME/build-tools" -type f -name zipalign | sort -V | tail -1)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -1)
+          test -x "$zipalign"; test -x "$apksigner"
+          aligned="$RUNNER_TEMP/fl-clash-aligned.apk"
+          signed="$RUNNER_TEMP/fl-clash-signed.apk"
+          "$zipalign" -f -p 4 "$apk" "$aligned"
+          debug_keystore="$RUNNER_TEMP/fl-clash-debug.keystore"
+          keytool -genkeypair -noprompt -keystore "$debug_keystore" -storepass android -keypass android \
+            -alias androiddebugkey -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000
+          "$apksigner" sign --ks "$debug_keystore" --ks-pass pass:android --key-pass pass:android --out "$signed" "$aligned"
+          adb install --streaming -r "$signed"
           adb shell settings put global device_provisioned 1
           adb shell settings put secure user_setup_complete 1
           adb shell am force-stop com.google.android.calendar || true
