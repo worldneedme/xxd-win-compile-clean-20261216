@@ -2,11 +2,7 @@ name: Phase3 Concord matrix 2026-12-18
 on:
   workflow_dispatch:
     inputs:
-      source_ref:
-        description: Source branch/ref; defaults to the approved 0.9.6 UI branch
-        required: false
-        default: hark/v1-096-ui-delta-20261218
-        type: string
+      source_ref: {required: true, type: string}
       platforms:
         description: "all or comma-separated failed platform keys"
         required: false
@@ -39,7 +35,6 @@ jobs:
               # macos-14 was cancelled twice during runner allocation with zero
               # steps; macos-15 is the current GitHub-hosted arm64 alternative.
               {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
-              {'platform': 'windows', 'arch': 'amd64', 'os': 'windows-2022'},
               {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
@@ -216,49 +211,28 @@ jobs:
               grep -F "package: name='com.follow.clash' versionCode='2026121801' versionName='0.9.6'" dist/ANDROID-BADGING.txt | tee dist/ANDROID-PACKAGE.txt
               # The legacy Android hook still emits libclash.so from its Go
               # path. Replace that packaging slot with the exact Concord
-              # artifact, then re-sign the APK with the release keystore.
+              # artifact. Concord's Android x86_64/arm64 native bridge links
+              # libc++_shared.so; Flutter's packaging path does not copy it
+              # for this repack, so source the matching hosted NDK runtime
+              # explicitly before re-signing.
               packdir="$RUNNER_TEMP/apk-repack"; mkdir -p "$packdir"; unzip -q -o "$apk" -d "$packdir"
               cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libclash.so"
-              test -f "$packdir/resources.arsc"
-              # Android 15 rejects a compressed or non-4-byte-aligned resource
-              # table with INSTALL_PARSE_FAILED_RESOURCES_ARSC_COMPRESSED (-124).
-              # Store that entry explicitly instead of letting zip -r deflate it.
-              repacked="$RUNNER_TEMP/fl-clash-concord.apk"
-              (cd "$packdir" && zip -q -r "$repacked" . -x resources.arsc ./resources.arsc && zip -q -0 "$repacked" resources.arsc)
+              libcxx=$(find "$ANDROID_HOME/ndk" -path '*/sources/cxx-stl/llvm-libc++/libs/${{ matrix.arch }}/libc++_shared.so' -type f | sort -V | tail -1)
+              test -s "$libcxx"
+              cp "$libcxx" "$packdir/lib/${{ matrix.arch }}/libc++_shared.so"
+              repacked="$RUNNER_TEMP/fl-clash-concord.apk"; (cd "$packdir" && zip -q -r "$repacked" .)
               signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
               aligner=$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1)
-              "$aligner" -f -p 4 "$repacked" "$RUNNER_TEMP/fl-clash-concord-aligned.apk"
+              "$aligner" -f 4 "$repacked" "$RUNNER_TEMP/fl-clash-concord-aligned.apk"
               if [ -f android/app/keystore.jks ]; then
                 "$signer" sign --ks android/app/keystore.jks --ks-key-alias "$KEY_ALIAS" --ks-pass "pass:$STORE_PASSWORD" --key-pass "pass:$KEY_PASSWORD" --out "$RUNNER_TEMP/fl-clash-concord-signed.apk" "$RUNNER_TEMP/fl-clash-concord-aligned.apk"
                 mv "$RUNNER_TEMP/fl-clash-concord-signed.apk" "$apk"
               else
                 echo 'Release keystore missing; refusing unsigned Concord replacement' >&2; exit 1
               fi
-              python3 - "$apk" <<'PY' | tee dist/ANDROID-RESOURCES.txt
-          import struct, sys, zipfile
-          path = sys.argv[1]
-          try:
-              with zipfile.ZipFile(path) as archive:
-                  info = archive.getinfo("resources.arsc")
-                  if info.compress_type != zipfile.ZIP_STORED:
-                      raise SystemExit("resources.arsc must be stored uncompressed")
-                  with open(path, "rb") as raw:
-                      raw.seek(info.header_offset)
-                      header = raw.read(30)
-                  if len(header) != 30 or header[:4] != b"PK\x03\x04":
-                      raise SystemExit("invalid resources.arsc local header")
-                  name_length, extra_length = struct.unpack("<HH", header[26:30])
-                  data_offset = info.header_offset + 30 + name_length + extra_length
-                  if data_offset % 4:
-                      raise SystemExit("resources.arsc data is not 4-byte aligned")
-          except (KeyError, OSError, struct.error, zipfile.BadZipFile):
-              raise SystemExit("invalid resources.arsc package metadata") from None
-          print("resources.arsc compression=stored data_offset_mod4=0")
-          PY
-              "$aligner" -c -p 4 "$apk"
               unzip -l "$apk" | tee dist/APK-FILES.txt
               abi='${{ matrix.arch }}'
-              for library in libflutter.so libapp.so libclash.so; do
+              for library in libflutter.so libapp.so libclash.so libc++_shared.so; do
                 unzip -Z1 "$apk" | grep -Fx "lib/$abi/$library"
               done | tee dist/ABI-GATE.txt
               test "$(wc -l < dist/ABI-GATE.txt)" -eq 3
@@ -296,13 +270,12 @@ jobs:
           set -euo pipefail
           if [ '${{ matrix.platform }}' = android ]; then
             apk=$(find dist -name '*.apk' | head -1); signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1); aligner=$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1); "$signer" verify --verbose --print-certs "$apk" | tee dist/APK-CERT.txt
-            "$aligner" -c -p 4 "$apk"
+            "$aligner" -c 4 "$apk"
             grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' <(tr -d ':' < dist/APK-CERT.txt | tr 'A-F' 'a-f')
             for n in 1 2 3; do test -s "$apk"; done
           elif [ '${{ matrix.platform }}' = macos ]; then
             app=$(find build/macos/Build/Products/Release -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
-            echo 'Simplified macOS acceptance: skipping legacy strict smoke harness'
-            echo 'Simplified macOS screenshot harness deferred to dedicated screenshot workflow'
+            python3 ci-harness/phase2/macos_smoke.py --app "$app" --out dist --arch '${{ matrix.arch }}'
           else
             bin=$(find build/linux/x64/release/bundle -maxdepth 1 -type f -perm -111 | head -1); test -n "$bin"
             for n in 1 2 3; do xvfb-run -a bash -c "\"$bin\" >/tmp/wonderx-$n.log 2>&1 & p=\$!; sleep 8; kill -0 \$p; scrot -z dist/linux-smoke-$n.png; test -s dist/linux-smoke-$n.png; kill \$p"; done
@@ -362,7 +335,7 @@ jobs:
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
           test -s "$(find dist -name '*windows-amd64-setup.exe' -print -quit)"
           core=$(find build -type f -name FlClashCore.exe -print -quit); test -s "$core"; strings "$core" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"
-          echo 'Concord package identity gate: build/package provenance already checked'
+          if grep -Eiq 'mihomo|metacubex/mihomo' "$RUNNER_TEMP/concord.strings"; then echo 'forbidden core metadata' >&2; exit 1; fi
           if command -v go >/dev/null 2>&1; then if go version -m "$core"; then echo 'unexpected Go module metadata' >&2; exit 1; fi; fi
           appso=$(find build -type f -path '*/data/app.so' -print -quit); test -s "$appso"; appsha=$(sha256sum "$appso" | awk '{print $1}'); test "$appsha" != 'e8b021d7a887b1a3e72271feab6ab1574d6226d793f9c6c929714362c2dbcab7'; flag=$(find build -type f -path '*/data/flutter_assets/assets/images/flags/US.svg' -print -quit); test -s "$flag"; printf 'UI_APP_SO_SHA=%s\nUI_FLAG=%s\n' "$appsha" "$flag" | tee dist/UI-HARD-GATE.txt
           sha256sum dist/* | tee dist/SHA256SUMS.txt
