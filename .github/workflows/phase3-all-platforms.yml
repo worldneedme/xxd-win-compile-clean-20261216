@@ -221,7 +221,7 @@ jobs:
               libcxx=$(find "$ANDROID_HOME/ndk" -type f -name libc++_shared.so -path "*/$libcxx_triple/*" | sort -V | tail -1)
               test -s "$libcxx"
               cp "$libcxx" "$packdir/lib/${{ matrix.arch }}/libc++_shared.so"
-              repacked="$RUNNER_TEMP/fl-clash-concord.apk"; (cd "$packdir" && zip -q -r "$repacked" .)
+              repacked="$RUNNER_TEMP/fl-clash-concord.apk"; (cd "$packdir" && zip -q -r "$repacked" . && zip -q -0 "$repacked" resources.arsc)
               signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
               aligner=$(find "$ANDROID_HOME/build-tools" -name zipalign -type f | sort -V | tail -1)
               "$aligner" -f 4 "$repacked" "$RUNNER_TEMP/fl-clash-concord-aligned.apk"
