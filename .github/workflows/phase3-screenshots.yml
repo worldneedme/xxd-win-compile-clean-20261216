@@ -94,10 +94,12 @@ jobs:
               # Windows.  Fill through the native clipboard, submit by both
               # button and Enter, then explicitly dismiss any leftover modal.
               import pyperclip
+              if not url: raise RuntimeError('subscription secret missing')
               pyautogui.click(600,190); time.sleep(2)
-              pyautogui.click(650,375); pyautogui.hotkey('ctrl','a')
+              pyautogui.click(770,375); pyautogui.hotkey('ctrl','a')
               pyperclip.copy(url); pyautogui.hotkey('ctrl','v'); time.sleep(1)
-              pyautogui.click(725,492); time.sleep(2); pyautogui.press('enter'); time.sleep(30)
+              pyautogui.press('tab'); pyautogui.press('enter'); time.sleep(3)
+              pyautogui.click(725,492); time.sleep(2); pyautogui.press('enter'); time.sleep(35)
               for _ in range(3): pyautogui.press('escape'); time.sleep(.5)
               pyautogui.click(1050,120); time.sleep(3)
           def capture_theme(name, dark):
@@ -195,6 +197,7 @@ jobs:
           osascript -e 'tell application "System Events" to set frontmost of process "V1" to true' 2>/dev/null || true
           osascript -e 'tell application "System Events" to tell process "V1" to perform action "AXRaise" of window 1' 2>/dev/null || true
           osascript -e 'tell application "WONDERX-V1" to activate' 2>/dev/null || osascript -e 'tell application "FlClash" to activate' 2>/dev/null || true
+          osascript -e 'tell application "System Events" to set frontmost of process "WONDERX-V1" to true' 2>/dev/null || true
           sleep 3; python3 - <<'PY'
           import pyautogui,time
           pyautogui.click(858,720); time.sleep(3)
