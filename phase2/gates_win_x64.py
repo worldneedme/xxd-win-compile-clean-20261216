@@ -488,6 +488,12 @@ def dismiss_external_ok_dialog():
     if len(candidates) != 1:
         return False
     try:
+        try:
+            candidates[0].click_input()
+            time.sleep(1)
+            return True
+        except Exception:
+            pass
         rect = candidates[0].rectangle()
         pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
     except Exception:
