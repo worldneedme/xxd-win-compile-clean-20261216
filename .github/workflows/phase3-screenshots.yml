@@ -230,6 +230,15 @@ jobs:
           fi
           adb shell monkey -p com.follow.clash -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || true
           sleep 8
+          focus=$(adb shell dumpsys window windows | grep -E 'mCurrentFocus|mFocusedApp' || true)
+          if ! printf '%s\n' "$focus" | grep -q 'com\.follow\.clash'; then
+            echo 'Android app did not remain foreground before screenshot flow'
+            echo '--- focus ---'; printf '%s\n' "$focus"
+            echo '--- exit-info ---'; adb shell dumpsys activity exit-info com.follow.clash || true
+            echo '--- activity-manager ---'; adb shell dumpsys activity activities | tail -160 || true
+            echo '--- logcat all ---'; adb shell logcat -b all -d -t 600 || true
+            exit 1
+          fi
           adb exec-out screencap -p > "screenshots/Android-x86_64/startup.png"
           adb shell input tap 540 1400; sleep 2
           adb shell input tap 540 1850; sleep 2
