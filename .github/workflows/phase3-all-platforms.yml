@@ -96,6 +96,9 @@ jobs:
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
           git -C concord checkout -q --detach FETCH_HEAD
           echo ASSEMBLE_AFTER_CONCORD_FETCH
+          # 0.9.7 removed the obsolete `reuse` argument from group URL tests.
+          # Keep the r2 compatibility behavior while adapting only this call site.
+          find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
           perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh
           bash tools/concord-v1/legacy/native.sh concord
           echo ASSEMBLE_AFTER_OVERLAYS
@@ -350,6 +353,7 @@ jobs:
           echo WIN64_AFTER_BUMP
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
+          find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
           bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/install_legacy_win.py
           python tools/phase3/rpc_audit.py
@@ -410,6 +414,7 @@ jobs:
           python tools/phase3/bump_version.py
           echo WINARM_AFTER_BUMP
           git init -q concord; git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
+          find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
           bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/patch_concord.py
           echo WINARM_AFTER_PATCH
