@@ -450,10 +450,17 @@ def subscription_diagnostic(n):
 
 def click_ui_label(label, pattern, timeout):
     """Prefer app-owned UIA semantics, with OCR only as a hosted fallback."""
+    # A Windows hosted runner may show one unrelated OK dialog just after the
+    # app window is created.  Clear only that unique foreign dialog before
+    # trying to focus the app-owned control; never treat it as a pass.
+    for _ in range(2):
+        dismiss_external_ok_dialog()
+        time.sleep(.25)
     try:
-        click_accessible(label, timeout=min(5, timeout))
+        click_accessible(label, timeout=timeout)
         return "uia"
     except Exception:
+        dismiss_external_ok_dialog()
         click_text(pattern, timeout=timeout)
         return "ocr"
 
@@ -502,12 +509,12 @@ def open_profiles_page(method, stage):
         # A modal can intercept a physically successful UIA click. Dismiss it
         # only when exactly one eligible app-owned OK modal exists, then retry
         # UIA and still require the content header. Otherwise retain OCR fallback.
-        if dismiss_owned_ok_dialog():
+        if dismiss_external_ok_dialog() or dismiss_owned_ok_dialog():
             stage("profiles-owned-modal-retry")
             method += "+owned-modal-page-retry"
             # Once a modal was dismissed, retry UIA only. click_ui_label
             # could silently fall back to OCR and obscure which path ran.
-            click_accessible("Profiles", timeout=15)
+            click_accessible("Profiles", timeout=20)
             page_bounds = wait_for_content_page("Profiles", timeout=12)
         else:
             stage("profiles-ocr-retry")
@@ -546,31 +553,18 @@ def ui_import_subscription(n):
     pyautogui.hotkey("ctrl", "a")
     pyautogui.hotkey("ctrl", "v")
     time.sleep(.5)
-    # The dialog's OCR label is left-aligned; focus the editable portion of
-    # the same row before pasting, rather than the label itself.
-    for s, x, y, w, h in ocr():
-        if s in {"link", "url", "链接", "订阅链接"} and 300 <= y <= 430:
-            sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-            pyautogui.click(round((x + max(w + 180, 220)) * pw / sw), round((y + h // 2) * ph / sh))
-            break
-    else:
-        # Stable fallback for the fixed 1024x768 hosted dialog template:
-        # click the editable center of the Link row, not its label.
-        sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-        pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
-    sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-    pyautogui.click(round(620 * pw / sw), round(362 * ph / sh))
+    # Prefer an app-owned Edit control if Flutter exposes one.  Otherwise use
+    # the actual Submit button bounds to derive the text row; fixed screen
+    # coordinates drift on Windows ARM/DPI and were leaving the dialog empty.
     filled = False
     try:
         for win in owned_windows():
             for edit in win.descendants(control_type="Edit"):
                 try:
                     # Flutter's text controller receives individual key events
-                    # reliably; UIA/clipboard injection may only change the
-                    # rendered value without committing the controller.
                     edit.click_input()
                     pyautogui.hotkey("ctrl", "a")
-                    pyautogui.write(URL, interval=0.001)
+                    pyautogui.hotkey("ctrl", "v")
                     filled = True
                     break
                 except Exception:
@@ -579,10 +573,25 @@ def ui_import_subscription(n):
     except Exception:
         pass
     if not filled:
-        pyautogui.click(round(520 * pw / sw), round(362 * ph / sh))
-        time.sleep(.8)
+        submit = None
+        for win in owned_windows():
+            try:
+                for control in win.descendants():
+                    if (control.window_text() or "").strip().lower() in {"submit", "confirm", "import", "确定", "导入"} and control.is_visible():
+                        submit = control.rectangle()
+                        break
+            except Exception:
+                pass
+            if submit:
+                break
+        if submit:
+            pyautogui.click((submit.left + submit.right) // 2, max(0, submit.top - 115))
+        else:
+            # Last-resort tab navigation stays inside the app-owned modal.
+            pyautogui.press("tab", presses=2, interval=0.15)
+        time.sleep(.5)
         pyautogui.hotkey("ctrl", "a")
-        pyautogui.write(URL, interval=0.001)
+        pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     stage("submit")
     click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
