@@ -200,7 +200,7 @@ jobs:
           adb shell input keyevent HOME
           adb shell am force-stop com.follow.clash
           adb shell logcat -c
-          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity
+          adb shell am start -S -W -n com.follow.clash/com.follow.clash.MainActivity
           for n in $(seq 1 20); do
             pid=$(adb shell pidof com.follow.clash | tr -d '\r' || true)
             resumed=$(adb shell dumpsys activity activities | grep -E 'mControlTarget=.*com\.follow\.clash/com\.follow\.clash\.MainActivity' || true)
@@ -216,7 +216,7 @@ jobs:
           sleep 8
           adb exec-out screencap -p > "screenshots/Android-x86_64/startup.png"
           adb shell input tap 540 1400; sleep 2
-          adb shell input tap 540 2260; sleep 2
+          adb shell input tap 540 1850; sleep 2
           adb shell input tap 540 520; sleep 2
           adb shell input tap 540 820; sleep 2
           adb shell input tap 540 650
