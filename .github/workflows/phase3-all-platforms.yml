@@ -88,10 +88,12 @@ jobs:
           echo ASSEMBLE_AFTER_UI_ARCHIVE
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1/legacy/mod.rs tools/concord-v1/legacy/pipe.rs | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" windows/packaging/exe/inno_setup.iss | tar xf -
           # The legacy bridge is part of the private source branch now.  Keep
           # the historical protocol assets above, but always take the bridge
           # implementation from the exact 0.9.7 source SHA being built.
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1/legacy/mod.rs tools/concord-v1/legacy/pipe.rs | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" windows/packaging/exe/inno_setup.iss | tar xf -
           echo ASSEMBLE_AFTER_LEGACY_ARCHIVE
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           echo ASSEMBLE_AFTER_TOOLS_ARCHIVE
@@ -421,6 +423,7 @@ jobs:
           git checkout -q --detach "$BASE_SHA"
           echo WINARM_AFTER_CHECKOUT
           git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" windows/packaging/exe/inno_setup.iss | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           echo WINARM_AFTER_ARCHIVES
@@ -458,8 +461,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: x64, runner: windows-latest, artifact: phase3-concord-windows-amd64, setup_glob: '*windows-amd64-setup.exe'}
-          - {arch: arm64, runner: windows-11-arm, artifact: phase3-concord-windows-arm64, setup_glob: '*windows-arm64-setup.exe'}
+          - {arch: x64, runner: windows-latest, artifact: phase3-concord-windows-amd64, previous_artifact: phase3-concord-windows-amd64, setup_glob: '*windows-amd64-setup.exe'}
+          - {arch: arm64, runner: windows-11-arm, artifact: phase3-concord-windows-arm64, previous_artifact: phase3-concord-windows-arm64, setup_glob: '*windows-arm64-setup.exe'}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 180
     environment: v1-public-encrypted-build
@@ -470,22 +473,20 @@ jobs:
           github-token: ${{ github.token }}
           name: ${{ matrix.artifact }}
           path: build
-      - name: Install previous x64 release before overwrite
-        if: ${{ matrix.arch == 'x64' }}
+      - name: Download previous release before overwrite
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
           run-id: 50776585398
-          name: phase3-concord-windows-amd64
+          name: ${{ matrix.previous_artifact }}
           path: previous
-      - name: Install previous x64 package before overwrite
-        if: ${{ matrix.arch == 'x64' }}
+      - name: Install previous package before overwrite
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $old = Get-ChildItem previous -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
-          if (-not $old) { throw 'previous 0.9.6 setup artifact missing' }
+          $old = Get-ChildItem previous -Filter '${{ matrix.setup_glob }}' | Select-Object -First 1
+          if (-not $old) { throw 'previous release setup artifact missing' }
           Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Install Windows smoke tooling
         shell: pwsh
