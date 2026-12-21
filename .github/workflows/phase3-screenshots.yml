@@ -68,8 +68,8 @@ jobs:
           # Fixed dashboard coordinates at the hosted 1280x800 desktop.
           def import_subscription():
               pyautogui.click(600,190); time.sleep(1)
-              pyautogui.click(650,375); pyautogui.write(url,interval=0.001); time.sleep(.5)
-              pyautogui.click(780,505); time.sleep(20)
+              pyautogui.click(650,375); pyautogui.hotkey('ctrl','a'); pyautogui.write(url,interval=0.001); time.sleep(.5)
+              pyautogui.click(725,492); pyautogui.press('enter'); time.sleep(25)
           def capture_theme(name, dark):
               import subprocess
               value='0' if dark else '1'
@@ -138,7 +138,7 @@ jobs:
           url=os.environ['SUBSCRIPTION_URL']
           def shot(n): time.sleep(3); subprocess.run(['screencapture','-x','-m',str(out/(n+'.png'))],check=True)
           def import_subscription():
-              pyautogui.click(475,190); time.sleep(1); pyautogui.click(650,375); pyautogui.write(url,interval=.001); pyautogui.click(780,505); time.sleep(20)
+              pyautogui.click(475,190); time.sleep(1); pyautogui.click(650,375); pyautogui.hotkey('ctrl','a'); pyautogui.write(url,interval=.001); pyautogui.click(775,505); pyautogui.press('enter'); time.sleep(25)
           def state(theme):
               subprocess.run(['osascript','-e',f'tell application "System Events" to tell appearance preferences to set dark mode to {str(theme=="dark").lower()}'],check=False); time.sleep(2)
               shot(theme+'-idle'); pyautogui.click(930,260); time.sleep(12); shot(theme+'-running')
