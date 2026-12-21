@@ -97,7 +97,6 @@ jobs:
           git -C concord checkout -q --detach FETCH_HEAD
           echo ASSEMBLE_AFTER_CONCORD_FETCH
           perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh
-          bash tools/concord-v1/apply-v1-win11-overlays.sh concord
           bash tools/concord-v1/legacy/native.sh concord
           echo ASSEMBLE_AFTER_OVERLAYS
           python3 tools/phase3/patch_concord.py --android
@@ -351,7 +350,7 @@ jobs:
           echo WIN64_AFTER_BUMP
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
-          perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh; bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
+          bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/install_legacy_win.py
           python tools/phase3/rpc_audit.py
           python tools/phase3/patch_concord.py
@@ -411,7 +410,7 @@ jobs:
           python tools/phase3/bump_version.py
           echo WINARM_AFTER_BUMP
           git init -q concord; git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
-          perl -pi -e 's/1a5fa60285bc2a864a5cd539c55a81f13b31eba0/75f4014f32e149732979cf167485820199263400/g' tools/concord-v1/apply-v1-win11-overlays.sh; bash tools/concord-v1/apply-v1-win11-overlays.sh concord; bash tools/concord-v1/legacy/native.sh concord
+          bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/patch_concord.py
           echo WINARM_AFTER_PATCH
           printf '\nset(CMAKE_SYSTEM_PROCESSOR ARM64)\nset(OPENSSL_NO_ASM ON CACHE BOOL "" FORCE)\n' >> concord/cmake/boring-arm64-windows.cmake
