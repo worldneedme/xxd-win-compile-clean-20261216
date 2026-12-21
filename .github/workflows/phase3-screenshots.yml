@@ -194,7 +194,7 @@ jobs:
           PY
           adb shell settings put system screen_off_timeout 600000
           apk=$(find build -name '*.apk' | head -1); test -n "$apk"
-          if ! adb install -r "$apk"; then
+          if ! adb install --no-streaming -r "$apk"; then
             remote_apk='/data/local/tmp/fl-clash-screenshot.apk'
             adb push "$apk" "$remote_apk"
             adb shell pm install -r "$remote_apk"
