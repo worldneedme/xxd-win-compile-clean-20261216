@@ -217,7 +217,7 @@ jobs:
               # explicitly before re-signing.
               packdir="$RUNNER_TEMP/apk-repack"; mkdir -p "$packdir"; unzip -q -o "$apk" -d "$packdir"
               cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libclash.so"
-              libcxx=$(find "$ANDROID_HOME/ndk" -path '*/sources/cxx-stl/llvm-libc++/libs/${{ matrix.arch }}/libc++_shared.so' -type f | sort -V | tail -1)
+              libcxx=$(find "$ANDROID_HOME/ndk" -type f -name libc++_shared.so -path '*/${{ matrix.arch }}/*' | sort -V | tail -1)
               test -s "$libcxx"
               cp "$libcxx" "$packdir/lib/${{ matrix.arch }}/libc++_shared.so"
               repacked="$RUNNER_TEMP/fl-clash-concord.apk"; (cd "$packdir" && zip -q -r "$repacked" .)
@@ -237,8 +237,21 @@ jobs:
               done | tee dist/ABI-GATE.txt
               test "$(wc -l < dist/ABI-GATE.txt)" -eq 4
               grep -m1 '^package:' dist/ANDROID-BADGING.txt || true
-          expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); expected_sha=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}'); printf 'Concord expected build-id=%s sha256=%s\n' "${expected_id:-none}" "$expected_sha" | tee dist/CONCORD-EXPECTED.txt; found=''; while IFS= read -r so; do unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"; got_id=$(readelf -n "$RUNNER_TEMP/native.so" 2>/dev/null | awk '/Build ID/ {print $3; exit}'); got_sha=$(sha256sum "$RUNNER_TEMP/native.so" | awk '{print $1}'); printf '%s build-id=%s sha256=%s\n' "$so" "${got_id:-none}" "$got_sha" | tee -a dist/CONCORD-CANDIDATES.txt; if { [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; } || [ "$got_sha" = "$expected_sha" ]; then found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break; fi; done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
-              test -n "$found"; printf 'Concord native ABI entry: %s\n' "$found" | tee dist/CONCORD-NATIVE.txt
+              expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}')
+              expected_sha=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}')
+              printf 'Concord expected build-id=%s sha256=%s\n' "${expected_id:-none}" "$expected_sha" | tee dist/CONCORD-EXPECTED.txt
+              found=''
+              while IFS= read -r so; do
+                unzip -p "$apk" "$so" > "$RUNNER_TEMP/native.so"
+                got_id=$(readelf -n "$RUNNER_TEMP/native.so" 2>/dev/null | awk '/Build ID/ {print $3; exit}')
+                got_sha=$(sha256sum "$RUNNER_TEMP/native.so" | awk '{print $1}')
+                printf '%s build-id=%s sha256=%s\n' "$so" "${got_id:-none}" "$got_sha" | tee -a dist/CONCORD-CANDIDATES.txt
+                if { [ -n "$expected_id" ] && [ "$got_id" = "$expected_id" ]; } || [ "$got_sha" = "$expected_sha" ]; then
+                  found="$so"; cp "$RUNNER_TEMP/native.so" dist/libconcord.so; break
+                fi
+              done < <(unzip -Z1 "$apk" | grep -E '^lib/${{ matrix.arch }}/.*\.so$')
+              test -n "$found"
+              printf 'Concord native ABI entry: %s\n' "$found" | tee dist/CONCORD-NATIVE.txt
               cp "$apk" "dist/fl_clash-0.9.6-android-${{ matrix.arch }}.apk";;
             macos)
               flutter build macos --release
