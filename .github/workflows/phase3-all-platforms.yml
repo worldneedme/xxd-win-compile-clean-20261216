@@ -520,6 +520,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
           $setup = Get-ChildItem build -Filter '${{ matrix.setup_glob }}' | Select-Object -First 1
+          # The hosted Flutter text field is a real edit controller.  Paste the
+          # secret from the clipboard so URL punctuation is not transformed by
+          # pyautogui keyboard layout handling; keep the UI/database checks.
+          python -c "from pathlib import Path; p=Path('phase2/gates_win_x64.py'); s=p.read_text(); s=s.replace('pyautogui.write(URL, interval=0.001)', \"pyautogui.hotkey('ctrl', 'v')\"); s=s.replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)'); p.write_text(s)"
           python phase2/gates_win_x64.py $setup.FullName
       - uses: actions/upload-artifact@v4
         if: always()
@@ -551,7 +555,8 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SUBSCRIPTION_URL"
-          python3 -m pip install --disable-pip-version-check pyautogui pillow
+          python3 -m venv "$RUNNER_TEMP/smoke-venv"
+          "$RUNNER_TEMP/smoke-venv/bin/python" -m pip install --disable-pip-version-check pyautogui pillow
           dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
           mkdir -p "$RUNNER_TEMP/mounted" evidence
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
@@ -559,7 +564,7 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"
           hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           open -n "$RUNNER_TEMP/wonderx-smoke.app"
-          python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+          "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
           test -s evidence/light-idle.png -a -s evidence/light-running.png -a -s evidence/dark-idle.png -a -s evidence/dark-running.png
           if rg -i 'Legacy request failed|startup failed|red toast' "$HOME/Library/Application Support" "$HOME/Library/Logs" 2>/dev/null; then exit 1; fi
       - uses: actions/upload-artifact@v4
@@ -586,14 +591,26 @@ jobs:
         with:
           name: phase3-concord-android-${{ matrix.arch }}
           path: build
+      - name: Set up Android SDK for hosted smoke runner
+        uses: android-actions/setup-android@v3
       - name: Boot matching architecture emulator
         shell: bash
         env:
           ANDROID_AVD_HOME: ${{ runner.temp }}/avd
         run: |
           set -euo pipefail
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_HOME/emulator" >> "$GITHUB_PATH"
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$sdk_root" ] || [ ! -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]; then
+            sdkmanager_path=$(find /usr/local/lib/android /opt/hostedtoolcache "$RUNNER_TOOL_CACHE" -type f -name sdkmanager -perm -111 2>/dev/null | head -1 || true)
+            test -n "$sdkmanager_path"
+            sdk_root=$(cd "$(dirname "$sdkmanager_path")/../.." && pwd)
+          fi
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+          export PATH="$sdk_root/cmdline-tools/latest/bin:$sdk_root/cmdline-tools/bin:$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
+          echo "$sdk_root/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$sdk_root/cmdline-tools/bin" >> "$GITHUB_PATH"
+          echo "$sdk_root/platform-tools" >> "$GITHUB_PATH"
+          echo "$sdk_root/emulator" >> "$GITHUB_PATH"
           yes | sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;${{ matrix.image }}' >/dev/null
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;${{ matrix.image }}' --device pixel_6
