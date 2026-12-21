@@ -11,7 +11,7 @@ on:
 permissions: {contents: read}
 env:
   FLUTTER_VERSION: '3.50.1'
-  SOURCE_REF: ${{ inputs.source_ref || 'hark/v1-096-ui-delta-20261218' }}
+  SOURCE_REF: ${{ inputs.source_ref || '10b032cebe637dad76c748761fb3b3b03db9ac7e' }}
   CONCORD_SHA: 75f4014f32e149732979cf167485820199263400
   BASE_SHA: ffec41127ea4e73566417a64aaa202d45935b17f
   BUILD_PLATFORMS: ${{ inputs.platforms || 'all' }}
