@@ -359,6 +359,9 @@ jobs:
           find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
           bash tools/concord-v1/legacy/native.sh concord
           python tools/phase3/install_legacy_win.py
+          # 0.9.7 exposes ControlService as a trait; invoke its methods on
+          # Control instead of using the removed trait-associated syntax.
+          perl -0pi -e 's/ControlService::\$method\(c,from_value\(\$args\)/c.\$method(from_value(\$args)/g' concord/bins/desktop/src/legacy/mod.rs
           python tools/phase3/rpc_audit.py
           python tools/phase3/patch_concord.py
           find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
