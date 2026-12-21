@@ -501,8 +501,12 @@ jobs:
           $setup = Get-ChildItem build -Filter '${{ matrix.setup_glob }}' | Select-Object -First 1
           if (-not $setup) { throw 'new setup.exe missing' }
           Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
-          $link = Join-Path ([Environment]::GetFolderPath('Desktop')) 'WONDERX V1.lnk'
-          if (-not (Test-Path $link)) { throw 'desktop shortcut missing after one overwrite install' }
+          $desktopCandidates = @(
+            (Join-Path ([Environment]::GetFolderPath('Desktop')) 'WONDERX V1.lnk'),
+            (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'WONDERX V1.lnk')
+          )
+          $link = $desktopCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $link) { throw 'desktop shortcut missing after one overwrite install' }
           $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
           if (-not (Test-Path $shortcut.TargetPath)) { throw 'desktop shortcut target missing' }
           if (-not $shortcut.TargetPath.ToLower().Contains('wonderx')) { throw 'shortcut target is not the V1 executable' }
