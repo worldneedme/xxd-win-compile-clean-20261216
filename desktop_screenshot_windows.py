@@ -1,4 +1,4 @@
-import json, os, sqlite3, subprocess, time, urllib.request
+import ctypes, json, os, sqlite3, subprocess, time, urllib.request
 from pathlib import Path
 from PIL import Image
 import pyautogui, win32con, win32gui, win32ui
@@ -33,10 +33,10 @@ def hwnd():
 def shot(h,name):
     l,t,r,b=win32gui.GetWindowRect(h); w=max(1,r-l); ht=max(1,b-t); dc=win32gui.GetWindowDC(h); src=win32ui.CreateDCFromHandle(dc); dst=src.CreateCompatibleDC(); bmp=win32ui.CreateBitmap(); bmp.CreateCompatibleBitmap(src,w,ht); dst.SelectObject(bmp)
     try:
-        if not win32gui.PrintWindow(h,dst.GetSafeHdc(),2): raise RuntimeError("PrintWindow failed")
+        if not ctypes.windll.user32.PrintWindow(h,dst.GetSafeHdc(),2): raise RuntimeError("PrintWindow failed")
         Image.frombuffer("RGB",(w,ht),bmp.GetBitmapBits(True),"raw","BGRX",0,1).copy().save(OUT/(name+".png"))
     finally: win32gui.DeleteObject(bmp.GetHandle()); dst.DeleteDC(); src.DeleteDC(); win32gui.ReleaseDC(h,dc)
 def click(x,y): pyautogui.click(x,y); time.sleep(2)
 if not URL: raise RuntimeError("subscription secret missing")
-p=launch(); time.sleep(10); db=find_db(); seed(db); p.terminate(); stop(); p=launch(); time.sleep(12); h=hwnd(); win32gui.ShowWindow(h,win32con.SW_RESTORE); win32gui.SetWindowPos(h,win32con.HWND_TOP,0,0,1280,800,win32con.SWP_SHOWWINDOW); win32gui.SetForegroundWindow(h); time.sleep(3)
+p=launch(); time.sleep(10); db=find_db(); seed(db); p.terminate(); stop(); p=launch(); time.sleep(12); h=hwnd(); win32gui.ShowWindow(h,win32con.SW_RESTORE); win32gui.SetWindowPos(h,win32con.HWND_TOP,0,0,1280,800,win32con.SWP_SHOWWINDOW); time.sleep(3)
 click(870,250); time.sleep(15); shot(h,"light-running"); click(870,250); time.sleep(3); shot(h,"light-idle"); click(600,300); time.sleep(2); click(600,410); time.sleep(4); subprocess.run(["powershell","-NoProfile","-Command","Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' AppsUseLightTheme 0; Set-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize' SystemUsesLightTheme 0"],check=False); time.sleep(3); shot(h,"dark-idle"); click(870,250); time.sleep(15); shot(h,"dark-running"); stop()
