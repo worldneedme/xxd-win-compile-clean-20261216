@@ -1,4 +1,4 @@
-import ctypes, json, os, sqlite3, subprocess, time, urllib.request
+import ctypes, gzip, json, os, sqlite3, subprocess, time, urllib.request, zlib
 from pathlib import Path
 from PIL import Image
 import pyautogui, win32con, win32gui, win32ui
@@ -21,8 +21,13 @@ def find_db():
     if candidates: return max(candidates,key=lambda p:p.stat().st_mtime)
     raise RuntimeError("app database was not created")
 def seed(db):
-    payload=urllib.request.urlopen(urllib.request.Request(URL,headers={"User-Agent":"WONDERX-V1/0.9.7"}),timeout=30).read(); home=db.parent; pid=1900000000000000999; prof=home/"profiles"; prof.mkdir(parents=True,exist_ok=True); (prof/f"{pid}.yaml").write_bytes(payload)
-    with sqlite3.connect(str(db),timeout=20) as c: c.execute("INSERT OR REPLACE INTO profiles (id,type,label,url,extend_type,auto_update_duration_millis,auto_update,selected_map,unfold_set) VALUES (?,?,?,?,?,?,?,?,?)",(pid,"url","V1 live",URL,"standard",86400000,1,"{}","[]")); c.commit()
+    payload=urllib.request.urlopen(urllib.request.Request(URL,headers={"User-Agent":"WONDERX-V1/0.9.7"}),timeout=30).read()
+    if payload[:2]==b"\x1f\x8b": payload=gzip.decompress(payload)
+    elif payload[:2] in (b"x\x9c",b"x\xda",b"x\x01"):
+        try: payload=zlib.decompress(payload)
+        except zlib.error: pass
+    home=db.parent; pid=1900000000000000999; prof=home/"profiles"; prof.mkdir(parents=True,exist_ok=True); (prof/f"{pid}.yaml").write_bytes(payload)
+    with sqlite3.connect(str(db),timeout=20) as c: c.execute("INSERT OR REPLACE INTO profiles (id,type,label,url,extend_type,last_update_date,auto_update_duration_millis,auto_update,selected_map,unfold_set) VALUES (?,?,?,?,?,?,?,?,?,?)",(pid,"url","V1 live",URL,"standard",int(time.time()*1000),86400000,1,"{}","[]")); c.commit()
     prefs=home/"shared_preferences.json"; data={}
     if prefs.exists():
         try: data=json.loads(prefs.read_text())
