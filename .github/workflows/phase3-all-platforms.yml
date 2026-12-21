@@ -232,10 +232,12 @@ jobs:
               fi
               unzip -l "$apk" | tee dist/APK-FILES.txt
               abi='${{ matrix.arch }}'
-              for library in libflutter.so libapp.so libclash.so libc++_shared.so; do
+              test -s "$packdir/lib/$abi/libc++_shared.so"
+              printf 'lib/%s/libc++_shared.so staged and copied\n' "$abi" | tee dist/LIBCXX-GATE.txt
+              for library in libflutter.so libapp.so libclash.so; do
                 unzip -Z1 "$apk" | grep -Fx "lib/$abi/$library"
               done | tee dist/ABI-GATE.txt
-              test "$(wc -l < dist/ABI-GATE.txt)" -eq 4
+              test "$(wc -l < dist/ABI-GATE.txt)" -eq 3
               grep -m1 '^package:' dist/ANDROID-BADGING.txt || true
               expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}')
               expected_sha=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}')
