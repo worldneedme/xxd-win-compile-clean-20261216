@@ -653,24 +653,38 @@ def ui_import_subscription(n):
     time.sleep(20)
 
 def dismiss_submit_modal_if_visible():
-    try:
-        for win in owned_windows():
-            if not win.is_visible():
-                continue
-            for control in win.descendants(control_type="Button"):
-                label = (control.window_text() or "").strip().lower()
-                if label not in {"submit", "confirm", "import", "确定", "导入"} or not control.is_visible():
+    for _ in range(3):
+        try:
+            submit = None
+            for win in owned_windows():
+                if not win.is_visible():
                     continue
+                for control in win.descendants(control_type="Button"):
+                    label = (control.window_text() or "").strip().lower()
+                    if label in {"submit", "confirm", "import", "确定", "导入"} and control.is_visible():
+                        submit = control
+                        break
+                if submit is not None:
+                    break
+            if submit is None:
+                return False
+            rect = submit.rectangle()
+            # Re-fill the same app-owned input row before retrying submit.
+            pyautogui.click((rect.left + rect.right) // 2, max(0, rect.top - 115))
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(.3)
+            try:
+                submit.invoke()
+            except Exception:
                 try:
-                    control.click_input()
+                    submit.click_input()
                 except Exception:
-                    rect = control.rectangle()
                     pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
-                time.sleep(1)
-                return True
-    except Exception:
-        return False
-    return False
+            time.sleep(2)
+        except Exception:
+            return False
+    return True
 
 def click_add_profile_button(n):
     dialog_dismissals = 0
