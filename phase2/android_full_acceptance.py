@@ -160,8 +160,11 @@ def import_profile(url):
     """Use the app's Android LinkManager through ACTION_VIEW deep link."""
     dismiss_startup()
     deep_link = "clash://install-config?" + urllib.parse.urlencode({"url": url})
+    # Let Android resolve the registered clash:// handler exactly as a user
+    # deep link does. Passing the package as an extra am-start argument can
+    # keep the existing Dashboard activity while bypassing LinkManager.
     launched = adb("shell", "am", "start", "-W", "-a",
-                   "android.intent.action.VIEW", "-d", deep_link, PKG, timeout=30)
+                   "android.intent.action.VIEW", "-d", deep_link, timeout=30)
     if launched.returncode != 0:
         raise RuntimeError("deep-link am start failed")
     end = time.time() + 60
