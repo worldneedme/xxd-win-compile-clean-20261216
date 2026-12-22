@@ -1748,7 +1748,38 @@ def select_node_ui(selection, n):
         # Group whose Name contains the policy/node text, not as a Button.
         # Keep the app-owned window and uniqueness checks, but do not discard
         # that Group container with the old Button-only content filter.
-        click_owned_text(selection["group"], timeout=20, contains=True, unique=True)
+        try:
+            click_owned_text(selection["group"], timeout=20, contains=True, unique=True)
+        except RuntimeError:
+            # Flutter's current Dashboard policy card keeps the group name in
+            # its paint layer, so UIA exposes a large app-owned Group with no
+            # readable Name.  Use the stable card geometry within the owned
+            # window; node selection below remains text-based and hard-checked.
+            card = None
+            for win in owned_windows():
+                try:
+                    wr = win.rectangle()
+                    for element in [win] + list(win.descendants()):
+                        if str(element.element_info.control_type) != "Group":
+                            continue
+                        rect = element.rectangle()
+                        width = rect.right - rect.left
+                        height = rect.bottom - rect.top
+                        if (rect.left >= wr.left + (wr.right - wr.left) * .25 and
+                                rect.top >= wr.top + (wr.bottom - wr.top) * .12 and
+                                width >= (wr.right - wr.left) * .55 and
+                                120 <= height <= (wr.bottom - wr.top) * .55):
+                            card = rect
+                            break
+                    if card:
+                        break
+                except Exception:
+                    continue
+            if card is None:
+                capture_owned_ui_state(n, "group-target", {"group_target": selection["group"]})
+                raise RuntimeError("owned UI group target not found") from None
+            pyautogui.click((card.left + card.right) // 2,
+                            (card.top + card.bottom) // 2)
         time.sleep(1.5)
         click_owned_text(selection["node"], timeout=20, last=True, contains=True, unique=True)
         time.sleep(1.5)
