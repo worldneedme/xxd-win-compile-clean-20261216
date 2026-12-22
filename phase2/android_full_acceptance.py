@@ -239,21 +239,21 @@ def import_profile(url):
             adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
                 "-d", deep_link, "-n", LINK_ACT, timeout=30)
         time.sleep(1)
-    # 0.9.6's hosted x86_64 path uses the app's own Profiles -> Link flow.
-    # Keep the scheme attempt above for regression evidence, then use that
-    # proven client path when this 0.9.7 build fails to materialize a profile.
-    adb("shell", "input", "tap", "540", "2260", timeout=15); time.sleep(2)
-    adb("shell", "input", "tap", "540", "520", timeout=15); time.sleep(2)
-    adb("shell", "input", "tap", "540", "820", timeout=15); time.sleep(2)
-    adb("shell", "input", "tap", "540", "650", timeout=15)
-    adb("shell", "input", "text", url.replace("%", "%25").replace(" ", "%s"), timeout=20)
-    adb("shell", "input", "tap", "900", "1850", timeout=15)
-    time.sleep(20)
-    rows = ui()
-    if any(x["enabled"] and x["text"].strip() and x["text"].strip() not in excluded
-           and (CHINESE.search(x["text"]) or x["text"].strip() not in {"Add", "Start", "Stop"})
-           for x in rows):
-        return
+    # 0.9.6's proven hosted x86_64 path uses the app's own
+    # Profiles -> Add profile -> Link flow. Keep the scheme attempt above as
+    # regression evidence, but never treat arbitrary Dashboard text as an
+    # imported profile and never use guessed coordinates for this fallback.
+    tap_label(("配置文件", "配置", "Profiles", "Profile"), 20)
+    tap_label(("添加配置", "Add profile"), 20)
+    tap_label(("链接", "Link", "订阅", "Subscription", "Import from link", "URL"), 20)
+    input_url(url)
+    end = time.time() + 45
+    while time.time() < end:
+        rows = ui()
+        if any(CHINESE.search(x["text"]) and x["text"] not in {"配置文件", "添加配置"}
+               for x in rows):
+            return
+        time.sleep(1)
     raise RuntimeError("Android 0.9.6 fixed-link import did not create visible profile row")
 
 
