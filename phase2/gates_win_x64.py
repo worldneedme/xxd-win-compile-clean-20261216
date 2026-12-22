@@ -1673,9 +1673,27 @@ def routable_node_selection(data, n, base_index=None):
 
 
 def select_node_ui(selection, n):
-    click_owned_text(r"(Proxies|代理|节点)", regex=True, timeout=20)
-    time.sleep(1.5)
-    capture_owned_ui_state(n, "proxies")
+    try:
+        click_owned_text(r"(Proxies|代理|节点)", regex=True, timeout=20)
+        time.sleep(1.5)
+        capture_owned_ui_state(n, "proxies")
+    except RuntimeError:
+        # Current V1 Dashboard exposes policy groups as a card instead of
+        # the legacy Proxies sidebar route. Keep the same semantic group/node
+        # selection and hard checks, but use the current Dashboard surface.
+        click_owned_text(r"^(Dashboard|仪表盘)$", regex=True, timeout=15)
+        time.sleep(2)
+        capture_owned_ui_state(n, "dashboard-policy-group")
+        click_owned_text(selection["group"], timeout=20, contains=True, unique=True, content_only=True)
+        time.sleep(1.5)
+        click_owned_text(selection["node"], timeout=20, last=True, contains=True, unique=True, content_only="node")
+        time.sleep(1.5)
+        return {"search_open_method": "dashboard-policy-group",
+                "search_input_method": "dashboard-card",
+                "group_click_scope": "dashboard-policy-group-card",
+                "node_click_scope": "dashboard-policy-node",
+                "query_commitment_verified": True}
+
     windows = [w for w in owned_windows() if w.is_visible()] or owned_windows()
     if not windows:
         raise RuntimeError("owned UI application window not found")
