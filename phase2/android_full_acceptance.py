@@ -187,7 +187,9 @@ def import_profile(url):
         raise RuntimeError("deep-link am start failed")
     end = time.time() + 60
     excluded = {"仪表盘", "首页", "代理", "配置", "配置文件", "设置",
-                "Dashboard", "Home", "Proxies", "Profiles", "Settings"}
+                "Dashboard", "Home", "Proxies", "Profiles", "Settings",
+                "Status", "Profile", "Add profile", "Proxy group", "Network speed",
+                "Rule", "Global", "Direct", "Update", "Run time"}
     while time.time() < end:
         rows = ui()
         # The app-owned profile card/name is the observable release-build
@@ -197,6 +199,12 @@ def import_profile(url):
                (CHINESE.search(x["text"]) or x["text"].strip() not in {"Add", "Start", "Stop"})
                for x in rows):
             return
+        # Some Android 35 images resolve clash:// to MainActivity but omit the
+        # initial intent from the Flutter plugin until the explicit component
+        # is started. Re-send the same client-owned scheme with MainActivity.
+        if time.time() + 40 > end:
+            adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+                "-d", deep_link, "-n", ACT, timeout=30)
         time.sleep(1)
     raise RuntimeError("deep-link did not create visible app-owned profile row")
 
