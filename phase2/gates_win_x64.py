@@ -1810,6 +1810,18 @@ def select_node_ui(selection, n):
             # retain the later selected-node/204/country hard checks.
             capture_owned_ui_state(n, "dashboard-policy-node-sheet",
                                    {"node_target": selection["node"]})
+            # The selector sheet paints rows but does not expose them to UIA;
+            # give the focused sheet its fixed hosted-window row click before
+            # the keyboard fallback. Dashboard verification remains mandatory.
+            try:
+                wins = owned_windows()
+                if wins:
+                    wr = wins[0].rectangle()
+                    pyautogui.click(wr.left + int((wr.right - wr.left) * .52),
+                                    wr.top + 170 + int(selection["metadata"]["node_index"]) * 32)
+                    time.sleep(.6)
+            except Exception:
+                pass
             pyautogui.press("home")
             for _ in range(int(selection["metadata"]["node_index"])):
                 pyautogui.press("down")
