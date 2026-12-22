@@ -178,6 +178,7 @@ jobs:
               time.sleep(3)
           else: raise SystemExit('emulator boot timed out')
           PY
+          python3 -m pip install --disable-pip-version-check --no-input Pillow
           python3 phase2/android_full_acceptance.py --apk "$(find build -maxdepth 1 -name '*.apk' | head -1)" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
       - uses: actions/upload-artifact@v4
         if: always()
