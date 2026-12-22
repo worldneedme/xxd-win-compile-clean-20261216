@@ -641,8 +641,14 @@ jobs:
           test "$sdk_rc" -eq 0
           mkdir -p "$ANDROID_AVD_HOME"
           echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;${{ matrix.image }}' --device pixel_6
-          sudo chmod a+rw /dev/kvm
-          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            accel_args=(-accel on)
+          else
+            echo 'No /dev/kvm on this hosted runner; use the emulator software backend.'
+            accel_args=(-accel off)
+          fi
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 "${accel_args[@]}" >"$RUNNER_TEMP/emulator.log" 2>&1 &
           python3 - <<'PY'
           import subprocess,time
           end=time.time()+240
