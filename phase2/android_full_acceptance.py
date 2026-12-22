@@ -92,6 +92,20 @@ def logcat_meta(pids):
             "sha256":hashlib.sha256(payload).hexdigest(),
             "signature_counts":{k:text.count(v) for k,v in needles.items() if v in text}}
 
+def capture_full_crash_diagnostics(tag):
+    rows = {}
+    for name, args in {
+        "logcat-all.txt": ("logcat", "-d", "-b", "all", "-v", "threadtime"),
+        "activity-exit-info.txt": ("shell", "dumpsys", "activity", "exit-info"),
+        "activity-state.txt": ("shell", "dumpsys", "activity", "activities"),
+    }.items():
+        result = adb(*args, timeout=60)
+        path = OUT / f"{tag}-{name}"
+        path.write_bytes(result.stdout + b"\n" + result.stderr)
+        rows[name] = {"returncode": int(result.returncode), "bytes": path.stat().st_size,
+                      "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+    (OUT / f"{tag}-crash-diagnostics.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+
 def find_label(labels, timeout=20):
     end = time.time()+timeout
     while time.time() < end:
@@ -280,6 +294,7 @@ def proxy_country():
             if m: return m.group(1).upper()
         elif r.returncode == 0:
             pass
+    capture_full_crash_diagnostics("android-proxy-country-failure")
     raise RuntimeError("proxy country probe failed")
 
 def flag_codes():
