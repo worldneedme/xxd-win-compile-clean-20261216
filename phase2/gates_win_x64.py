@@ -650,8 +650,17 @@ def deep_link_import_subscription(n, exe=None):
                 if owned:
                     owned[0].set_focus()
                 if not confirmed:
-                    pyautogui.press("tab", presses=2, interval=0.2)
-                    pyautogui.press("enter")
+                    # Flutter's ARM64 hosted UI sometimes exposes the modal
+                    # as an anonymous surface, so UIA cannot name its
+                    # buttons. Traverse the app-owned confirmation focus ring
+                    # with a few deterministic patterns; never touch the
+                    # import form or navigate by coordinates.
+                    for presses in (2, 3, 4):
+                        pyautogui.press("tab", presses=presses, interval=0.15)
+                        pyautogui.press("enter")
+                        time.sleep(.4)
+                        if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                            break
                 confirmation_attempts += 1
                 if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                     break
