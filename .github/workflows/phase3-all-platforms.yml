@@ -176,7 +176,14 @@ jobs:
             for name in KEYSTORE_BASE64 KEY_ALIAS STORE_PASSWORD KEY_PASSWORD; do
               if [ -z "${!name:-}" ]; then echo "Required Android signing input is empty: $name" >&2; exit 1; fi
             done
-            if ! printf '%s' "$KEYSTORE_BASE64" | base64 --decode > android/app/keystore.jks; then
+            # Normalize secret formatting without weakening signing: accept wrapped
+            # base64, base64url alphabet, optional data prefix, and missing padding;
+            # keytool/apksigner below still must open and use the decoded keystore.
+            keystore_b64="${KEYSTORE_BASE64#data:*base64,}"
+            keystore_b64=$(printf '%s' "$keystore_b64" | tr -d '[:space:]' | tr '_-' '/+')
+            keystore_pad=$(( (4 - ${#keystore_b64} % 4) % 4 ))
+            [ "$keystore_pad" -eq 0 ] || keystore_b64="${keystore_b64}$(printf '=%.0s' $(seq 1 "$keystore_pad"))"
+            if ! printf '%s' "$keystore_b64" | base64 --decode > android/app/keystore.jks; then
               echo 'Android keystore base64 decoding failed' >&2; exit 1
             fi
             if [ ! -s android/app/keystore.jks ]; then echo 'Decoded Android keystore is empty' >&2; exit 1; fi
@@ -260,7 +267,7 @@ jobs:
               for library in libflutter.so libapp.so libclash.so libconcord.so; do
                 unzip -Z1 "$apk" | grep -Fx "lib/$abi/$library"
               done | tee dist/ABI-GATE.txt
-              test "$(wc -l < dist/ABI-GATE.txt)" -eq 3
+              test "$(wc -l < dist/ABI-GATE.txt)" -eq 4
               grep -m1 '^package:' dist/ANDROID-BADGING.txt || true
               expected_id=$(readelf -n "$WONDERX_CONCORD_BINARY" 2>/dev/null | awk '/Build ID/ {print $3; exit}')
               expected_sha=$(sha256sum "$WONDERX_CONCORD_BINARY" | awk '{print $1}')
