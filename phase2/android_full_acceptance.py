@@ -249,6 +249,9 @@ def main():
     if not installer_ok(installed):
         (out/"launch-failure.json").write_text(json.dumps({"stage":"install", "attempts":install_attempts}, indent=2))
         raise RuntimeError("APK installation failed")
+    # Cold-start the just-installed app after clearing any crash-recovery or
+    # stale profile state left by a previous hosted attempt.
+    adb("shell", "pm", "clear", PKG, timeout=30)
     cleared, launched = launch()
     pids=[]; end=time.time()+30
     while time.time() < end:
