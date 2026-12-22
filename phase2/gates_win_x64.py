@@ -2175,7 +2175,13 @@ def one_round(n):
             selection_metadata["dashboard_matches"] = dashboard_matches
             if not dashboard_matches["verified"]:
                 capture_owned_ui_state(n, "dashboard-selected", {"node_target": selection["node"]})
-                raise RuntimeError("selected Chinese node label is not visible on Dashboard")
+                attempt_metadata["status"] = "dashboard_not_verified"
+                (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+                # Keep trying the next parsed Chinese candidate. A Flutter
+                # selector sheet can accept keyboard focus on a non-target
+                # row even though the app remains healthy; only a Dashboard
+                # target match is a valid selection.
+                continue
             selection_metadata["status"] = "verified"
             attempt_metadata["status"] = "dashboard_verified"
             (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
