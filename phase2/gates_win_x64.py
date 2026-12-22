@@ -597,6 +597,18 @@ def deep_link_import_subscription(n):
             attempts.append(row)
             continue
         attempts.append(row)
+        # The supported client path intentionally asks for confirmation after
+        # app_links receives the URI.  Accept that app-owned message with one
+        # focused Enter key; never click the import form or its coordinates.
+        time.sleep(6)
+        try:
+            owned = owned_windows()
+            if owned:
+                owned[0].set_focus()
+            pyautogui.press("enter")
+            row["app_confirmation"] = "focused-enter"
+        except Exception as exc:
+            row["app_confirmation"] = type(exc).__name__
         stage("wait-for-profile")
         deadline = time.time() + 35
         while time.time() < deadline:
