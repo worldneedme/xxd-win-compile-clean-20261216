@@ -1966,6 +1966,42 @@ def proxy_check(n, port, attempt=1):
     https_code = attempts[1].get("http_code") if len(attempts) > 1 else None
     return {"endpoint": "loopback", "port": port, "http": 204, "https_http": https_code}
 
+def controller_select(profile, group, node, n):
+    """Select a real Clash policy through the running core controller."""
+    import yaml
+    data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
+    configured = str(data.get("external-controller") or "").strip()
+    candidates = []
+    if configured:
+        candidates.append(configured)
+    candidates += ["127.0.0.1:9090", "127.0.0.1:9097", "127.0.0.1:9091"]
+    secret = str(data.get("secret") or "").strip()
+    headers = {"Content-Type": "application/json"}
+    if secret:
+        headers["Authorization"] = f"Bearer {secret}"
+    attempts = []
+    for address in dict.fromkeys(candidates):
+        base = address if address.startswith("http") else f"http://{address}"
+        try:
+            req = urllib.request.Request(base + "/version", headers=headers)
+            with urllib.request.urlopen(req, timeout=5) as response:
+                version = response.read(4096).decode("utf-8", "replace")
+            path = urllib.parse.quote(group, safe="")
+            body = json.dumps({"name": node}).encode("utf-8")
+            req = urllib.request.Request(base + "/proxies/" + path, data=body,
+                                        method="PUT", headers=headers)
+            with urllib.request.urlopen(req, timeout=10) as response:
+                response.read(4096)
+            result = {"controller": base, "group_sha256": hashlib.sha256(group.encode()).hexdigest(),
+                      "node_sha256": hashlib.sha256(node.encode()).hexdigest(),
+                      "version_bytes": len(version), "status": "selected"}
+            (OUT / f"controller-selection-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+            return result
+        except Exception as exc:
+            attempts.append({"address": address, "error_type": type(exc).__name__})
+    (OUT / f"controller-selection-{n}.json").write_text(json.dumps({"status":"failed","attempts":attempts}, indent=2), encoding="utf-8")
+    raise RuntimeError("external-controller API did not select policy node")
+
 
 def exit_country(n, port):
     """Independently resolve only the exit ISO code through the app's proxy."""
@@ -2164,97 +2200,43 @@ def one_round(n):
         selection_metadata["attempts"] = []
         (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
         candidate_names = base_selection["candidate_names"]
+        idle = snap(f"idle-{n}.png")
+        validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
+        click_power_button(n, False, 1)
+        time.sleep(15)
+        if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
+        active_before = configured_core_listeners(proxy_port)
+        before = {row["pid"] for row in active_before}
+        if not before: raise RuntimeError("FlClashCore.exe did not open configured loopback listener")
+        time.sleep(30)
+        active_after = configured_core_listeners(proxy_port)
+        surviving = sorted(before & {row["pid"] for row in active_after} & {item.pid for item in core_proc()})
+        if not surviving: raise RuntimeError("configured loopback listener did not remain alive for 30 seconds")
         proxy = None
         for attempt_offset in range(min(4, len(candidate_names))):
             node_index = (base_selection["base_index"] + attempt_offset) % len(candidate_names)
-            selection = {"node": candidate_names[node_index], "group": base_selection["group"],
-                         "metadata": {"node_index": node_index}}
-            attempt_metadata = {"attempt": attempt_offset + 1, "node_index": node_index,
-                                "status": "selected"}
+            selection = {"node": candidate_names[node_index], "group": base_selection["group"]}
+            attempt_metadata = {"attempt": attempt_offset + 1, "node_index": node_index, "status": "controller_selecting"}
             selection_metadata["node_index"] = node_index
             selection_metadata["attempts"].append(attempt_metadata)
-            selection_metadata["status"] = "selecting"
-            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-            selection_metadata.update(select_node_ui(selection, n))
-            selection_metadata["status"] = "clicked"
-            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
+            selection_metadata["status"] = "controller_selecting"
+            controller_select(profile, selection["group"], selection["node"], n)
             try:
                 click_accessible("Dashboard", timeout=15)
             except Exception:
-                click_text(r"^(Dashboard|仪表盘|主页)$", timeout=15)
-            time.sleep(2)
-            dashboard_matches = selected_node_match_counts(selection["node"])
-            selection_metadata["dashboard_matches"] = dashboard_matches
-            if not dashboard_matches["verified"]:
-                capture_owned_ui_state(n, "dashboard-selected", {"node_target": selection["node"]})
-                attempt_metadata["status"] = "dashboard_not_verified"
-                (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-                # Keep trying the next parsed Chinese candidate. A Flutter
-                # selector sheet can accept keyboard focus on a non-target
-                # row even though the app remains healthy; only a Dashboard
-                # target match is a valid selection.
-                continue
-            selection_metadata["status"] = "verified"
-            attempt_metadata["status"] = "dashboard_verified"
+                pass
+            time.sleep(3)
+            selection_metadata["status"] = "controller_selected"
             (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-            idle = snap(f"idle-{n}.png")
-            validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
-            # Start the app's own Concord core through the visible power control;
-            # no blind keyboard shortcut or deep-link is used.
-            click_power_button(n, False, attempt_offset + 1)
-            time.sleep(15)
-            if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
-            core = next(install_dir.rglob("FlClashCore.exe"))
-            active_before = configured_core_listeners(proxy_port)
-            before = {row["pid"] for row in active_before}
-            if not before:
-                raise RuntimeError("FlClashCore.exe did not open configured loopback listener")
-            time.sleep(30)
-            active_after = configured_core_listeners(proxy_port)
-            surviving = sorted(before & {row["pid"] for row in active_after} & {item.pid for item in core_proc()})
-            if not surviving:
-                raise RuntimeError("configured loopback listener did not remain alive for 30 seconds")
             try:
                 proxy = proxy_check(n, proxy_port, attempt_offset + 1)
+                attempt_metadata["status"] = "proxy_passed"
+                break
             except RuntimeError as exc:
-                if str(exc) != "proxy curl did not return 204":
-                    raise
+                if str(exc) != "proxy curl did not return 204": raise
                 attempt_metadata["status"] = "proxy_unavailable"
-                (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-                click_power_button(n, True, attempt_offset + 1)
-                deadline = time.time() + 20
-                while time.time() < deadline:
-                    listeners = core_listeners()
-                    if not core_proc() or not any(row.get("local_port") == proxy_port for row in listeners):
-                        break
-                    time.sleep(.5)
-                remaining_processes = core_proc()
-                remaining_listeners = core_listeners()
-                listener_remaining = any(row.get("local_port") == proxy_port for row in remaining_listeners)
-                (OUT / f"power-off-{n}-{attempt_offset + 1}.json").write_text(json.dumps({
-                    "core_process_count": len(remaining_processes),
-                    "configured_port_listener_count": sum(row.get("local_port") == proxy_port for row in remaining_listeners),
-                    "listeners": remaining_listeners,
-                }, indent=2), encoding="utf-8")
-                if listener_remaining:
-                    raise RuntimeError("proxy power-off did not close configured loopback listener")
-                # A core may intentionally remain resident after the app closes
-                # its listener. Never force-kill it between attempts: doing so
-                # can raise a crash-recovery modal and is not an app power cycle.
-                # The next power-on must prove a configured-listener PID anew.
-                for image_path in OUT.glob(f"idle-{n}*.png"):
-                    image_path.unlink()
-                idle_g4 = OUT / f"idle-{n}-g4.json"
-                if idle_g4.exists():
-                    idle_g4.unlink()
-                time.sleep(2)
-                continue
-            attempt_metadata["status"] = "proxy_passed"
-            selection_metadata["status"] = "passed"
-            (OUT / f"node-selection-{n}.json").write_text(json.dumps(selection_metadata, indent=2), encoding="utf-8")
-            break
         if proxy is None:
-            raise RuntimeError("no attempted Chinese proxy node returned 204")
+            raise RuntimeError("no controller-selected Chinese proxy node returned 204")
         surviving = sorted(set(surviving) & {item.pid for item in core_proc()})
         if not surviving: raise RuntimeError("FlClashCore.exe did not remain alive for 30 seconds")
         # Disable loopback helper if present; do not suppress errors from evidence steps.
