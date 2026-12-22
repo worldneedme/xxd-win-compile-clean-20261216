@@ -630,6 +630,14 @@ def deep_link_import_subscription(n, exe=None):
     registered = [row["scheme"] for row in scheme_check() if row.get("registered") and row.get("has_url_protocol")]
     if not registered:
         raise RuntimeError("no registered profile URL scheme")
+    # The Windows package can leave either the renamed V1 shell or the
+    # upstream FlClash shell alive after overwrite installation.  ShellExecute
+    # forwards a URL to that existing single instance and app_links never sees
+    # a cold-start argv.  Clear both shell names before the supported URL path.
+    def kill_app_shells():
+        for image in ("WONDERX-V1.exe", "FlClash.exe"):
+            subprocess.run(["taskkill", "/IM", image, "/F"],
+                           capture_output=True, check=False)
     query = urllib.parse.urlencode({"url": URL})
     stage("dispatch")
     attempts = []
@@ -637,9 +645,12 @@ def deep_link_import_subscription(n, exe=None):
     # single-instance lock.  Dispatching while the UI is already running starts
     # a second process that exits before app_links can receive argv.  Launch the
     # URI as the first process so the client's own initial-link path handles it.
-    subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
+    kill_app_shells()
     time.sleep(2)
-    for scheme in registered:
+    # `clash` is the V1 primary scheme. Other registered aliases are useful
+    # diagnostics, but dispatching them sequentially can create competing
+    # single-instance handoffs before the first import has settled.
+    for scheme in [s for s in ("clash", *registered) if s in registered][:1]:
         deep_link = f"{scheme}://install-config?{query}"
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
         try:
@@ -700,7 +711,7 @@ def deep_link_import_subscription(n, exe=None):
                 }, indent=2), encoding="utf-8")
                 return
             time.sleep(.5)
-        subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
+        kill_app_shells()
         time.sleep(2)
         # Some hosted Windows images hand the first cold-start URI to the
         # registration but terminate the Flutter shell before app_links has
