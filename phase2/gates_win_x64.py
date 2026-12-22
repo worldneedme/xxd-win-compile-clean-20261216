@@ -621,7 +621,7 @@ def ui_import_subscription(n):
         raise RuntimeError("owned UI submit target not found")
     pyautogui.click(
         (submit_rect.left + submit_rect.right) // 2,
-        max(0, submit_rect.top - 115),
+        max(0, submit_rect.top - 65),
     )
     pyautogui.hotkey("ctrl", "a")
     pyautogui.hotkey("ctrl", "v")
