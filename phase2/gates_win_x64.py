@@ -1709,9 +1709,13 @@ def select_node_ui(selection, n):
         click_owned_text(r"^(Dashboard|仪表盘)$", regex=True, timeout=15)
         time.sleep(2)
         capture_owned_ui_state(n, "dashboard-policy-group")
-        click_owned_text(selection["group"], timeout=20, contains=True, unique=True, content_only=True)
+        # Current Flutter Windows semantics expose the Dashboard card as a
+        # Group whose Name contains the policy/node text, not as a Button.
+        # Keep the app-owned window and uniqueness checks, but do not discard
+        # that Group container with the old Button-only content filter.
+        click_owned_text(selection["group"], timeout=20, contains=True, unique=True)
         time.sleep(1.5)
-        click_owned_text(selection["node"], timeout=20, last=True, contains=True, unique=True, content_only="node")
+        click_owned_text(selection["node"], timeout=20, last=True, contains=True, unique=True)
         time.sleep(1.5)
         return {"search_open_method": "dashboard-policy-group",
                 "search_input_method": "dashboard-card",
@@ -1752,7 +1756,7 @@ def select_node_ui(selection, n):
         node_scope = "unique-visible-filtered-node-card"
     else:
         try:
-            click_owned_text(selection["group"], timeout=15, contains=True, unique=True, content_only=True)
+            click_owned_text(selection["group"], timeout=15, contains=True, unique=True)
         except RuntimeError:
             capture_owned_ui_state(n, "group-target", expected)
             raise RuntimeError("owned UI group target not found") from None
@@ -1760,7 +1764,7 @@ def select_node_ui(selection, n):
         group_scope = "unique-visible-content-button"
         node_scope = "unique-visible-content-button-after-group"
         try:
-            click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True, content_only="node")
+            click_owned_text(selection["node"], timeout=15, last=True, contains=True, unique=True)
         except RuntimeError:
             capture_owned_ui_state(n, "node-target", expected)
             raise RuntimeError("owned UI node target not found") from None
