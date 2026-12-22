@@ -624,16 +624,29 @@ def ui_import_subscription(n):
     # then focus a small set of pixels in the input row.  The last pass returns
     # to the known row center; every pass pastes the exact secret and the real
     # profile/database checks below remain fatal.
-    field_x = (submit_rect.left + submit_rect.right) // 2
-    for field_offset in (65, 64, 66, 72, 58, 65):
-        pyautogui.click(field_x, max(0, submit_rect.top - field_offset))
+    # The hosted template's editable Link row is above the tabs/Submit row;
+    # its stable app-window-relative center is (x+461, y+325).  Keep the
+    # Submit-relative candidates for DPI variants, but finish on the proven
+    # Link-row point rather than the tab strip.
+    app_rect = next((win.rectangle() for win in owned_windows() if win.is_visible()), None)
+    if app_rect is not None:
+        row_points = [(app_rect.left + 461, app_rect.top + 325),
+                      (app_rect.left + 561, app_rect.top + 325)]
+    else:
+        row_points = [(520, 362), (620, 362)]
+    field_points = row_points + [
+        (field_x, max(0, submit_rect.top - 65)),
+        (field_x, max(0, submit_rect.top - 72)),
+        row_points[0],
+    ]
+    for point_x, point_y in field_points:
+        pyautogui.click(point_x, point_y)
         pyautogui.hotkey("ctrl", "a")
         pyautogui.hotkey("ctrl", "v")
         time.sleep(.2)
     # Some hosted Flutter builds keep keyboard focus on the Link tab even
-    # after the physical row click.  Tab once from that tab and paste again;
-    # this is still the visible app-owned modal and is followed by the same
-    # profile/database hard validation.
+    # after the physical row click.  Tab once and paste again; hard validation
+    # below remains the authority.
     pyautogui.press("tab")
     pyautogui.hotkey("ctrl", "a")
     pyautogui.hotkey("ctrl", "v")
