@@ -606,11 +606,16 @@ def deep_link_import_subscription(n):
             time.sleep(6 if confirmation_attempt == 0 else 2)
             try:
                 dismiss_external_ok_dialog()
+                # This is the app's confirmation for the already-dispatched
+                # URL scheme. Invoke only a unique OK control owned by V1;
+                # never navigate or fill the Import form by coordinates.
+                confirmed = dismiss_owned_ok_dialog()
                 owned = owned_windows()
                 if owned:
                     owned[0].set_focus()
-                pyautogui.press("tab", presses=2, interval=0.2)
-                pyautogui.press("enter")
+                if not confirmed:
+                    pyautogui.press("tab", presses=2, interval=0.2)
+                    pyautogui.press("enter")
                 confirmation_attempts += 1
                 if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                     break
