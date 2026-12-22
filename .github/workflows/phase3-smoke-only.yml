@@ -118,23 +118,14 @@ jobs:
         run: |
           set -euo pipefail
           test -n "$SUBSCRIPTION_URL"
-          python3 -m venv "$RUNNER_TEMP/smoke-venv"
-          "$RUNNER_TEMP/smoke-venv/bin/pip" install --disable-pip-version-check pyautogui pillow
-          python3 - <<'PY'
-          from pathlib import Path
-          p=Path('phase2/macos_simplified.py'); s=p.read_text()
-          old='pyautogui.write(args.url, interval=0.001); click(int(w*.72), int(h*.70)); time.sleep(20)'
-          new="subprocess.run(['pbcopy'], input=args.url, text=True, check=True); pyautogui.hotkey('command', 'v'); click(int(w*.72), int(h*.70)); time.sleep(20)"
-          if old not in s: raise SystemExit('macOS URL input hook not found')
-          p.write_text(s.replace(old,new,1))
-          PY
+          python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow
           dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
           mkdir -p "$RUNNER_TEMP/mounted" evidence
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
           app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
           ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"; hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
-          open -n "$RUNNER_TEMP/wonderx-smoke.app"
-          "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+          export APP_BUNDLE="$RUNNER_TEMP/wonderx-smoke.app" WONDERX_ARCH='${{ matrix.arch }}' FLCLASH_ACCEPT_DISCLAIMER=1
+          python3 desktop_screenshot_macos.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
