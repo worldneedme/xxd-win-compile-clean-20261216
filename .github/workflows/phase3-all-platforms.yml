@@ -235,7 +235,10 @@ jobs:
               # for this repack, so source the matching hosted NDK runtime
               # explicitly before re-signing.
               packdir="$RUNNER_TEMP/apk-repack"; mkdir -p "$packdir"; unzip -q -o "$apk" -d "$packdir"
-              cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libclash.so"
+              # Android still enters the Go mobile bridge through libclash.so (go.Seq JNI).
+              # Keep that gomobile-generated JNI library intact; the Rust Concord
+              # artifact is a separate native payload and must never replace it.
+              cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libconcord.so"
               libcxx_triple='${{ matrix.arch == 'arm64-v8a' && 'aarch64-linux-android' || 'x86_64-linux-android' }}'
               libcxx=$(find "$ANDROID_HOME/ndk" -type f -name libc++_shared.so -path "*/$libcxx_triple/*" | sort -V | tail -1)
               test -s "$libcxx"
@@ -254,7 +257,7 @@ jobs:
               abi='${{ matrix.arch }}'
               test -s "$packdir/lib/$abi/libc++_shared.so"
               printf 'lib/%s/libc++_shared.so staged and copied\n' "$abi" | tee dist/LIBCXX-GATE.txt
-              for library in libflutter.so libapp.so libclash.so; do
+              for library in libflutter.so libapp.so libclash.so libconcord.so; do
                 unzip -Z1 "$apk" | grep -Fx "lib/$abi/$library"
               done | tee dist/ABI-GATE.txt
               test "$(wc -l < dist/ABI-GATE.txt)" -eq 3
