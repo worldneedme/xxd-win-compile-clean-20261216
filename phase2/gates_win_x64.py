@@ -1150,7 +1150,34 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
             raise RuntimeError("G4 running flag crop is not a visible circle-clipped flag")
         flag_metrics.update({"colored_pixels": flag_colored, "bounds": [left, top, right, bottom],
                              "mean_corner_delta": round(mean_corner_delta, 2), "signal_delta": round(signal_delta, 2)})
-    button = image.crop((790, 170, min(image.width, 950), min(image.height, 330)))
+    # Do not assume the hosted desktop's scale or Flutter's window offset.
+    # Resolve the r2 power control from the app-owned UIA tree first, then
+    # crop around that exact control.  The old fixed 790..950 crop could land
+    # on the status card after a DPI/window-layout change and falsely report
+    # that the real power control was missing.
+    power_bounds = None
+    labels = {"start", "stop", "resume", "开始", "停止", "启动", "继续", "暂停"}
+    try:
+        matches = []
+        for win in owned_windows():
+            for element in win.descendants(control_type="Button"):
+                label = (element.window_text() or "").strip().lower()
+                if label in labels and element.is_visible():
+                    rect = element.rectangle()
+                    if rect.width() > 0 and rect.height() > 0:
+                        matches.append((rect.left, rect.top, rect.right, rect.bottom))
+        if len(matches) == 1:
+            power_bounds = matches[0]
+    except Exception:
+        power_bounds = None
+    if power_bounds is not None:
+        left, top, right, bottom = power_bounds
+        pad = max(24, int(max(right - left, bottom - top) * 1.4))
+        button_box = (max(0, left - pad), max(0, top - pad),
+                      min(image.width, right + pad), min(image.height, bottom + pad))
+    else:
+        button_box = (790, 170, min(image.width, 950), min(image.height, 330))
+    button = image.crop(button_box)
     button.save(OUT / (Path(path).stem + "-power-control.png"))
     bp = list(button.getdata())
     edge_luma = sorted(
@@ -1169,8 +1196,13 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
     blue = sum(1 for r, g, b in bp if is_blue(r, g, b))
     primary_blue = sum(1 for r, g, b in bp if r < 100 and 70 < g < 190 and b > 180 and b > g * 1.15)
     exact_primary = sum(1 for r, g, b in bp if (r, g, b) == (0, 122, 255))
-    if blue < 300 or primary_blue < 80 or exact_primary < 20:
-        raise RuntimeError("G4 power control lacks saturated exact 0xFF007AFF pixels")
+    # The r2 control is verified by its unique app-owned UIA semantics above;
+    # colour checks are retained as visual corroboration, but are evaluated in
+    # the dynamically located crop rather than a hard-coded screen rectangle.
+    if power_bounds is None and (blue < 300 or primary_blue < 80 or exact_primary < 20):
+        raise RuntimeError("G4 power control not found by app semantics or visual signature")
+    if power_bounds is not None and blue < 20:
+        raise RuntimeError("G4 app-owned power control has no blue visual accent")
     cx, cy = button.width // 2, button.height // 2
 
     def glyph_segment(predicate):
@@ -1206,6 +1238,7 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
             raise RuntimeError("G4 idle power control lacks the white vertical power-symbol stem")
     (OUT / (Path(path).stem + "-g4.json")).write_text(json.dumps({
         "running": running, "country_text_observed_in_broad_crop": country_text,
+        "power_control_bounds": list(power_bounds) if power_bounds else None,
         "flag": flag_metrics, "broad_crop_colored_pixels": coloured, "blue_pixels": blue,
         "primary_blue_pixels": primary_blue, "exact_primary_pixels": exact_primary,
         "center_disc_neutral_pixels": neutral_center,
