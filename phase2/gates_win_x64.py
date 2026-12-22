@@ -694,6 +694,19 @@ def deep_link_import_subscription(n, exe=None):
                             break
                     if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                         click_anonymous_link_confirmation()
+                if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                    # ARM hosted images can return from os.startfile before
+                    # the registered app_links handler receives the URI.
+                    # Re-dispatch the identical client-owned scheme through
+                    # PowerShell ShellExecute, still using URL import.
+                    shell_env = dict(os.environ)
+                    shell_env["WONDERX_SMOKE_LINK"] = deep_link
+                    subprocess.run(
+                        ["powershell", "-NoProfile", "-Command",
+                         "Start-Process -FilePath $env:WONDERX_SMOKE_LINK"],
+                        env=shell_env, capture_output=True, timeout=30, check=False)
+                    time.sleep(4)
+                    dismiss_owned_ok_dialog()
                 confirmation_attempts += 1
                 if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                     break
