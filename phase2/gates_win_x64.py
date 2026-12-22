@@ -581,9 +581,15 @@ def deep_link_import_subscription(n):
     query = urllib.parse.urlencode({"url": URL})
     stage("dispatch")
     attempts = []
+    # Windows registers the scheme to the executable, but the app enforces a
+    # single-instance lock.  Dispatching while the UI is already running starts
+    # a second process that exits before app_links can receive argv.  Launch the
+    # URI as the first process so the client's own initial-link path handles it.
+    subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
+    time.sleep(2)
     for scheme in registered:
         deep_link = f"{scheme}://install-config?{query}"
-        row = {"scheme": scheme, "status": "dispatched"}
+        row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
         try:
             os.startfile(deep_link)
         except Exception as exc:
@@ -592,15 +598,17 @@ def deep_link_import_subscription(n):
             continue
         attempts.append(row)
         stage("wait-for-profile")
-        deadline = time.time() + 25
+        deadline = time.time() + 35
         while time.time() < deadline:
             if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                 row["status"] = "profile-file-observed"
                 (OUT / f"deep-link-{n}.json").write_text(json.dumps({
-                    "schemes": attempts, "url_dispatched": True,
+                    "schemes": attempts, "url_dispatched": True, "cold_start": True,
                 }, indent=2), encoding="utf-8")
                 return
             time.sleep(.5)
+        subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
+        time.sleep(2)
     (OUT / f"deep-link-{n}.json").write_text(json.dumps({
         "schemes": attempts, "url_dispatched": bool(attempts),
     }, indent=2), encoding="utf-8")
