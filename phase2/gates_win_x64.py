@@ -630,6 +630,13 @@ def ui_import_subscription(n):
         pyautogui.hotkey("ctrl", "a")
         pyautogui.hotkey("ctrl", "v")
         time.sleep(.2)
+    # Some hosted Flutter builds keep keyboard focus on the Link tab even
+    # after the physical row click.  Tab once from that tab and paste again;
+    # this is still the visible app-owned modal and is followed by the same
+    # profile/database hard validation.
+    pyautogui.press("tab")
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     stage("submit")
     click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
