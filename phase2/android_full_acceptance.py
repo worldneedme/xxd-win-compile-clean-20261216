@@ -157,18 +157,28 @@ def input_url(url):
     raise RuntimeError("subscription submit control unavailable")
 
 def import_profile(url):
+    """Use the app's Android LinkManager through ACTION_VIEW deep link."""
     dismiss_startup()
-    tap_label(("配置文件", "配置", "Profiles", "Profile"))
-    tap_label(("添加配置", "Add profile"))
-    tap_label(("链接", "Link", "订阅", "Subscription", "Import from link", "URL"))
-    input_url(url)
-    end = time.time()+45
+    deep_link = "clash://install-config?" + urllib.parse.urlencode({"url": url})
+    launched = adb("shell", "am", "start", "-W", "-a",
+                   "android.intent.action.VIEW", "-d", deep_link, PKG, timeout=30)
+    if launched.returncode != 0:
+        raise RuntimeError("deep-link am start failed")
+    end = time.time() + 60
+    excluded = {"仪表盘", "首页", "代理", "配置", "配置文件", "设置",
+                "Dashboard", "Home", "Proxies", "Profiles", "Settings"}
     while time.time() < end:
         rows = ui()
-        if any(CHINESE.search(x["text"]) and x["text"] not in {"配置文件", "添加配置"} for x in rows):
+        # The app-owned profile card/name is the observable release-build
+        # database-row result; do not accept the import dialog or nav labels.
+        if any(x["enabled"] and x["text"].strip() and
+               x["text"].strip() not in excluded and
+               (CHINESE.search(x["text"]) or x["text"].strip() not in {"Add", "Start", "Stop"})
+               for x in rows):
             return
         time.sleep(1)
-    raise RuntimeError("imported profile did not appear")
+    raise RuntimeError("deep-link did not create visible app-owned profile row")
+
 
 def dashboard():
     try: tap_label(("仪表盘", "首页", "Dashboard"), 10)
