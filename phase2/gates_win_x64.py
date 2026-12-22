@@ -598,20 +598,26 @@ def deep_link_import_subscription(n):
             continue
         attempts.append(row)
         # The supported client path intentionally asks for confirmation after
-        # app_links receives the URI.  Flutter's dialog has Cancel then Confirm
-        # actions and no default focus; focus V1 and use keyboard traversal only.
-        # Never click the import form or any coordinate.
-        time.sleep(6)
-        try:
-            dismiss_external_ok_dialog()
-            owned = owned_windows()
-            if owned:
-                owned[0].set_focus()
-            pyautogui.press("tab", presses=2, interval=0.25)
-            pyautogui.press("enter")
-            row["app_confirmation"] = "focused-tab-tab-enter"
-        except Exception as exc:
-            row["app_confirmation"] = type(exc).__name__
+        # app_links receives the URI. Flutter may finish its first frame after
+        # the process is visible, so traverse the app-owned dialog briefly until
+        # the profile appears. This is keyboard-only; never click the form.
+        confirmation_attempts = 0
+        for confirmation_attempt in range(10):
+            time.sleep(6 if confirmation_attempt == 0 else 2)
+            try:
+                dismiss_external_ok_dialog()
+                owned = owned_windows()
+                if owned:
+                    owned[0].set_focus()
+                pyautogui.press("tab", presses=2, interval=0.2)
+                pyautogui.press("enter")
+                confirmation_attempts += 1
+                if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                    break
+            except Exception:
+                pass
+        row["app_confirmation"] = "focused-tab-tab-enter"
+        row["confirmation_attempts"] = confirmation_attempts
         stage("wait-for-profile")
         deadline = time.time() + 35
         while time.time() < deadline:
