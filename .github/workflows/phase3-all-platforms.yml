@@ -34,7 +34,7 @@ jobs:
               {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
               # macos-14 was cancelled twice during runner allocation with zero
               # steps; macos-15 is the current GitHub-hosted arm64 alternative.
-              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
+              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15-large'},
               {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
