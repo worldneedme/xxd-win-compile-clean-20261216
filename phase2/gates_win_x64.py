@@ -619,12 +619,17 @@ def ui_import_subscription(n):
             break
     if submit_rect is None:
         raise RuntimeError("owned UI submit target not found")
-    pyautogui.click(
-        (submit_rect.left + submit_rect.right) // 2,
-        max(0, submit_rect.top - 65),
-    )
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.hotkey("ctrl", "v")
+    # Flutter's custom text controller is not exposed as an Edit by UIA on
+    # hosted Windows.  Resolve the modal geometry from its owned Submit button,
+    # then focus a small set of pixels in the input row.  The last pass returns
+    # to the known row center; every pass pastes the exact secret and the real
+    # profile/database checks below remain fatal.
+    field_x = (submit_rect.left + submit_rect.right) // 2
+    for field_offset in (65, 64, 66, 72, 58, 65):
+        pyautogui.click(field_x, max(0, submit_rect.top - field_offset))
+        pyautogui.hotkey("ctrl", "a")
+        pyautogui.hotkey("ctrl", "v")
+        time.sleep(.2)
     time.sleep(.4)
     stage("submit")
     click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
