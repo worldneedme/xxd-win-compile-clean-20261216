@@ -139,7 +139,7 @@ def dismiss_startup():
         rows = ui()
         clicked = False
         for row in rows:
-            if row["enabled"] and row["text"] in {"同意", "允许", "继续", "确定", "开始使用", "跳过", "Confirm", "OK", "Dismiss", "Continue"}:
+            if row["enabled"] and row["text"] in {"同意", "允许", "继续", "确定", "开始使用", "跳过", "Confirm", "OK", "Dismiss", "Continue", "Allow", "Don't allow"}:
                 tap(row); clicked = True; time.sleep(1); break
         if not clicked: break
     # The first-run consent sheet in some hosted images has localized text not
