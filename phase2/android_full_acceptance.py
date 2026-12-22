@@ -8,6 +8,7 @@ ACT = f"{PKG}/{PKG}.MainActivity"
 LINK_ACT = f"{PKG}/{PKG}.QuickActionActivity"
 CHINESE = re.compile(r"[\u3400-\u9fff]")
 ISO = re.compile(r"^[A-Z]{2}$")
+OUT = Path(".")
 
 def adb(*args, timeout=30):
     return subprocess.run(["adb", *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -332,7 +333,8 @@ def dark_check(path, dark):
 
 def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--apk",required=True); ap.add_argument("--url",required=True); ap.add_argument("--out",required=True); args=ap.parse_args()
-    out=Path(args.out); out.mkdir(parents=True,exist_ok=True)
+    global OUT
+    out=Path(args.out); out.mkdir(parents=True,exist_ok=True); OUT = out
     installed, install_attempts = install_with_fallback(args.apk)
     if not installer_ok(installed):
         (out/"launch-failure.json").write_text(json.dumps({"stage":"install", "attempts":install_attempts}, indent=2))
