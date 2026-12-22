@@ -642,15 +642,50 @@ def ui_import_subscription(n):
     time.sleep(.4)
     stage("submit")
     click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
-    # Flutter can expose the label but ignore the physical child click. If the
-    # owned modal remains, invoke the actual Button once through UIA.
-    time.sleep(1)
-    dismiss_submit_modal_if_visible()
-    # The selected click method already activated the dialog action; the UIA
-    # fallback is only attempted while the same modal is still visible.
+    # Flutter's Windows UIA tree can report a successful child click while the
+    # modal remains unchanged. Re-resolve the app-owned Submit Button, focus its
+    # window, and perform both the physical press and UIA invoke. This stays
+    # inside the visible import modal and is followed by the existing profile
+    # and database validation; it never turns a click into a pass.
+    force_submit_import_modal()
     clear_clipboard()
     stage("wait-for-profile")
     time.sleep(20)
+
+def force_submit_import_modal():
+    for _ in range(5):
+        dismiss_external_ok_dialog()
+        submitted = False
+        try:
+            for win in owned_windows():
+                if not win.is_visible():
+                    continue
+                for control in win.descendants(control_type="Button"):
+                    label = (control.window_text() or "").strip().lower()
+                    if label not in {"submit", "confirm", "import", "确定", "导入"} or not control.is_visible():
+                        continue
+                    rect = control.rectangle()
+                    if rect.width() <= 0 or rect.height() <= 0:
+                        continue
+                    win.set_focus()
+                    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                    pyautogui.press("enter")
+                    try:
+                        control.invoke()
+                    except Exception:
+                        pass
+                    submitted = True
+                    break
+                if submitted:
+                    break
+        except Exception:
+            submitted = False
+        time.sleep(1.5)
+        if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+            return True
+        if not submitted:
+            break
+    return False
 
 def dismiss_submit_modal_if_visible():
     for _ in range(3):
