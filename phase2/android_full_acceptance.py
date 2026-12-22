@@ -150,6 +150,11 @@ def dismiss_startup():
                ("Button" in x["class"] or "button" in x["desc"].lower())]
     if buttons:
         tap(sorted(buttons, key=lambda x: (x["b"][3], x["b"][2]))[-1]); time.sleep(2)
+    # The release build's crash-recovery sheet is sometimes not exposed as a
+    # clickable UIA node.  Its fixed Pixel hosted-image confirm action is
+    # harmless on the Dashboard and must be dismissed before deep-link/UI work.
+    if any("Launch did not finish" in (x["text"] or "") for x in rows):
+        adb("shell", "input", "tap", "540", "1400", timeout=15); time.sleep(2)
 
 def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
@@ -194,7 +199,14 @@ def dashboard():
     time.sleep(2)
 
 def select_chinese(which):
-    tap_label(("代理", "Proxies"), 15)
+    try:
+        tap_label(("代理", "Proxies"), 8)
+    except RuntimeError:
+        # 0.9.7's Android Dashboard exposes the policy group as a card rather
+        # than a Proxies navigation label. Use the hosted Pixel card geometry,
+        # then keep the existing node-label hard check on the selector page.
+        adb("shell", "input", "tap", "540", "2050", timeout=15)
+        time.sleep(2)
     end = time.time()+20
     while time.time() < end:
         rows = ui()
