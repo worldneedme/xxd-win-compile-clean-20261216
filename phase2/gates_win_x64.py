@@ -2248,7 +2248,8 @@ def one_round(n):
         proxy = None
         for attempt_offset in range(min(4, len(candidate_names))):
             node_index = (base_selection["base_index"] + attempt_offset) % len(candidate_names)
-            selection = {"node": candidate_names[node_index], "group": base_selection["group"]}
+            selection = {"node": candidate_names[node_index], "group": base_selection["group"],
+                         "metadata": {"node_index": node_index}}
             attempt_metadata = {"attempt": attempt_offset + 1, "node_index": node_index, "status": "controller_selecting"}
             selection_metadata["node_index"] = node_index
             selection_metadata["attempts"].append(attempt_metadata)
