@@ -641,12 +641,36 @@ def ui_import_subscription(n):
         pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     stage("submit")
-    click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
-    # The selected click method already activated the dialog action. Do not
-    # issue a second coordinate click after the modal has changed.
+    click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入) , timeout=20)
+    # Flutter can expose the label but ignore the physical child click. If the
+    # owned modal remains, invoke the actual Button once through UIA.
+    time.sleep(1)
+    dismiss_submit_modal_if_visible()
+    # The selected click method already activated the dialog action; the UIA
+    # fallback is only attempted while the same modal is still visible.
     clear_clipboard()
     stage("wait-for-profile")
     time.sleep(20)
+
+def dismiss_submit_modal_if_visible():
+    try:
+        for win in owned_windows():
+            if not win.is_visible():
+                continue
+            for control in win.descendants(control_type="Button"):
+                label = (control.window_text() or "").strip().lower()
+                if label not in {"submit", "confirm", "import", "确定", "导入"} or not control.is_visible():
+                    continue
+                try:
+                    control.click_input()
+                except Exception:
+                    rect = control.rectangle()
+                    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                time.sleep(1)
+                return True
+    except Exception:
+        return False
+    return False
 
 def click_add_profile_button(n):
     dialog_dismissals = 0
