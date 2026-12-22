@@ -147,6 +147,9 @@ def recover_v1_foreground():
     ensure_foreground()
 
 def dismiss_startup():
+    # The recovery sheet is posted after the first Flutter frame on hosted
+    # Android; give it time to appear before inspecting/tapping it.
+    time.sleep(3)
     for _ in range(8):
         rows = ui()
         clicked = False
@@ -171,7 +174,10 @@ def dismiss_startup():
     # text/clickable node at all. Its hosted Pixel Confirm action is stable;
     # tapping it once is harmless when the modal is absent (it lands on the
     # non-control Dashboard body) and clears the real blocking modal.
-    adb("shell", "input", "tap", "540", "1400", timeout=15); time.sleep(2)
+    for _ in range(3):
+        adb("shell", "input", "tap", "540", "1405", timeout=15)
+        adb("shell", "input", "keyevent", "66", timeout=15)
+        time.sleep(1.5)
 
 def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
