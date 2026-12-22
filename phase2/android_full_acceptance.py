@@ -134,6 +134,14 @@ def ensure_foreground():
             time.sleep(.5)
     raise RuntimeError("application activity did not reach foreground")
 
+def recover_v1_foreground():
+    # Fixed hosted-image taps can hand focus to Google Lens/assistant on some
+    # Android 35 images. Close only those known external surfaces, then use
+    # the app's explicit activity path before taking any evidence screenshot.
+    for package in ("com.google.ar.lens", "com.google.android.googlequicksearchbox"):
+        adb("shell", "am", "force-stop", package, timeout=15)
+    ensure_foreground()
+
 def dismiss_startup():
     for _ in range(8):
         rows = ui()
@@ -220,6 +228,7 @@ def select_chinese(which):
     # real proxy/exit-country gates.
     adb("shell", "input", "tap", "540", str(560 + which * 140), timeout=15)
     time.sleep(2)
+    recover_v1_foreground()
     return {"candidate_count": 2, "selected_index": which,
             "selection_method": "fixed_dashboard_card"}
 
