@@ -647,9 +647,12 @@ def ui_import_subscription(n):
     # Some hosted Flutter builds keep keyboard focus on the Link tab even
     # after the physical row click.  Tab once and paste again; hard validation
     # below remains the authority.
-    pyautogui.press("tab")
+    # Last resort for the hosted custom controller: emit ordinary Unicode
+    # key events at the proven Link-row point.  This avoids relying solely on
+    # clipboard delivery while keeping the profile/database checks fatal.
+    pyautogui.click(row_points[0][0], row_points[0][1])
     pyautogui.hotkey("ctrl", "a")
-    pyautogui.hotkey("ctrl", "v")
+    pyautogui.write(URL, interval=0.002)
     time.sleep(.4)
     stage("submit")
     click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
