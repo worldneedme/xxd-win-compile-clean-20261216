@@ -34,7 +34,7 @@ jobs:
               {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
               # Use the current GitHub-hosted arm64-capable label; fixed-size
               # macos-15 allocation has repeatedly hit capacity cancellation.
-              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-latest'},
+              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
               {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
