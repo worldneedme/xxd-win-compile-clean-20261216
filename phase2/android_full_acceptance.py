@@ -121,7 +121,11 @@ def wait_process():
 def foreground_app():
     r = adb("shell", "dumpsys", "activity", "activities", timeout=20)
     text = r.stdout.decode("utf-8", "replace")
-    return PKG in text and ("mResumedActivity" in text or "topResumedActivity" in text)
+    # Do not match stale task/history lines: only the current resumed activity
+    # proves that V1 is actually the foreground app for a screenshot.
+    current = [line for line in text.splitlines()
+               if "mResumedActivity" in line or "topResumedActivity" in line]
+    return any(PKG in line for line in current)
 
 def ensure_foreground():
     # Keep the proven TalkBack/UIA path enabled.  A running PID can coexist
