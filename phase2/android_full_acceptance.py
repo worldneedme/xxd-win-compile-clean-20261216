@@ -163,6 +163,11 @@ def dismiss_startup():
     # harmless on the Dashboard and must be dismissed before deep-link/UI work.
     if any("Launch did not finish" in (x["text"] or "") for x in rows):
         adb("shell", "input", "tap", "540", "1400", timeout=15); time.sleep(2)
+    # Flutter's recovery modal is visible in screenshots but may expose no
+    # text/clickable node at all. Its hosted Pixel Confirm action is stable;
+    # tapping it once is harmless when the modal is absent (it lands on the
+    # non-control Dashboard body) and clears the real blocking modal.
+    adb("shell", "input", "tap", "540", "1400", timeout=15); time.sleep(2)
 
 def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
