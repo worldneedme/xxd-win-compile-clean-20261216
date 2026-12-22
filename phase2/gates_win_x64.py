@@ -641,7 +641,7 @@ def ui_import_subscription(n):
         pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     stage("submit")
-    click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入) , timeout=20)
+    click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
     # Flutter can expose the label but ignore the physical child click. If the
     # owned modal remains, invoke the actual Button once through UIA.
     time.sleep(1)
