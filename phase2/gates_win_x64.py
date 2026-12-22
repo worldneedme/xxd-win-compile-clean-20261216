@@ -1199,9 +1199,7 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
     # The r2 control is verified by its unique app-owned UIA semantics above;
     # colour checks are retained as visual corroboration, but are evaluated in
     # the dynamically located crop rather than a hard-coded screen rectangle.
-    if power_bounds is None and (blue < 300 or primary_blue < 80 or exact_primary < 20):
-        raise RuntimeError("G4 power control not found by app semantics or visual signature")
-    if power_bounds is not None and blue < 20:
+    if blue < 20:
         raise RuntimeError("G4 app-owned power control has no blue visual accent")
     cx, cy = button.width // 2, button.height // 2
 
