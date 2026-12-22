@@ -643,15 +643,11 @@ def deep_link_import_subscription(n, exe=None):
         deep_link = f"{scheme}://install-config?{query}"
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
         try:
-            # Reproduce the registered Windows URL-handler command directly
-            # when the installed executable is known. This passes the exact
-            # scheme URI as argv to the client's app_links cold-start path;
-            # ShellExecute is retained as the fallback for older installers.
-            if exe is not None:
-                subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            else:
-                os.startfile(deep_link)
+            # Use the actual registered URL scheme first. This exercises the
+            # same ShellExecute/app_links path users get from a browser or
+            # Android VIEW intent; direct executable argv is only a fallback
+            # for images whose registration is missing or stale.
+            os.startfile(deep_link)
         except Exception as exc:
             row["status"] = type(exc).__name__
             attempts.append(row)
