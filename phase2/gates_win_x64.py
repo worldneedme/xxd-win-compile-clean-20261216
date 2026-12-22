@@ -600,45 +600,31 @@ def ui_import_subscription(n):
     pyautogui.hotkey("ctrl", "a")
     pyautogui.hotkey("ctrl", "v")
     time.sleep(.5)
-    # Prefer an app-owned Edit control if Flutter exposes one.  Otherwise use
-    # the actual Submit button bounds to derive the text row; fixed screen
-    # coordinates drift on Windows ARM/DPI and were leaving the dialog empty.
-    filled = False
-    try:
-        for win in owned_windows():
-            for edit in win.descendants(control_type="Edit"):
-                try:
-                    # Flutter's text controller receives individual key events
-                    edit.click_input()
-                    pyautogui.hotkey("ctrl", "a")
-                    pyautogui.hotkey("ctrl", "v")
-                    filled = True
-                    break
-                except Exception:
-                    pass
-            if filled: break
-    except Exception:
-        pass
-    if not filled:
-        submit = None
-        for win in owned_windows():
-            try:
-                for control in win.descendants():
-                    if (control.window_text() or "").strip().lower() in {"submit", "confirm", "import", "确定", "导入"} and control.is_visible():
-                        submit = control.rectangle()
+    # Flutter's custom dialog often exposes the Profiles search Edit before
+    # the modal's text controller. Never paste into an arbitrary Edit. Anchor
+    # the input to the app-owned modal Submit bounds instead.
+    submit_rect = None
+    for win in owned_windows():
+        try:
+            for control in win.descendants():
+                label = (control.window_text() or "").strip().lower()
+                if label in {"submit", "confirm", "import", "确定", "导入"} and control.is_visible():
+                    rect = control.rectangle()
+                    if rect.width() > 0 and rect.height() > 0:
+                        submit_rect = rect
                         break
-            except Exception:
-                pass
-            if submit:
-                break
-        if submit:
-            pyautogui.click((submit.left + submit.right) // 2, max(0, submit.top - 115))
-        else:
-            # Last-resort tab navigation stays inside the app-owned modal.
-            pyautogui.press("tab", presses=2, interval=0.15)
-        time.sleep(.5)
-        pyautogui.hotkey("ctrl", "a")
-        pyautogui.hotkey("ctrl", "v")
+        except Exception:
+            pass
+        if submit_rect is not None:
+            break
+    if submit_rect is None:
+        raise RuntimeError("owned UI submit target not found")
+    pyautogui.click(
+        (submit_rect.left + submit_rect.right) // 2,
+        max(0, submit_rect.top - 115),
+    )
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.hotkey("ctrl", "v")
     time.sleep(.4)
     stage("submit")
     click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
@@ -652,9 +638,36 @@ def ui_import_subscription(n):
     stage("wait-for-profile")
     time.sleep(20)
 
+def dismiss_all_external_ok_dialogs():
+    # The hosted image can leave more than one native OK window. Close every
+    # visible non-V1 OK control; the app-owned Import modal has Submit/Cancel
+    # and is not eligible here.
+    for _ in range(4):
+        closed = False
+        try:
+            for win in Desktop(backend="uia").windows():
+                title = (win.window_text() or "").strip().lower()
+                if not win.is_visible() or title in {"v1", "wonderx v1"}:
+                    continue
+                for control in win.descendants():
+                    if (control.window_text() or "").strip().lower() not in {"ok", "确定"} or not control.is_visible():
+                        continue
+                    rect = control.rectangle()
+                    if rect.width() <= 0 or rect.height() <= 0:
+                        continue
+                    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                    pyautogui.press("enter")
+                    closed = True
+                    time.sleep(.25)
+        except Exception:
+            pass
+        if not closed:
+            return
+        time.sleep(.5)
+
 def force_submit_import_modal():
     for _ in range(5):
-        dismiss_external_ok_dialog()
+        dismiss_all_external_ok_dialogs()
         submitted = False
         try:
             for win in owned_windows():
