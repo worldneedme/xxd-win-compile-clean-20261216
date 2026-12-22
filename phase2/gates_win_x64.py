@@ -606,7 +606,7 @@ def accept_link_confirmation():
         except Exception:
             return False
 
-def deep_link_import_subscription(n):
+def deep_link_import_subscription(n, exe=None):
     """Use the app's registered clash://install-config URL path, never UI clicks."""
     def stage(value):
         (OUT / f"deep-link-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
@@ -671,6 +671,31 @@ def deep_link_import_subscription(n):
             time.sleep(.5)
         subprocess.run(["taskkill", "/IM", "WONDERX-V1.exe", "/F"], capture_output=True, check=False)
         time.sleep(2)
+        # Some hosted Windows images hand the first cold-start URI to the
+        # registration but terminate the Flutter shell before app_links has
+        # attached.  Retry through the same executable, then dispatch the
+        # exact same client-owned scheme while its shell is alive.  This is
+        # still the real URL import path; no form/coordinate import fallback.
+        if exe is not None:
+            try:
+                subprocess.Popen([str(exe)], cwd=str(Path(exe).parent),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(8)
+                dismiss_external_ok_dialog()
+                os.startfile(deep_link)
+                for _ in range(30):
+                    time.sleep(2)
+                    dismiss_external_ok_dialog()
+                    dismiss_owned_ok_dialog()
+                    if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                        row["status"] = "profile-file-observed-after-running-shell-retry"
+                        (OUT / f"deep-link-{n}.json").write_text(json.dumps({
+                            "schemes": attempts, "url_dispatched": True,
+                            "running_shell_retry": True,
+                        }, indent=2), encoding="utf-8")
+                        return
+            except Exception:
+                pass
     (OUT / f"deep-link-{n}.json").write_text(json.dumps({
         "schemes": attempts, "url_dispatched": bool(attempts),
     }, indent=2), encoding="utf-8")
@@ -1989,7 +2014,7 @@ def one_round(n):
         profiles_before = imported_profile_paths(roots)
         database_before = profile_database_state(roots)
         before_counts = {row["db_sha256"]: row.get("profiles", 0) for row in database_before if "db_sha256" in row}
-        deep_link_import_subscription(n)
+        deep_link_import_subscription(n, exe)
         new_profiles = imported_profile_paths(roots) - profiles_before
         database_after = profile_database_state(roots)
         database_created = any(
