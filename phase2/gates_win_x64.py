@@ -1146,11 +1146,22 @@ def dismiss_external_ok_dialog():
             continue
     if len(candidates) != 1:
         return False
+    target = candidates[0]
+    rect = target.rectangle()
     try:
         try:
-            candidates[0].click_input()
+            target.click_input()
         except Exception:
-            rect = candidates[0].rectangle()
+            pass
+        # UIA can report success while the hosted native dialog remains
+        # modal. Force the same verified location and Enter fallback, then
+        # let the caller re-enumerate the window.
+        time.sleep(.25)
+        try:
+            if target.is_visible():
+                pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                pyautogui.press("enter")
+        except Exception:
             pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
     except Exception:
         return False
