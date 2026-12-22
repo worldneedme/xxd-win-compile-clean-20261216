@@ -547,12 +547,13 @@ jobs:
 
   macos-smoke:
     name: macOS ${{ matrix.arch }} smoke
+    if: ${{ always() }}
     needs: concord-matrix
     strategy:
       fail-fast: false
       matrix:
         include:
-          - {arch: arm64, runner: macos-latest}
+          - {arch: arm64, runner: macos-15}
           - {arch: x86_64, runner: macos-13}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
@@ -608,6 +609,7 @@ jobs:
 
   android-smoke:
     name: Android ${{ matrix.arch }} smoke
+    if: ${{ always() }}
     needs: concord-matrix
     strategy:
       fail-fast: false
