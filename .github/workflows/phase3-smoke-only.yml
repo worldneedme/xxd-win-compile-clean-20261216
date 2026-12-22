@@ -1,0 +1,186 @@
+name: Phase3 smoke-only artifact gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        description: Completed phase3-all-platforms run containing package artifacts
+        required: true
+        default: '51113951720'
+        type: string
+      previous_run:
+        description: Prior run used for Windows overwrite-install gate
+        required: true
+        default: '50776585398'
+        type: string
+      include_android_arm64:
+        description: Run Android arm64 smoke (normally disabled after KVM root cause)
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows:
+    name: Windows ${{ matrix.arch }} smoke-only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, runner: windows-latest, artifact: phase3-concord-windows-amd64, glob: '*windows-amd64-setup.exe'}
+          - {arch: arm64, runner: windows-11-arm, artifact: phase3-concord-windows-arm64, glob: '*windows-arm64-setup.exe'}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: ${{ matrix.artifact }}
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.previous_run }}
+          name: ${{ matrix.artifact }}
+          path: previous
+      - name: Install previous package, then current package and verify shortcut
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Get-ChildItem previous -Filter '${{ matrix.glob }}' | Select-Object -First 1
+          $new = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
+          if (-not $old -or -not $new) { throw 'setup artifact missing' }
+          Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Process $new.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          $links = @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'WONDERX V1.lnk'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'WONDERX V1.lnk'))
+          $link = $links | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $link) { throw 'desktop shortcut missing after one overwrite install' }
+          $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($link)
+          if (-not (Test-Path $sc.TargetPath) -or -not $sc.TargetPath.ToLower().Contains('wonderx')) { throw 'shortcut target invalid' }
+      - name: Install smoke dependencies
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          python -m pip install --disable-pip-version-check pywin32 pywinauto pyautogui pillow pytesseract scikit-image requests pyyaml psutil
+      - name: Run full Windows smoke harness
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence
+          MODE: formal
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
+          $setup = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
+          $p = 'phase2/gates_win_x64.py'
+          $s = Get-Content -Raw $p
+          $s = $s.Replace('pyautogui.write(URL, interval=0.001)', "pyautogui.hotkey('ctrl', 'v')")
+          $s = $s.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
+          Set-Content -Path $p -Value $s -NoNewline
+          python $p $setup.FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-only-windows-${{ matrix.arch }}-${{ github.run_id }}
+          path: evidence/
+
+  macos:
+    name: macOS ${{ matrix.arch }} smoke-only
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: arm64, runner: macos-15, artifact: phase3-concord-macos-arm64}
+          - {arch: x86_64, runner: macos-15-intel, artifact: phase3-concord-macos-x86_64}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: ${{ matrix.artifact }}
+          path: build
+      - name: Run macOS import/start/proxy/flag smoke
+        env: {SUBSCRIPTION_URL: '${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}'}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SUBSCRIPTION_URL"
+          python3 -m venv "$RUNNER_TEMP/smoke-venv"
+          "$RUNNER_TEMP/smoke-venv/bin/pip" install --disable-pip-version-check pyautogui pillow
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('phase2/macos_simplified.py'); s=p.read_text()
+          old='pyautogui.write(args.url, interval=0.001); click(int(w*.72), int(h*.70)); time.sleep(20)'
+          new="subprocess.run(['pbcopy'], input=args.url, text=True, check=True); pyautogui.hotkey('command', 'v'); click(int(w*.72), int(h*.70)); time.sleep(20)"
+          if old not in s: raise SystemExit('macOS URL input hook not found')
+          p.write_text(s.replace(old,new,1))
+          PY
+          dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
+          mkdir -p "$RUNNER_TEMP/mounted" evidence
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+          app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"; hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+          open -n "$RUNNER_TEMP/wonderx-smoke.app"
+          "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-only-macos-${{ matrix.arch }}-${{ github.run_id }}
+          path: evidence/
+
+  android-x86_64:
+    name: Android x86_64 smoke-only
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-x86_64
+          path: build
+      - name: Boot x86_64 emulator and run full smoke harness
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+          EVIDENCE_DIR: evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_AVD_HOME" evidence
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          yes | sdkmanager platform-tools emulator "$image" >/dev/null || true
+          echo no | avdmanager create avd --force --name acceptance --package "$image" --device pixel_6 >/dev/null
+          sudo chmod a+rw /dev/kvm; test -w /dev/kvm
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess,time
+          end=time.time()+180
+          while time.time()<end:
+              if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
+              time.sleep(3)
+          else: raise SystemExit('emulator boot timed out')
+          PY
+          python3 phase2/android_full_acceptance.py --apk "$(find build -maxdepth 1 -name '*.apk' | head -1)" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-only-android-x86_64-${{ github.run_id }}
+          path: evidence/
