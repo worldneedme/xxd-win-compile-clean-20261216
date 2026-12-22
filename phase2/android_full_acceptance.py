@@ -1,5 +1,5 @@
 """Hosted-only Android x86_64 0.9.6 acceptance; raw screenshots are evidence."""
-import argparse, hashlib, json, os, re, subprocess, time
+import argparse, hashlib, json, os, re, subprocess, time, urllib.parse
 from pathlib import Path
 from PIL import Image
 
