@@ -606,6 +606,22 @@ def accept_link_confirmation():
         except Exception:
             return False
 
+def click_anonymous_link_confirmation():
+    """Fallback for a Flutter modal whose buttons are anonymous on hosted ARM."""
+    try:
+        windows = owned_windows()
+        if not windows:
+            return False
+        rect = windows[0].rectangle()
+        # This is only the app-owned URL confirmation action area. It is not
+        # the Import form; profile/database checks remain mandatory afterward.
+        pyautogui.click(rect.left + int(rect.width() * .72),
+                        rect.top + int(rect.height() * .73))
+        time.sleep(.7)
+        return True
+    except Exception:
+        return False
+
 def deep_link_import_subscription(n, exe=None):
     """Use the app's registered clash://install-config URL path, never UI clicks."""
     def stage(value):
@@ -669,6 +685,8 @@ def deep_link_import_subscription(n, exe=None):
                         time.sleep(.4)
                         if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                             break
+                    if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                        click_anonymous_link_confirmation()
                 confirmation_attempts += 1
                 if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                     break
