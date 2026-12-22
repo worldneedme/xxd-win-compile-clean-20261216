@@ -570,101 +570,41 @@ def open_profiles_page(method, stage):
     return method, page_bounds
 
 
-def ui_import_subscription(n):
-    """Use the visible Profiles UI; URL never enters argv or evidence."""
+def deep_link_import_subscription(n):
+    """Use the app's registered clash://install-config URL path, never UI clicks."""
     def stage(value):
-        (OUT / f"ui-import-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
+        (OUT / f"deep-link-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
 
-    set_clipboard(URL)
-    for _ in range(3):
-        dismiss_external_ok_dialog()
-        time.sleep(.5)
-    dismiss_stale_import_dialog()
-    stage("profiles")
-    method = click_ui_label("Profiles", r"^(Profiles|配置文件|配置)$", timeout=25)
-    method, page_bounds = open_profiles_page(method, stage)
-    (OUT / f"ui-import-navigation-{n}.json").write_text(json.dumps({
-        "page": "Profiles", "method": method, "content_header_bounds": page_bounds,
-    }, indent=2), encoding="utf-8")
-    # Tesseract often splits the empty-state button into "Add" + "profile".
-    stage("add-profile")
-    click_add_profile_button(n)
-    time.sleep(.8)
-    stage("link")
-    click_ui_label("Link", r"^(Link|URL|链接|订阅链接)$", timeout=15)
-    time.sleep(.8)
-    stage("input")
-    # The link dialog normally gives the text controller focus.  Paste once
-    # immediately, before any DPI-dependent coordinate fallback, so URL
-    # punctuation remains exact and the controller receives a real paste.
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.hotkey("ctrl", "v")
-    time.sleep(.5)
-    # Flutter's custom dialog often exposes the Profiles search Edit before
-    # the modal's text controller. Never paste into an arbitrary Edit. Anchor
-    # the input to the app-owned modal Submit bounds instead.
-    submit_rect = None
-    for win in owned_windows():
+    registered = [row["scheme"] for row in scheme_check() if row.get("registered") and row.get("has_url_protocol")]
+    if not registered:
+        raise RuntimeError("no registered profile URL scheme")
+    query = urllib.parse.urlencode({"url": URL})
+    stage("dispatch")
+    attempts = []
+    for scheme in registered:
+        deep_link = f"{scheme}://install-config?{query}"
+        row = {"scheme": scheme, "status": "dispatched"}
         try:
-            for control in win.descendants():
-                label = (control.window_text() or "").strip().lower()
-                if label in {"submit", "confirm", "import", "确定", "导入"} and control.is_visible():
-                    rect = control.rectangle()
-                    if rect.width() > 0 and rect.height() > 0:
-                        submit_rect = rect
-                        break
-        except Exception:
-            pass
-        if submit_rect is not None:
-            break
-    if submit_rect is None:
-        raise RuntimeError("owned UI submit target not found")
-    # Flutter's custom text controller is not exposed as an Edit by UIA on
-    # hosted Windows.  Resolve the modal geometry from its owned Submit button,
-    # then focus a small set of pixels in the input row.  The last pass returns
-    # to the known row center; every pass pastes the exact secret and the real
-    # profile/database checks below remain fatal.
-    # The hosted template's editable Link row is above the tabs/Submit row;
-    # its stable app-window-relative center is (x+461, y+325).  Keep the
-    # Submit-relative candidates for DPI variants, but finish on the proven
-    # Link-row point rather than the tab strip.
-    app_rect = next((win.rectangle() for win in owned_windows() if win.is_visible()), None)
-    if app_rect is not None:
-        row_points = [(app_rect.left + 461, app_rect.top + 325),
-                      (app_rect.left + 561, app_rect.top + 325)]
-    else:
-        row_points = [(520, 362), (620, 362)]
-    field_points = row_points + [
-        (field_x, max(0, submit_rect.top - 65)),
-        (field_x, max(0, submit_rect.top - 72)),
-        row_points[0],
-    ]
-    for point_x, point_y in field_points:
-        pyautogui.click(point_x, point_y)
-        pyautogui.hotkey("ctrl", "a")
-        pyautogui.hotkey("ctrl", "v")
-        time.sleep(.2)
-    # Some hosted Flutter builds keep keyboard focus on the Link tab even
-    # after the physical row click.  Tab once and paste again; hard validation
-    # below remains the authority.
-    # Last resort for the hosted custom controller: emit ordinary Unicode
-    # key events at the proven Link-row point.  This avoids relying solely on
-    # clipboard delivery while keeping the profile/database checks fatal.
-    pyautogui.click(row_points[0][0], row_points[0][1])
-    pyautogui.hotkey("ctrl", "a")
-    pyautogui.write(URL, interval=0.002)
-    time.sleep(.4)
-    stage("submit")
-    click_ui_label("Submit", r"^(Submit|Confirm|Import|确定|导入)$", timeout=20)
-    # Flutter's Windows UIA tree can report a successful child click while the
-    # modal remains unchanged. Re-resolve the app-owned Submit Button, focus its
-    # window, and perform both the physical press and UIA invoke. This stays
-    # inside the visible import modal and is followed by the existing profile
-    # and database validation; it never turns a click into a pass.
-    force_submit_import_modal()
-    clear_clipboard()
-    stage("wait-for-profile")
-    time.sleep(20)
+            os.startfile(deep_link)
+        except Exception as exc:
+            row["status"] = type(exc).__name__
+            attempts.append(row)
+            continue
+        attempts.append(row)
+        stage("wait-for-profile")
+        deadline = time.time() + 25
+        while time.time() < deadline:
+            if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                row["status"] = "profile-file-observed"
+                (OUT / f"deep-link-{n}.json").write_text(json.dumps({
+                    "schemes": attempts, "url_dispatched": True,
+                }, indent=2), encoding="utf-8")
+                return
+            time.sleep(.5)
+    (OUT / f"deep-link-{n}.json").write_text(json.dumps({
+        "schemes": attempts, "url_dispatched": bool(attempts),
+    }, indent=2), encoding="utf-8")
+    raise RuntimeError("deep-link did not create an app-owned profile file")
 
 def dismiss_all_external_ok_dialogs():
     # The hosted image can leave more than one native OK window. Close every
@@ -1961,7 +1901,7 @@ def one_round(n):
         profiles_before = imported_profile_paths(roots)
         database_before = profile_database_state(roots)
         before_counts = {row["db_sha256"]: row.get("profiles", 0) for row in database_before if "db_sha256" in row}
-        ui_import_subscription(n)
+        deep_link_import_subscription(n)
         new_profiles = imported_profile_paths(roots) - profiles_before
         database_after = profile_database_state(roots)
         database_created = any(
