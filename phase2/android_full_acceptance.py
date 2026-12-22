@@ -5,6 +5,7 @@ from PIL import Image
 
 PKG = "com.follow.clash"
 ACT = f"{PKG}/{PKG}.MainActivity"
+LINK_ACT = f"{PKG}/{PKG}.QuickActionActivity"
 CHINESE = re.compile(r"[\u3400-\u9fff]")
 ISO = re.compile(r"^[A-Z]{2}$")
 
@@ -219,7 +220,7 @@ def import_profile(url):
         # is started. Re-send the same client-owned scheme with MainActivity.
         if time.time() + 40 > end:
             adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
-                "-d", deep_link, "-n", ACT, timeout=30)
+                "-d", deep_link, "-n", LINK_ACT, timeout=30)
         time.sleep(1)
     raise RuntimeError("deep-link did not create visible app-owned profile row")
 
