@@ -655,6 +655,12 @@ def ui_import_subscription(n):
 def dismiss_submit_modal_if_visible():
     for _ in range(3):
         try:
+            # The hosted desktop can raise a separate OK dialog immediately
+            # after Flutter receives Submit.  It blocks the app-owned modal
+            # even though the Import button is still present in the UIA tree.
+            # Clear that unique foreign dialog before every submit retry.
+            dismiss_external_ok_dialog()
+            time.sleep(.4)
             submit = None
             for win in owned_windows():
                 if not win.is_visible():
@@ -682,6 +688,7 @@ def dismiss_submit_modal_if_visible():
                 except Exception:
                     pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
             time.sleep(2)
+            dismiss_external_ok_dialog()
         except Exception:
             return False
     return True
