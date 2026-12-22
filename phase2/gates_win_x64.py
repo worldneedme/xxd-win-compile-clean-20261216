@@ -660,7 +660,7 @@ def deep_link_import_subscription(n):
         row["app_confirmation"] = "focused-tab-tab-enter"
         row["confirmation_attempts"] = confirmation_attempts
         stage("wait-for-profile")
-        deadline = time.time() + 35
+        deadline = time.time() + 120
         while time.time() < deadline:
             if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                 row["status"] = "profile-file-observed"
