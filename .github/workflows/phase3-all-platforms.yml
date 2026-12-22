@@ -32,9 +32,9 @@ jobs:
               {'platform': 'android', 'arch': 'arm64-v8a', 'os': 'ubuntu-24.04'},
               {'platform': 'android', 'arch': 'x86_64', 'os': 'ubuntu-24.04'},
               {'platform': 'macos', 'arch': 'x86_64', 'os': 'macos-15-intel'},
-              # macos-14 was cancelled twice during runner allocation with zero
-              # steps; macos-15 is the current GitHub-hosted arm64 alternative.
-              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-15'},
+              # Use the current GitHub-hosted arm64-capable label; fixed-size
+              # macos-15 allocation has repeatedly hit capacity cancellation.
+              {'platform': 'macos', 'arch': 'arm64', 'os': 'macos-latest'},
               {'platform': 'windows', 'arch': 'arm64', 'os': 'windows-11-arm'},
           ]
           requested = os.environ['PLATFORMS'].strip()
@@ -542,7 +542,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {arch: arm64, runner: macos-15}
+          - {arch: arm64, runner: macos-latest}
           - {arch: x86_64, runner: macos-13}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
