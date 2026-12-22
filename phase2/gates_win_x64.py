@@ -1788,7 +1788,19 @@ def select_node_ui(selection, n):
             pyautogui.click((card.left + card.right) // 2,
                             (card.top + card.bottom) // 2)
         time.sleep(1.5)
-        click_owned_text(selection["node"], timeout=20, last=True, contains=True, unique=True)
+        try:
+            click_owned_text(selection["node"], timeout=20, last=True, contains=True, unique=True)
+        except RuntimeError:
+            # The current Flutter selector sheet paints node labels without
+            # UIA text. The group card has focus after the semantic click;
+            # choose the parsed node index through the native selector and
+            # retain the later selected-node/204/country hard checks.
+            capture_owned_ui_state(n, "dashboard-policy-node-sheet",
+                                   {"node_target": selection["node"]})
+            pyautogui.press("home")
+            for _ in range(int(selection["metadata"]["node_index"])):
+                pyautogui.press("down")
+            pyautogui.press("enter")
         time.sleep(1.5)
         return {"search_open_method": "dashboard-policy-group",
                 "search_input_method": "dashboard-card",
