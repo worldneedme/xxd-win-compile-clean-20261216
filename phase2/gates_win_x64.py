@@ -570,6 +570,42 @@ def open_profiles_page(method, stage):
     return method, page_bounds
 
 
+def accept_link_confirmation():
+    """Accept only V1's confirmation for an already-dispatched URL scheme."""
+    labels = {"ok", "确定", "confirm", "确认", "yes", "是", "add", "添加"}
+    try:
+        app_pids = {w.process_id() for w in owned_windows()}
+        windows = Desktop(backend="uia").windows()
+    except Exception:
+        return False
+    candidates = []
+    for win in windows:
+        try:
+            if not win.is_visible() or win.process_id() not in app_pids:
+                continue
+            for control in win.descendants():
+                label = (control.window_text() or "").strip().lower()
+                if label not in labels or not control.is_visible():
+                    continue
+                rect = control.rectangle()
+                if rect.width() <= 0 or rect.height() <= 0:
+                    continue
+                if str(control.element_info.control_type) == "Button":
+                    candidates.append(control)
+        except Exception:
+            continue
+    if len(candidates) != 1:
+        return False
+    try:
+        candidates[0].invoke()
+        return True
+    except Exception:
+        try:
+            candidates[0].click_input()
+            return True
+        except Exception:
+            return False
+
 def deep_link_import_subscription(n):
     """Use the app's registered clash://install-config URL path, never UI clicks."""
     def stage(value):
@@ -609,7 +645,7 @@ def deep_link_import_subscription(n):
                 # This is the app's confirmation for the already-dispatched
                 # URL scheme. Invoke only a unique OK control owned by V1;
                 # never navigate or fill the Import form by coordinates.
-                confirmed = dismiss_owned_ok_dialog()
+                confirmed = dismiss_owned_ok_dialog() or accept_link_confirmation()
                 owned = owned_windows()
                 if owned:
                     owned[0].set_focus()
