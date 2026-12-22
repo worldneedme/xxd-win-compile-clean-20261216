@@ -649,10 +649,17 @@ def deep_link_import_subscription(n, exe=None):
     # URI as the first process so the client's own initial-link path handles it.
     kill_app_shells()
     time.sleep(2)
-    # `clash` is the V1 primary scheme. Other registered aliases are useful
-    # diagnostics, but dispatching them sequentially can create competing
-    # single-instance handoffs before the first import has settled.
-    for scheme in [s for s in ("clash", *registered) if s in registered][:1]:
+    # Try each scheme that the installed V1 package actually registered. Some
+    # hosted overwrite installs retain the upstream alias as the active
+    # app_links route even though `clash` is present in the registry. Each
+    # alias is dispatched serially and is accepted only if the app-owned
+    # profile/database evidence appears; this remains the real URL-scheme path
+    # and never falls back to coordinate/form import.
+    schemes = []
+    for scheme in ("clash", "clashmeta", "flclash", *registered):
+        if scheme in registered and scheme not in schemes:
+            schemes.append(scheme)
+    for scheme in schemes:
         deep_link = f"{scheme}://install-config?{query}"
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
         try:
