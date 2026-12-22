@@ -258,6 +258,8 @@ FIXED_ERROR_MESSAGES = {
     "G4 running flag crop is not a visible circle-clipped flag",
     "G4 dark theme was not actually active", "G4 light theme was not actually active",
     "G4 power control lacks saturated exact 0xFF007AFF pixels",
+    "G4 app-owned power control not found by app semantics or visual signature",
+    "G4 app-owned power control has no blue visual accent",
     "G4 running Bloom control lacks the card-coloured centre disc",
     "G4 running power glyph did not interpolate to blue",
     "G4 idle power control lacks the white vertical power-symbol stem",
