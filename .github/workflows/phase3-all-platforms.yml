@@ -652,6 +652,12 @@ jobs:
           else: raise SystemExit('matching emulator boot timed out')
           time.sleep(10)
           PY
+      - name: Install Android smoke Python dependencies
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/android-smoke-venv"
+          "$RUNNER_TEMP/android-smoke-venv/bin/pip" install --disable-pip-version-check --no-input Pillow
+          echo "$RUNNER_TEMP/android-smoke-venv/bin" >> "$GITHUB_PATH"
       - name: Run Android install/import/start/proxy/flag screenshot gate
         env:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
