@@ -121,10 +121,12 @@ def tap_label(labels, timeout=20):
     row = find_label(set(labels), timeout); tap(row); return row
 
 def launch():
-    if adb("shell", "pm", "path", "com.google.android.marvin.talkback", timeout=15).returncode == 0:
-        adb("shell", "settings", "put", "secure", "accessibility_enabled", "1", timeout=10)
-        adb("shell", "settings", "put", "secure", "enabled_accessibility_services",
-            "com.google.android.marvin.talkback/.TalkBackService", timeout=10)
+    # Do not inject TalkBack/Android Accessibility Suite into the acceptance
+    # device.  It is an unrelated process and on hosted Android 35 images it
+    # can itself hang, producing an "Android Accessibility Suite isn't
+    # responding" modal over the real V1 Dashboard and masking the client
+    # crash/import result.  The harness uses adb UI hierarchy and fixed app
+    # coordinates directly, so no external accessibility service is needed.
     return launch_explicit_activity()
 
 def wait_process():
