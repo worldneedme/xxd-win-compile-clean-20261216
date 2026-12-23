@@ -4,7 +4,7 @@ This deliberately exercises the same framed legacy named-pipe protocol used by
 the Dart/Rust bridge.  It records complete non-secret RPC responses so an
 apply/start failure cannot be mistaken for a live-but-unconfigured process.
 """
-import json, os, socket, subprocess, sys, tempfile, time, urllib.request
+import json, os, re, socket, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 import psutil
@@ -46,7 +46,16 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
     address = r"\\.\pipe\FlClashCore_l1_" + os.urandom(8).hex()
     pipe = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
     proc = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    result = {"core": str(core), "pid": proc.pid, "rpc": []}
+    controller_secret = "l1-" + os.urandom(16).hex()
+    legacy_args = {
+        "base": {"path": str(profile), "overlay": "{}"},
+        "selected-map": {},
+        "options": {},
+        "external-controller": "127.0.0.1:9090",
+        "secret": controller_secret,
+    }
+    result = {"core": str(core), "pid": proc.pid, "rpc": [],
+              "requested_external_controller": legacy_args["external-controller"]}
     try:
         win32pipe.ConnectNamedPipe(pipe, None)
         seq = [0]
@@ -59,7 +68,10 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
             return response
         call("core.init", {"home-dir": str(home), "version": 0})
         # This is the exact legacy request shape translated by tools/concord-v1/legacy/mod.rs.
-        call("config.setup", {"base": {"path": str(profile), "overlay": "{}"}, "selected-map": {}, "options": {}})
+        call("config.setup", legacy_args)
+        # Exercise the explicit 0.9.7-compatible alias as well.  It must use
+        # the same legacy bridge path, not a separate test-only shortcut.
+        call("config.apply", legacy_args)
         validation = call("config.validate", {"path": str(profile)})
         result["config_validate_is_null"] = validation.get("result") is None
         if not result["config_validate_is_null"]:
@@ -71,6 +83,19 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
         while time.time() < deadline and not port_open(7890): time.sleep(1)
         result["listener_7890"] = port_open(7890)
         if not result["listener_7890"]: raise RuntimeError("config.apply succeeded but 7890 did not listen")
+        controller_request = urllib.request.Request(
+            "http://127.0.0.1:9090/version",
+            headers={"Authorization": f"Bearer {controller_secret}"},
+        )
+        try:
+            with urllib.request.urlopen(controller_request, timeout=5) as response:
+                result["controller_http_status"] = response.status
+                result["controller_http_body"] = response.read().decode("utf-8", "replace")
+        except Exception as exc:
+            result["controller_http_error"] = repr(exc)
+            raise RuntimeError(f"controller bearer API did not connect: {exc!r}")
+        if result["controller_http_status"] != 200:
+            raise RuntimeError(f"controller bearer API returned {result['controller_http_status']}")
         codes = []; attempts = []
         proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
         opener = urllib.request.build_opener(proxy)
@@ -92,11 +117,33 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
         result["error"] = repr(exc)
         raise
     finally:
+        try:
+            netstat = subprocess.run(["netstat", "-ano"], capture_output=True, text=True, check=False)
+            result["netstat_listeners"] = [line for line in netstat.stdout.splitlines()
+                                            if re.search(r"(?:9090|7890)", line)]
+            result["netstat_returncode"] = netstat.returncode
+        except Exception as exc:
+            result["netstat_error"] = repr(exc)
+        try:
+            proc.terminate()
+            proc.wait(timeout=5)
+        except Exception:
+            try: proc.kill()
+            except Exception: pass
+        try:
+            stdout, stderr = proc.communicate(timeout=5)
+        except Exception:
+            stdout, stderr = "", ""
+        (OUT / "l1-core-stdout.txt").write_text(stdout, encoding="utf-8", errors="replace")
+        (OUT / "l1-core-stderr.txt").write_text(stderr, encoding="utf-8", errors="replace")
+        config_files = list(home.rglob("config.yaml"))
+        effective = []
+        for path in config_files:
+            text = path.read_text(encoding="utf-8", errors="replace")
+            match = re.search(r"(?m)^\s*external-controller\s*:\s*(.*?)\s*$", text)
+            effective.append({"path": str(path), "external_controller": match.group(1) if match else None})
+        result["effective_config_files"] = effective
         try: (OUT / "l1-core-contract.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
         except Exception: pass
         try: win32file.CloseHandle(pipe)
         except Exception: pass
-        try: proc.terminate(); proc.wait(timeout=5)
-        except Exception:
-            try: proc.kill()
-            except Exception: pass
