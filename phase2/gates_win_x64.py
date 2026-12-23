@@ -534,7 +534,7 @@ def dismiss_stale_import_dialog():
         return False
     return False
 
-def open_profiles_page(method, stage):
+def open_profiles_page(method, stage_name):
     """Open Profiles, retrying only through OCR or one strict app-owned OK modal."""
     # Hosted runners can surface a separate Windows OK dialog a moment after
     # the app starts.  Clear only the unique external dialog before resolving
@@ -553,7 +553,7 @@ def open_profiles_page(method, stage):
         dismissed = dismiss_owned_ok_dialog() or dismissed
         dismissed = dismiss_stale_import_dialog() or dismissed
         if dismissed:
-            stage("profiles-owned-modal-retry")
+            stage_name("profiles-owned-modal-retry")
             method += "+owned-modal-page-retry"
             # Re-focus the app after a modal disappears.  Hosted Windows ARM
             # can expose stale UIA trees for one polling cycle.
@@ -584,7 +584,7 @@ def open_profiles_page(method, stage):
                     last_error = exc
                     time.sleep(.7)
             else:
-                stage("profiles-ocr-retry")
+                stage_name("profiles-ocr-retry")
                 click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
                 method += "+ocr-page-retry"
                 page_bounds = wait_for_content_page("Profiles", timeout=12)
