@@ -2280,11 +2280,24 @@ def one_round(n):
         idle = snap(f"idle-{n}.png")
         validate_g4(OUT / f"idle-{n}.png", False, n >= 3)
         click_power_button(n, False, 1)
-        time.sleep(15)
+        deadline = time.time() + 75
+        active_before = []
+        while time.time() < deadline:
+            if not core_proc():
+                time.sleep(2)
+                continue
+            active_before = configured_core_listeners(proxy_port)
+            if active_before:
+                break
+            time.sleep(3)
         if not core_proc(): raise RuntimeError("FlClashCore.exe did not remain alive after power-on")
-        active_before = configured_core_listeners(proxy_port)
         before = {row["pid"] for row in active_before}
-        if not before: raise RuntimeError("FlClashCore.exe did not open configured loopback listener")
+        if not before:
+            (OUT / f"listener-diagnostic-{n}.json").write_text(json.dumps({
+                "configured_port": proxy_port, "all_core_listeners": core_listeners(),
+                "wait_seconds": 75,
+            }, indent=2), encoding="utf-8")
+            raise RuntimeError("FlClashCore.exe did not open configured loopback listener")
         time.sleep(30)
         active_after = configured_core_listeners(proxy_port)
         surviving = sorted(before & {row["pid"] for row in active_after} & {item.pid for item in core_proc()})
