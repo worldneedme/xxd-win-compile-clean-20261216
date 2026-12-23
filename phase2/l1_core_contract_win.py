@@ -48,11 +48,10 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
     result = {"core": str(core), "pid": proc.pid, "rpc": []}
     try:
         win32pipe.ConnectNamedPipe(pipe, None)
-        seq = 0
+        seq = [0]
         def call(method, args):
-            nonlocal seq
-            seq += 1
-            response = rpc_call(pipe, seq, method, args)
+            seq[0] += 1
+            response = rpc_call(pipe, seq[0], method, args)
             result["rpc"].append({"method": method, "request": args, "response": response})
             if isinstance(response, dict) and (response.get("error") or response.get("err")):
                 raise RuntimeError(f"{method} returned error: {json.dumps(response, ensure_ascii=False)}")
