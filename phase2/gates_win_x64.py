@@ -675,7 +675,11 @@ def deep_link_import_subscription(n, exe=None):
             if exe is not None:
                 subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(8)
+                # Let the Flutter bootstrap reach initAppLinksListen before
+                # the registered ShellExecute retry; hosted runners often
+                # need more than one frame before the cold-start listener is
+                # attached.
+                time.sleep(20)
             os.startfile(deep_link)
         except Exception as exc:
             row["status"] = type(exc).__name__
