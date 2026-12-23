@@ -60,6 +60,10 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
         call("core.init", {"home-dir": str(home), "version": 0})
         # This is the exact legacy request shape translated by tools/concord-v1/legacy/mod.rs.
         call("config.setup", {"base": {"path": str(profile), "overlay": "{}"}, "selected-map": {}, "options": {}})
+        validation = call("config.validate", {"path": str(profile)})
+        result["config_validate_is_null"] = validation.get("result") is None
+        if not result["config_validate_is_null"]:
+            raise RuntimeError(f"valid profile config.validate was not null: {validation}")
         result["apply_succeeded"] = True
         call("listener.start", {})
         result["listener_start_succeeded"] = True
