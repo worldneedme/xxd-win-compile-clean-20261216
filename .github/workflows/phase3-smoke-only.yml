@@ -29,8 +29,44 @@ permissions:
   contents: read
 
 jobs:
+  l1-windows-core:
+    name: Windows x64 L1 core contract
+    if: ${{ inputs.windows_x64_only }}
+    runs-on: windows-latest
+    timeout-minutes: 15
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-windows-amd64
+          path: build
+      - name: Install L1 dependencies
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check pywin32 psutil
+      - name: Run headless config.setup/apply/listener/204 contract
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem build -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
+          if (-not $setup) { throw 'setup artifact missing' }
+          python phase2/l1_core_contract_win.py $setup.FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: l1-windows-core-${{ github.run_id }}
+          path: evidence/
+
   windows:
     name: Windows ${{ matrix.arch }} smoke-only
+    needs: l1-windows-core
+    if: ${{ always() && (!inputs.windows_x64_only || needs.l1-windows-core.result == 'success') }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.windows_x64_only && '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]}' || '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}') }}

@@ -1,0 +1,90 @@
+"""Headless Windows Concord contract gate.
+
+This deliberately exercises the same framed legacy named-pipe protocol used by
+the Dart/Rust bridge.  It records complete non-secret RPC responses so an
+apply/start failure cannot be mistaken for a live-but-unconfigured process.
+"""
+import json, os, socket, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+import psutil
+import win32file, win32pipe
+
+URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
+OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
+SETUP = Path(sys.argv[1]).resolve()
+
+def rpc_call(handle, seq, method, arguments):
+    body = json.dumps({"id": str(seq), "method": method, "arguments": arguments}, separators=(",", ":")).encode()
+    win32file.WriteFile(handle, len(body).to_bytes(4, "little") + body)
+    size = int.from_bytes(win32file.ReadFile(handle, 4)[1], "little")
+    raw = win32file.ReadFile(handle, size)[1]
+    return json.loads(raw)
+
+def port_open(port):
+    with socket.socket() as s:
+        s.settimeout(1)
+        return s.connect_ex(("127.0.0.1", port)) == 0
+
+if not URL.startswith("https://"):
+    raise SystemExit("subscription secret missing or not https")
+with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
+    td = Path(td)
+    profile = td / "profile.yaml"
+    req = urllib.request.Request(URL, headers={"User-Agent": "WONDERX-V1"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        payload = response.read()
+    profile.write_bytes(payload)
+    (OUT / "l1-subscription-meta.json").write_text(json.dumps({"bytes": len(payload), "path": str(profile)}), encoding="utf-8")
+
+    install = subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], capture_output=True, text=True, timeout=180)
+    (OUT / "l1-installer.json").write_text(json.dumps({"returncode": install.returncode, "stdout": install.stdout[-4000:], "stderr": install.stderr[-4000:]}), encoding="utf-8")
+    roots = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")), Path(os.environ.get("LOCALAPPDATA", ".")) / "Programs", Path(os.environ.get("RUNNER_TEMP", "."))]
+    core = next((p for root in roots if root.exists() for p in root.rglob("FlClashCore.exe")), None)
+    if not core: raise RuntimeError("FlClashCore.exe not found after installation")
+    address = r"\\.\pipe\FlClashCore_l1_" + os.urandom(8).hex()
+    pipe = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
+    proc = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    result = {"core": str(core), "pid": proc.pid, "rpc": []}
+    try:
+        win32pipe.ConnectNamedPipe(pipe, None)
+        seq = 0
+        def call(method, args):
+            nonlocal seq
+            seq += 1
+            response = rpc_call(pipe, seq, method, args)
+            result["rpc"].append({"method": method, "request": args, "response": response})
+            if isinstance(response, dict) and (response.get("error") or response.get("err")):
+                raise RuntimeError(f"{method} returned error: {json.dumps(response, ensure_ascii=False)}")
+            return response
+        home = td / "home"; home.mkdir()
+        call("core.init", {"home-dir": str(home), "version": 0})
+        # This is the exact legacy request shape translated by tools/concord-v1/legacy/mod.rs.
+        call("config.setup", {"base": {"path": str(profile), "overlay": "{}"}, "selected-map": {}, "options": {}})
+        result["apply_succeeded"] = True
+        call("listener.start", {})
+        result["listener_start_succeeded"] = True
+        deadline = time.time() + 30
+        while time.time() < deadline and not port_open(7890): time.sleep(1)
+        result["listener_7890"] = port_open(7890)
+        if not result["listener_7890"]: raise RuntimeError("config.apply succeeded but 7890 did not listen")
+        codes = []
+        for i in range(3):
+            request = urllib.request.Request("http://www.gstatic.com/generate_204", headers={"User-Agent": "WONDERX-V1"})
+            proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
+            opener = urllib.request.build_opener(proxy)
+            with opener.open(request, timeout=20) as response: codes.append(response.status)
+        result["generate_204"] = codes
+        if codes != [204, 204, 204]: raise RuntimeError(f"generate_204 expected [204,204,204], got {codes}")
+    except Exception as exc:
+        result["error"] = repr(exc)
+        raise
+    finally:
+        try: (OUT / "l1-core-contract.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+        except Exception: pass
+        try: win32file.CloseHandle(pipe)
+        except Exception: pass
+        try: proc.terminate(); proc.wait(timeout=5)
+        except Exception:
+            try: proc.kill()
+            except Exception: pass
