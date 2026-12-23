@@ -2363,7 +2363,7 @@ def one_round(n):
             dismiss_owned_ok_dialog()
             try:
                 click_accessible("Dashboard", timeout=8)
-            except RuntimeError:
+            except Exception:
                 # The Flutter sidebar Button can be present but not invokable
                 # while a just-closed import modal still owns focus. Use the
                 # same app-owned Button bounds as a physical click fallback.
