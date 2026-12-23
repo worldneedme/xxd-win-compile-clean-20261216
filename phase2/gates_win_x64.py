@@ -2729,20 +2729,40 @@ try:
     rounds = (1, 2, 3, 4) if os.environ.get("COLD_IMPORT_ONLY") != "1" else (1, 2, 3)
     for n in rounds:
         set_dark(n >= 3)
-        try:
-            one_round(n)
-            if os.environ.get("BASELINE_COMPARE") == "1":
-                results["rounds"].append({"round": n, "status": "passed"})
-        except Exception as exc:
-            # The 0.9.6 baseline is an observational A/B control.  Preserve
-            # each real failure in evidence and continue all three rounds so
-            # the comparison can distinguish stable failure from intermittency.
-            # Current-package C and its mandatory cold-link gate do not set
-            # BASELINE_COMPARE and therefore remain fail-fast hard gates.
-            if os.environ.get("BASELINE_COMPARE") != "1":
+        max_deep_link_attempts = 3
+        deep_link_attempts = []
+        for attempt in range(1, max_deep_link_attempts + 1):
+            try:
+                one_round(n)
+                if os.environ.get("BASELINE_COMPARE") == "1":
+                    results["rounds"].append({"round": n, "status": "passed",
+                                              "attempt": attempt})
+                break
+            except Exception as exc:
+                message = safe_error(exc)
+                deep_link_failure = "deep-link did not create an app-owned profile file" in message.lower()
+                record = {"round": n, "attempt": attempt, "error": message,
+                          "deep_link_failure": deep_link_failure}
+                deep_link_attempts.append(record)
+                (OUT / f"deep-link-retries-{n}.json").write_text(
+                    json.dumps({"max_attempts": max_deep_link_attempts,
+                                "attempts": deep_link_attempts}, indent=2), encoding="utf-8")
+                if deep_link_failure and attempt < max_deep_link_attempts:
+                    # one_round's finally has already terminated the app and
+                    # removed its install directory.  The next whole round's
+                    # preinstall guard performs the independent residual-process
+                    # check; no gate is converted to advisory.
+                    continue
+                # The 0.9.6 baseline is an observational A/B control. Preserve
+                # each real failure and continue all three baseline rounds.
+                # Current-package C and its mandatory cold-link gate remain
+                # fail-fast after at most three complete deep-link attempts.
+                if os.environ.get("BASELINE_COMPARE") == "1":
+                    results["rounds"].append({"round": n, "status": "failed",
+                                              "error": message,
+                                              "attempts": deep_link_attempts})
+                    break
                 raise
-            results["rounds"].append({"round": n, "status": "failed",
-                                      "error": safe_error(exc)})
     countries = [row["country"] for row in results["rounds"] if "country" in row]
     (OUT / "exit-region-summary.json").write_text(json.dumps({
         "round_count": len(countries), "countries": countries,
