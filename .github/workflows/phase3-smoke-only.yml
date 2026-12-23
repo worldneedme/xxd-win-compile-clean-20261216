@@ -127,6 +127,7 @@ jobs:
           EVIDENCE_DIR: evidence/baseline-096
           COLD_IMPORT_ONLY: '1'
           IMPORT_MODE: deep
+          BASELINE_COMPARE: '1'
         run: |
           $ErrorActionPreference = 'Stop'
           $old = Get-ChildItem baseline-096 -Filter '*windows-amd64-setup.exe' | Select-Object -First 1

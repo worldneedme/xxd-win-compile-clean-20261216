@@ -2578,8 +2578,21 @@ try:
     rounds = (1, 2, 3, 4) if os.environ.get("COLD_IMPORT_ONLY") != "1" else (1, 2, 3)
     for n in rounds:
         set_dark(n >= 3)
-        one_round(n)
-    countries = [row["country"] for row in results["rounds"]]
+        try:
+            one_round(n)
+            if os.environ.get("BASELINE_COMPARE") == "1":
+                results["rounds"].append({"round": n, "status": "passed"})
+        except Exception as exc:
+            # The 0.9.6 baseline is an observational A/B control.  Preserve
+            # each real failure in evidence and continue all three rounds so
+            # the comparison can distinguish stable failure from intermittency.
+            # Current-package C and its mandatory cold-link gate do not set
+            # BASELINE_COMPARE and therefore remain fail-fast hard gates.
+            if os.environ.get("BASELINE_COMPARE") != "1":
+                raise
+            results["rounds"].append({"round": n, "status": "failed",
+                                      "error": safe_error(exc)})
+    countries = [row["country"] for row in results["rounds"] if "country" in row]
     (OUT / "exit-region-summary.json").write_text(json.dumps({
         "round_count": len(countries), "countries": countries,
         "distinct_country_count": len(set(countries)),
@@ -2588,7 +2601,7 @@ try:
     # 0.9.6 comparison: its contract ends at profile/database persistence and
     # does not require running the core or observing two exit regions.  Keep
     # the two-region requirement mandatory for the normal C/full smoke path.
-    if os.environ.get("COLD_IMPORT_ONLY") != "1" and len(set(countries)) < 2:
+    if os.environ.get("BASELINE_COMPARE") != "1" and len(set(countries)) < 2:
         raise RuntimeError("at least two distinct actual exit regions are required")
 except Exception as exc:
     results["status"] = "failed"
