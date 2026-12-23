@@ -637,7 +637,7 @@ def deep_link_import_subscription(n, exe=None):
     # forwards a URL to that existing single instance and app_links never sees
     # a cold-start argv.  Clear both shell names before the supported URL path.
     def kill_app_shells():
-        for image in ("WONDERX-V1.exe", "FlClash.exe"):
+        for image in ("WONDERX-V1.exe", "FlClash.exe", "fl_clash.exe"):
             subprocess.run(["taskkill", "/IM", image, "/F"],
                            capture_output=True, check=False)
     query = urllib.parse.urlencode({"url": URL})
@@ -716,6 +716,15 @@ def deep_link_import_subscription(n, exe=None):
                         env=shell_env, capture_output=True, timeout=30, check=False)
                     time.sleep(4)
                     dismiss_owned_ok_dialog()
+                    if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                        # Last resort within the same registered URL scheme:
+                        # Windows' native FileProtocolHandler. This does not
+                        # open or fill the Import form.
+                        subprocess.Popen(
+                            ["rundll32.exe", "url.dll,FileProtocolHandler", deep_link],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                        time.sleep(4)
+                        dismiss_owned_ok_dialog()
                 confirmation_attempts += 1
                 if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                     break
