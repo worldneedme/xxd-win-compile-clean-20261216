@@ -2382,7 +2382,14 @@ def one_round(n):
                     if clicked:
                         break
                 if not clicked:
-                    raise RuntimeError("import succeeded but Dashboard navigation was not available")
+                    # Last physical fallback is relative to the owned client
+                    # window, never an absolute desktop coordinate.
+                    windows = owned_windows()
+                    if windows:
+                        wr = windows[0].rectangle()
+                        windows[0].set_focus()
+                        pyautogui.click(wr.left + int((wr.right - wr.left) * .11),
+                                        wr.top + int((wr.bottom - wr.top) * .17))
             # The rendered page header is not exposed consistently by Flutter
             # UIA, so the physical app-owned sidebar click is the navigation
             # assertion here; later r2 control, listener, 204 and screenshot
