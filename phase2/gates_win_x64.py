@@ -1419,6 +1419,22 @@ def click_power_button(n=None, expected_running=None, attempt=1):
                 continue
     method = "scaled-coordinate"
     bounds = None
+    # Flutter exposes the same r2 control through both its semantic Button
+    # node and a duplicate wrapper on some hosted Windows images.  Treat
+    # identical bounds as one physical control; distinct visible controls
+    # remain a hard failure.
+    unique_matches = []
+    seen_bounds = set()
+    for element in matches:
+        try:
+            rect = element.rectangle()
+            bounds_key = (rect.left, rect.top, rect.right, rect.bottom)
+        except Exception:
+            continue
+        if bounds_key not in seen_bounds:
+            seen_bounds.add(bounds_key)
+            unique_matches.append(element)
+    matches = unique_matches
     if len(matches) > 1:
         raise RuntimeError("owned UI power control is not unique")
     if matches:
