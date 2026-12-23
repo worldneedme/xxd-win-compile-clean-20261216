@@ -271,7 +271,7 @@ FIXED_ERROR_MESSAGES = {
     "owned UI text target not found", "owned UI search field not found",
     "owned UI application window not found",
     "MATCH rule does not identify a proxy group", "MATCH group is not manually selectable",
-    "MATCH group has no Chinese proxy nodes", "proxy curl did not return 204",
+    "MATCH group has no Chinese proxy nodes", "MATCH group has no selectable proxy nodes", "proxy curl did not return 204",
     "could not verify actual exit country through loopback proxy",
     "CountryFlag semantics label did not match actual exit country",
     "setup default path did not contain WONDERX-V1.exe",
@@ -1847,8 +1847,17 @@ def routable_node_selection(data, n, base_index=None):
         name for name in (group.get("proxies") or [])
         if name in proxies and re.search(r"[\u3400-\u9fff]", str(name))
     ))
+    # Subscription contents are server-side and may contain no CJK-labelled
+    # node on a valid run. Keep the same selector/204/country hard gates and
+    # use the group's actual proxy order as the deterministic fallback; do
+    # not fabricate or inject a node.
+    candidate_kind = "cjk" if names else "group-order"
     if not names:
-        raise RuntimeError("MATCH group has no Chinese proxy nodes")
+        names = list(dict.fromkeys(
+            name for name in (group.get("proxies") or []) if name in proxies
+        ))
+    if not names:
+        raise RuntimeError("MATCH group has no selectable proxy nodes")
     if len(names) <= 4:
         index = (n - 1) % len(names)
     else:
@@ -1860,7 +1869,8 @@ def routable_node_selection(data, n, base_index=None):
             raise RuntimeError("round 1 base index is outside Chinese proxy candidates")
         index = base_index
     metadata = {"round": n, "candidate_count": len(names), "node_index": index,
-                "group_type": group_type, "status": "parsed"}
+                "group_type": group_type, "candidate_kind": candidate_kind,
+                "status": "parsed"}
     return {"node": str(names[index]), "group": str(group["name"]), "metadata": metadata,
             "candidate_names": [str(name) for name in names], "base_index": index}
 
