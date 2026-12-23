@@ -154,11 +154,12 @@ def redacted_tree(roots, name, limit=12000):
     (OUT / name).write_text(json.dumps({"entries": rows, "truncated": len(rows) >= limit}, indent=2), encoding="utf-8")
 
 def scheme_check():
-    """Check HKCR registration while redacting command paths and values."""
+    """Check HKCR registration with redacted target-path diagnostics."""
     import winreg
     out = []
     for scheme in ("clash", "clashmeta", "flclash"):
-        item = {"scheme": scheme, "registered": False, "has_url_protocol": False, "command_basename_sha256": None}
+        item = {"scheme": scheme, "registered": False, "has_url_protocol": False,
+                "command_basename_sha256": None, "command_target_exists": None}
         try:
             with winreg.OpenKey(winreg.HKEY_CLASSES_ROOT, scheme) as key:
                 item["registered"] = True
@@ -170,8 +171,11 @@ def scheme_check():
                     with winreg.OpenKey(key, r"shell\\open\\command") as command:
                         raw, _ = winreg.QueryValueEx(command, None)
                         raw = str(raw)
-                        basename = Path(raw.split('"')[-2] if '"' in raw else raw.split()[0]).name
+                        quoted = [part.strip() for part in raw.split('"') if ".exe" in part.lower()]
+                        target = quoted[0] if quoted else raw.split()[0]
+                        basename = Path(target).name
                         item["command_basename_sha256"] = hashlib.sha256(basename.encode("utf-8")).hexdigest()
+                        item["command_target_exists"] = Path(target).exists()
                 except (OSError, IndexError):
                     pass
         except OSError:
@@ -657,6 +661,18 @@ def deep_link_import_subscription(n, exe=None):
         for image in ("WONDERX-V1.exe", "FlClash.exe", "fl_clash.exe"):
             subprocess.run(["taskkill", "/IM", image, "/F"],
                            capture_output=True, check=False)
+    def wait_for_app_shells(timeout=30):
+        deadline = time.time() + timeout
+        names = {"wonderx-v1.exe", "flclash.exe", "fl_clash.exe"}
+        while time.time() < deadline:
+            alive = []
+            for proc in psutil.process_iter(["name"]):
+                if (proc.info.get("name") or "").lower() in names:
+                    alive.append(proc)
+            if not alive:
+                return True
+            time.sleep(.5)
+        return False
     query = urllib.parse.urlencode({"url": URL})
     stage("dispatch")
     attempts = []
@@ -665,7 +681,9 @@ def deep_link_import_subscription(n, exe=None):
     # a second process that exits before app_links can receive argv.  Launch the
     # URI as the first process so the client's own initial-link path handles it.
     kill_app_shells()
-    time.sleep(2)
+    if not wait_for_app_shells():
+        raise RuntimeError("stale Windows app instance remained after termination")
+    time.sleep(1)
     # Try each scheme that the installed V1 package actually registered. Some
     # hosted overwrite installs retain the upstream alias as the active
     # app_links route even though `clash` is present in the registry. Each
