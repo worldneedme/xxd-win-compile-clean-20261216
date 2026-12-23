@@ -1,5 +1,5 @@
 """Windows G3/G4 harness. It never prints or persists the subscription value."""
-import base64, binascii, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, traceback, urllib.parse, urllib.request
+import base64, binascii, ctypes, hashlib, json, os, re, secrets, shutil, sqlite3, subprocess, sys, time, traceback, urllib.parse, urllib.request
 from pathlib import Path
 
 import psutil
@@ -2140,6 +2140,62 @@ def selected_node_match_counts(name):
 def core_proc():
     return [p for p in psutil.process_iter(["name", "pid"]) if (p.info["name"] or "").lower() == "flclashcore.exe"]
 
+APP_PROCESS_NAMES = {
+    "wonderx-v1.exe", "wonderx-v1-helper.exe", "flclash.exe", "fl_clash.exe",
+    "flclashcore.exe",
+}
+
+def process_snapshot(label):
+    rows = []
+    for proc in psutil.process_iter(["pid", "ppid", "name", "exe", "cmdline", "status", "create_time"]):
+        try:
+            info = proc.info
+            name = (info.get("name") or "").lower()
+            if name not in APP_PROCESS_NAMES:
+                continue
+            rows.append({
+                "pid": info.get("pid"), "ppid": info.get("ppid"), "name": info.get("name"),
+                "exe": info.get("exe"), "cmdline": info.get("cmdline"),
+                "status": info.get("status"), "create_time": info.get("create_time"),
+            })
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+    path = OUT / f"process-snapshot-{label}.json"
+    path.write_text(json.dumps({"label": label, "processes": rows}, indent=2), encoding="utf-8")
+    return rows
+
+def ensure_no_app_processes(label, timeout=30):
+    process_snapshot(label + "-before")
+    for image in ("WONDERX-V1.exe", "WONDERX-V1-Helper.exe", "FlClash.exe", "fl_clash.exe", "FlClashCore.exe"):
+        subprocess.run(["taskkill", "/IM", image, "/F"], capture_output=True, check=False)
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if not process_snapshot(label + "-wait"):
+            process_snapshot(label + "-after")
+            return
+        time.sleep(.5)
+    remaining = process_snapshot(label + "-after")
+    raise RuntimeError(f"application processes remained before smoke: {len(remaining)}")
+
+def capture_raw_client_logs(roots, label):
+    destination = OUT / f"raw-client-logs-{label}"
+    destination.mkdir(parents=True, exist_ok=True)
+    copied = []
+    for root in roots:
+        root = Path(root)
+        if not root.exists():
+            continue
+        for path in root.rglob("*"):
+            if not path.is_file() or not re.search(r"(log|stderr|stdout|core|helper)", path.name, re.I):
+                continue
+            try:
+                target = destination / f"{hashlib.sha256(str(path).encode()).hexdigest()[:16]}-{path.name}"
+                shutil.copyfile(path, target)
+                copied.append({"source": str(path), "artifact": str(target), "bytes": path.stat().st_size})
+            except (OSError, PermissionError):
+                continue
+    (OUT / f"raw-client-logs-{label}.json").write_text(json.dumps(copied, indent=2), encoding="utf-8")
+
 
 def proxy_curl_attempt(target_class, url, port=None):
     command = ["curl.exe", "--silent", "--show-error", "--max-time", "20"]
@@ -2355,6 +2411,7 @@ def start_direct_core(core, profile, n):
 def one_round(n):
     direct_core = None
     pipe_handle = None
+    ensure_no_app_processes(f"round-{n}-preinstall")
     subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], check=True, timeout=180)
     roots = [Path(os.environ.get("ProgramFiles", r"C:\Program Files")), Path(os.environ.get("LOCALAPPDATA", ".")) / "Programs", Path(os.environ["RUNNER_TEMP"])]
     exe = None
@@ -2571,6 +2628,8 @@ def one_round(n):
                     "node_selection": selection_metadata, "status": "passed"})
         print(f"round {n} passed: theme={'dark' if n >= 3 else 'light'}, exit_country={country['country_code']}")
     except Exception as exc:
+        process_snapshot(f"round-{n}-failure")
+        capture_raw_client_logs((install_dir, USER_APPDATA, USER_LOCALAPPDATA), f"round-{n}-failure")
         withheld = 0
         for prefix in ("idle", "connected"):
             for image_path in OUT.glob(f"{prefix}-{n}*.png"):
