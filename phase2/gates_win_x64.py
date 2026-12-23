@@ -2311,7 +2311,16 @@ def one_round(n):
         # URL import leaves the app on Profiles. Return through the app's own
         # Dashboard navigation before locating the r2 power control; otherwise
         # a valid import is mistaken for a missing start/listener.
-        if not click_accessible("Dashboard", timeout=15):
+        dashboard_visible = False
+        for win in owned_windows():
+            try:
+                dashboard_visible = dashboard_visible or any(
+                    c.is_visible() and (c.window_text() or "").strip().lower() == "dashboard"
+                    for c in win.descendants()
+                )
+            except Exception:
+                pass
+        if not dashboard_visible and not click_accessible("Dashboard", timeout=15):
             raise RuntimeError("import succeeded but Dashboard navigation was not available")
         time.sleep(3)
         base_selection = choose_routable_chinese_node(profile, n)
