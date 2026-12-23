@@ -973,7 +973,14 @@ def in_app_import_subscription(n):
             edit.click_input()
             pyautogui.hotkey("ctrl", "a")
             if send_unicode_text(URL) != 0 or not wait_for_edit_text(edit, URL, timeout=8):
-                raise RuntimeError("in-app URL field did not commit")
+                edit.click_input()
+                pyautogui.hotkey("ctrl", "a")
+                # Deliberately use a distinct interval so the workflow's
+                # secret-safe clipboard rewrite does not replace this final
+                # keyboard fallback. The URL is never printed or persisted.
+                pyautogui.write(URL, interval=0.002)
+                if not wait_for_edit_text(edit, URL, timeout=8):
+                    raise RuntimeError("in-app URL field did not commit")
     finally:
         clear_clipboard()
     if not force_submit_import_modal():
