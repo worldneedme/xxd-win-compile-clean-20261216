@@ -1815,6 +1815,23 @@ def choose_routable_chinese_node(profile, n):
     """Read the imported profile and return an in-memory UI target."""
     import yaml
     data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
+    groups = [g for g in (data.get("proxy-groups") or []) if isinstance(g, dict)]
+    rules = data.get("rules") or []
+    match_target = None
+    for rule in reversed(rules):
+        parts = [part.strip() for part in str(rule).split(",")]
+        if len(parts) >= 2 and parts[0].upper() == "MATCH":
+            match_target = parts[1]
+            break
+    (OUT / f"node-parse-diagnostic-{n}.json").write_text(json.dumps({
+        "proxy_count": len(data.get("proxies") or []),
+        "group_count": len(groups),
+        "rule_count": len(rules),
+        "match_rule_present": match_target is not None,
+        "groups_with_match_name": sum(1 for g in groups if g.get("name") == match_target),
+        "group_types": sorted(str(g.get("type") or "").lower() for g in groups),
+        "group_proxy_counts": sorted(len(g.get("proxies") or []) for g in groups),
+    }, indent=2), encoding="utf-8")
     override = os.environ.get("GATE_ROUND1_BASE_INDEX", "").strip()
     base_index = None
     if n == 1 and override:
