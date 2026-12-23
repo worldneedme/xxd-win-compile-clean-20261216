@@ -2247,16 +2247,33 @@ def one_round(n):
         database_before = profile_database_state(roots)
         before_counts = {row["db_sha256"]: row.get("profiles", 0) for row in database_before if "db_sha256" in row}
         deep_link_import_subscription(n, exe)
-        new_profiles = imported_profile_paths(roots) - profiles_before
-        database_after = profile_database_state(roots)
-        database_created = any(
-            row.get("profiles", 0) > before_counts.get(row.get("db_sha256"), 0)
-            for row in database_after
-            if "db_sha256" in row
-        )
-        profile = find_imported_profile(roots, new_profiles)
+        # The supported URL handler writes the YAML before its profile-store
+        # transaction commits.  Poll the two independent hard conditions
+        # together so a transient commit window is not reported as a generic
+        # RuntimeError, while still refusing unless both are true.
+        import_deadline = time.time() + 30
+        new_profiles = set()
+        database_after = []
+        database_created = False
+        profile = None
+        while time.time() < import_deadline:
+            new_profiles = imported_profile_paths(roots) - profiles_before
+            database_after = profile_database_state(roots)
+            database_created = any(
+                row.get("profiles", 0) > before_counts.get(row.get("db_sha256"), 0)
+                for row in database_after
+                if "db_sha256" in row
+            )
+            try:
+                profile = find_imported_profile(roots, new_profiles)
+            except OSError:
+                profile = None
+            if profile is not None and database_created:
+                break
+            time.sleep(.5)
         import_state = {"new_profile_files": len(new_profiles), "database_row_created": database_created,
-                        "before": database_before, "after": database_after}
+                        "before": database_before, "after": database_after,
+                        "database_wait_seconds": round(30 - max(0, import_deadline - time.time()), 1)}
         (OUT / f"profile-import-state-{n}.json").write_text(json.dumps(import_state, indent=2), encoding="utf-8")
         if profile is None or not database_created:
             capture_import_diagnostics(n, (appdata, localappdata, TEMP_DIR))
