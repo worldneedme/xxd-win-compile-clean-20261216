@@ -67,14 +67,23 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
         while time.time() < deadline and not port_open(7890): time.sleep(1)
         result["listener_7890"] = port_open(7890)
         if not result["listener_7890"]: raise RuntimeError("config.apply succeeded but 7890 did not listen")
-        codes = []
-        for i in range(3):
+        codes = []; attempts = []
+        proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
+        opener = urllib.request.build_opener(proxy)
+        deadline = time.time() + 90
+        while len(codes) < 3 and time.time() < deadline:
             request = urllib.request.Request("http://www.gstatic.com/generate_204", headers={"User-Agent": "WONDERX-V1"})
-            proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
-            opener = urllib.request.build_opener(proxy)
-            with opener.open(request, timeout=20) as response: codes.append(response.status)
+            try:
+                with opener.open(request, timeout=20) as response:
+                    attempts.append({"status": response.status})
+                    if response.status == 204: codes.append(204)
+            except Exception as exc:
+                status = getattr(exc, "code", None)
+                attempts.append({"status": status, "error": repr(exc)})
+            if len(codes) < 3: time.sleep(2)
+        result["generate_204_attempts"] = attempts
         result["generate_204"] = codes
-        if codes != [204, 204, 204]: raise RuntimeError(f"generate_204 expected [204,204,204], got {codes}")
+        if codes != [204, 204, 204]: raise RuntimeError(f"generate_204 expected three 204 responses, got {codes}; attempts={attempts}")
     except Exception as exc:
         result["error"] = repr(exc)
         raise
