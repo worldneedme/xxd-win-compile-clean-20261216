@@ -673,6 +673,12 @@ def deep_link_import_subscription(n, exe=None):
             # Android VIEW intent; direct executable argv is only a fallback
             # for images whose registration is missing or stale.
             os.startfile(deep_link)
+            # Forward the identical URL through the desktop client's argv
+            # transport as well. This is the same app import path and closes
+            # the cold-start ShellExecute/app_links race.
+            if exe is not None:
+                subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception as exc:
             row["status"] = type(exc).__name__
             attempts.append(row)
