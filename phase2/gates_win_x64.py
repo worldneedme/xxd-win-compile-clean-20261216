@@ -936,6 +936,28 @@ def click_add_profile_button(n):
     }, indent=2), encoding="utf-8")
     raise RuntimeError("OCR could not locate empty-state Add profile button")
 
+def in_app_import_subscription(n):
+    """Import through Profiles' own URL form, not the external URL scheme."""
+    click_add_profile_button(n)
+    time.sleep(1)
+    edit = owned_edit(timeout=12, n=n, stage="profile-url-form")
+    edit.click_input()
+    pyautogui.hotkey("ctrl", "a")
+    set_clipboard(URL)
+    try:
+        pyautogui.hotkey("ctrl", "v")
+        if not wait_for_edit_text(edit, URL, timeout=8):
+            raise RuntimeError("in-app URL field did not commit")
+    finally:
+        clear_clipboard()
+    if not force_submit_import_modal():
+        raise RuntimeError("in-app URL import submit did not create a profile")
+    dismiss_submit_modal_if_visible()
+    dismiss_owned_ok_dialog()
+    (OUT / f"in-app-import-{n}.json").write_text(json.dumps({
+        "path": "Profiles URL form", "submitted": True, "url_logged": False,
+    }, indent=2), encoding="utf-8")
+
 def wait_for_scheme(timeout=25):
     end = time.time() + timeout
     last = scheme_check()
@@ -2306,7 +2328,13 @@ def one_round(n):
         profiles_before = imported_profile_paths(roots)
         database_before = profile_database_state(roots)
         before_counts = {row["db_sha256"]: row.get("profiles", 0) for row in database_before if "db_sha256" in row}
-        deep_link_import_subscription(n, exe)
+        if os.environ.get("IMPORT_MODE", "ui").lower() == "deep":
+            deep_link_import_subscription(n, exe)
+        else:
+            # C gate: use the same application import function the user reaches
+            # from Profiles, then keep all downstream runtime gates mandatory.
+            method, _ = open_profiles_page("startup", f"profiles-before-import-{n}")
+            in_app_import_subscription(n)
         # The supported URL handler writes the YAML before its profile-store
         # transaction commits.  Poll the two independent hard conditions
         # together so a transient commit window is not reported as a generic
@@ -2349,6 +2377,12 @@ def one_round(n):
         redacted_tree((("APPDATA", appdata), ("LOCALAPPDATA", localappdata), ("INSTALL", install_dir)), f"tree-after-import-{n}.json")
         schemes_after = scheme_check()
         (OUT / f"scheme-after-{n}.json").write_text(json.dumps(schemes_after, indent=2), encoding="utf-8")
+        if os.environ.get("COLD_IMPORT_ONLY") == "1":
+            (OUT / f"cold-import-{n}.json").write_text(json.dumps({
+                "round": n, "profile_files": len(new_profiles),
+                "database_row_created": database_created, "status": "passed",
+            }, indent=2), encoding="utf-8")
+            return
         p = launch_ui(exe, restricted)
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("UI-imported profile file was not retained")
@@ -2541,7 +2575,8 @@ def set_dark(dark):
 
 # Rounds 1-2 light theme, rounds 3-4 Windows dark theme (Hark UI review needs both).
 try:
-    for n in (1, 2, 3, 4):
+    rounds = (1, 2, 3, 4) if os.environ.get("COLD_IMPORT_ONLY") != "1" else (1, 2, 3)
+    for n in rounds:
         set_dark(n >= 3)
         one_round(n)
     countries = [row["country"] for row in results["rounds"]]

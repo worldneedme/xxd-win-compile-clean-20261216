@@ -13,6 +13,11 @@ on:
         required: true
         default: '50776585398'
         type: string
+      baseline_096_run:
+        description: Completed 0.9.6 run containing the Windows x64 installer for the cold-link baseline
+        required: false
+        default: '50681074795'
+        type: string
       include_android_arm64:
         description: Run Android arm64 smoke (normally disabled after KVM root cause)
         required: false
@@ -71,7 +76,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.windows_x64_only && '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]}' || '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 120
     environment: v1-public-encrypted-build
     steps:
       - uses: actions/checkout@v4
@@ -89,6 +94,13 @@ jobs:
           run-id: ${{ inputs.previous_run }}
           name: ${{ matrix.artifact }}
           path: previous
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.baseline_096_run }}
+          name: phase3-concord-windows-amd64
+          path: baseline-096
       - name: Install previous package, then current package and verify shortcut
         shell: pwsh
         run: |
@@ -108,12 +120,35 @@ jobs:
         run: |
           choco install tesseract --no-progress -y
           python -m pip install --disable-pip-version-check pywin32 pywinauto pyautogui pillow pytesseract scikit-image requests pyyaml psutil
+      - name: A — 0.9.6 cold-start deep-link baseline, three independent rounds
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence/baseline-096
+          COLD_IMPORT_ONLY: '1'
+          IMPORT_MODE: deep
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Get-ChildItem baseline-096 -Filter '*windows-amd64-setup.exe' | Select-Object -First 1
+          if (-not $old) { throw '0.9.6 baseline setup artifact missing' }
+          Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          python phase2/gates_win_x64.py $old.FullName
+      - name: B/C — install current package after baseline
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Get-ChildItem previous -Filter '${{ matrix.glob }}' | Select-Object -First 1
+          $new = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
+          if (-not $old -or -not $new) { throw 'setup artifact missing' }
+          Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Process $new.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Run full Windows smoke harness
         shell: pwsh
         env:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
           EVIDENCE_DIR: evidence
           MODE: formal
+          IMPORT_MODE: ui
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
@@ -124,6 +159,18 @@ jobs:
           $s = $s.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
           Set-Content -Path $p -Value $s -NoNewline
           python $p $setup.FullName
+      - name: Mandatory cold-start deep-link gate on current package
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence/cold-link-current
+          COLD_IMPORT_ONLY: '1'
+          IMPORT_MODE: deep
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
+          if (-not $setup) { throw 'current setup artifact missing' }
+          python phase2/gates_win_x64.py $setup.FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
