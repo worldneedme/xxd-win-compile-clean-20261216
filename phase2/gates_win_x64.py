@@ -2584,7 +2584,11 @@ try:
         "round_count": len(countries), "countries": countries,
         "distinct_country_count": len(set(countries)),
     }, indent=2), encoding="utf-8")
-    if len(set(countries)) < 2:
+    # A is deliberately a cold-start import reproducibility control for the
+    # 0.9.6 comparison: its contract ends at profile/database persistence and
+    # does not require running the core or observing two exit regions.  Keep
+    # the two-region requirement mandatory for the normal C/full smoke path.
+    if os.environ.get("COLD_IMPORT_ONLY") != "1" and len(set(countries)) < 2:
         raise RuntimeError("at least two distinct actual exit regions are required")
 except Exception as exc:
     results["status"] = "failed"
