@@ -229,6 +229,11 @@ FIXED_SIGNATURES = {
     "network_reset": ("connection reset", "unexpected eof"),
     "network_dns": ("dns", "no such host", "name resolution"),
     "network_schannel": ("schannel", "initializesecuritycontext", "sec_e_"),
+    # Keep the actual legacy bridge failure class visible in redacted log diagnostics.
+    "legacy_rpc_error": ("legacy request failed", "internal_error"),
+    "legacy_config_setup": ("config.setup", "config.apply", "applysetup"),
+    "legacy_listener_start": ("listener.start", "engine_start", "start_listeners"),
+    "listener_bind": ("bind", "listen", "listener", "mixed-port", "7890"),
 }
 
 def fixed_signatures(text):
