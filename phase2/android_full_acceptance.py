@@ -271,6 +271,19 @@ def select_chinese(which):
         # then keep the existing node-label hard check on the selector page.
         adb("shell", "input", "tap", "540", "2050", timeout=15)
         time.sleep(2)
+    # The hosted 1080x2400 layout can route the card tap to the Filters
+    # editor. Leave that page, then expose the actual Proxy group rows and
+    # select only a real Chinese node from the UI hierarchy.
+    if any(x["text"].strip().lower() == "filters" for x in ui()):
+        adb("shell", "input", "keyevent", "4", timeout=15)
+        time.sleep(1)
+        adb("shell", "input", "swipe", "540", "2100", "540", "950", "500", timeout=15)
+        time.sleep(2)
+        rows = ui()
+        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"])]
+        if len(candidates) > which:
+            tap(candidates[which]); time.sleep(2); return {"candidate_count": len(candidates), "selected_index": which,
+                                                           "selection_method": "proxy_group_after_filters_back"}
     end = time.time()+20
     while time.time() < end:
         rows = ui()
