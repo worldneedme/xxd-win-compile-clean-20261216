@@ -30,7 +30,8 @@ if not URL.startswith("https://"):
     raise SystemExit("subscription secret missing or not https")
 with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
     td = Path(td)
-    profile = td / "profile.yaml"
+    home = td / "home"; home.mkdir()
+    profile = home / "profile.yaml"
     req = urllib.request.Request(URL, headers={"User-Agent": "WONDERX-V1"})
     with urllib.request.urlopen(req, timeout=30) as response:
         payload = response.read()
@@ -56,7 +57,6 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
             if isinstance(response, dict) and (response.get("error") or response.get("err")):
                 raise RuntimeError(f"{method} returned error: {json.dumps(response, ensure_ascii=False)}")
             return response
-        home = td / "home"; home.mkdir()
         call("core.init", {"home-dir": str(home), "version": 0})
         # This is the exact legacy request shape translated by tools/concord-v1/legacy/mod.rs.
         call("config.setup", {"base": {"path": str(profile), "overlay": "{}"}, "selected-map": {}, "options": {}})
