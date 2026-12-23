@@ -18,6 +18,11 @@ on:
         required: false
         default: false
         type: boolean
+      windows_x64_only:
+        description: Run only the Windows x64 smoke job
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -28,10 +33,7 @@ jobs:
     name: Windows ${{ matrix.arch }} smoke-only
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - {arch: x64, runner: windows-latest, artifact: phase3-concord-windows-amd64, glob: '*windows-amd64-setup.exe'}
-          - {arch: arm64, runner: windows-11-arm, artifact: phase3-concord-windows-arm64, glob: '*windows-arm64-setup.exe'}
+      matrix: ${{ fromJSON(inputs.windows_x64_only && '[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]' || '[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     environment: v1-public-encrypted-build
@@ -93,6 +95,7 @@ jobs:
           path: evidence/
 
   macos:
+    if: ${{ !inputs.windows_x64_only }}
     name: macOS ${{ matrix.arch }} smoke-only
     strategy:
       fail-fast: false
@@ -133,6 +136,7 @@ jobs:
           path: evidence/
 
   android-x86_64:
+    if: ${{ !inputs.windows_x64_only }}
     name: Android x86_64 smoke-only
     runs-on: ubuntu-24.04
     timeout-minutes: 60
