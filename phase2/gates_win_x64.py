@@ -2299,6 +2299,12 @@ def one_round(n):
         time.sleep(15)
         if not profile.exists(): raise RuntimeError("UI-imported profile file was not retained")
         if groups_count == 0: raise RuntimeError("subscription profile has no proxy groups")
+        # URL import leaves the app on Profiles. Return through the app's own
+        # Dashboard navigation before locating the r2 power control; otherwise
+        # a valid import is mistaken for a missing start/listener.
+        if not click_accessible("Dashboard", timeout=15):
+            raise RuntimeError("import succeeded but Dashboard navigation was not available")
+        time.sleep(3)
         base_selection = choose_routable_chinese_node(profile, n)
         selection_metadata = dict(base_selection["metadata"])
         selection_metadata["base_index"] = base_selection["base_index"]
