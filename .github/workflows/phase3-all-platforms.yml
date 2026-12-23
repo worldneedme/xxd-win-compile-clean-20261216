@@ -84,7 +84,7 @@ jobs:
           git rev-parse --verify HEAD >/dev/null
           git checkout -q --detach "$BASE_SHA"
           echo ASSEMBLE_AFTER_CHECKOUT
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/main.dart lib/application.dart lib/common/link.dart lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
           echo ASSEMBLE_AFTER_UI_ARCHIVE
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1/legacy/mod.rs tools/concord-v1/legacy/pipe.rs | tar xf -
