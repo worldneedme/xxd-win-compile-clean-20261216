@@ -289,14 +289,33 @@ def select_chinese(which):
             "selection_method": "fixed_dashboard_card"}
 
 def proxy_country():
-    for target in ("http://www.gstatic.com/generate_204", "https://www.cloudflare.com/cdn-cgi/trace"):
-        r = adb("shell", "curl", "-sS", "--max-time", "25", "-x", "http://127.0.0.1:7890", target, timeout=35)
+    # Keep the probe on the app's local mixed-port, but tolerate Android
+    # toybox/curl differences and IPv6-first failures.  Record only redacted
+    # transport metadata; the country still must come from the proxied body.
+    probes = (
+        ("http://www.gstatic.com/generate_204", False),
+        ("https://www.cloudflare.com/cdn-cgi/trace", True),
+        ("https://ipinfo.io/country", True),
+        ("https://ifconfig.co/country-code", True),
+    )
+    evidence = []
+    for target, country_probe in probes:
+        r = adb("shell", "curl", "-4", "-sS", "--connect-timeout", "8",
+                "--max-time", "25", "--proxy", "http://127.0.0.1:7890",
+                "--noproxy", "", target, timeout=35)
         text = r.stdout.decode("utf-8", "replace")
-        if "cdn-cgi/trace" in target:
-            m = re.search(r"(?m)^loc=([A-Za-z]{2})\s*$", text)
-            if m: return m.group(1).upper()
-        elif r.returncode == 0:
-            pass
+        row = {"target": target, "returncode": r.returncode,
+               "bytes": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+        evidence.append(row)
+        if country_probe:
+            m = re.search(r"(?m)^(?:loc|country|country_code|country-code)\s*[:=]?\s*([A-Za-z]{2})\s*$", text)
+            if not m:
+                m = re.search(r"(?im)^\s*([A-Za-z]{2})\s*$", text)
+            if r.returncode == 0 and m:
+                row["country_found"] = True
+                (OUT / "proxy-country-probe.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+                return m.group(1).upper()
+    (OUT / "proxy-country-probe.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
     capture_full_crash_diagnostics("android-proxy-country-failure")
     raise RuntimeError("proxy country probe failed")
 
