@@ -2591,6 +2591,22 @@ def one_round(n):
                     row = {"root_class": root_class, "file_class": file_class,
                            "name_sha256": hashlib.sha256(f.name.encode("utf-8")).hexdigest()}
                     row.update(file_signature(f))
+                    # Preserve only fixed B-path event names from the client
+                    # log. Never upload URLs, node names, or raw log text.
+                    try:
+                        sample = f.read_bytes()[-1024 * 1024:].decode("utf-8", "ignore")
+                        event_patterns = (
+                            "install link received", "install link queued",
+                            "install link queue consumed", "install link queue read failed",
+                            "initial install link read failed", "argv install link read failed",
+                            "subscription import succeeded", "subscription import failed",
+                        )
+                        row["app_log_events"] = [
+                            label for label in event_patterns
+                            if re.search(re.escape(label), sample, re.I)
+                        ]
+                    except Exception:
+                        row["app_log_events"] = []
                     log_diagnostics.append(row)
                     root_rows += 1
         log_diagnostics = log_diagnostics[:120]
