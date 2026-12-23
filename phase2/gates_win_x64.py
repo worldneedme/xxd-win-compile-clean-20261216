@@ -967,7 +967,13 @@ def in_app_import_subscription(n):
     try:
         pyautogui.hotkey("ctrl", "v")
         if not wait_for_edit_text(edit, URL, timeout=8):
-            raise RuntimeError("in-app URL field did not commit")
+            # Flutter's Windows clipboard path can acknowledge paste without
+            # updating the ValuePattern. Retry the same focused field through
+            # Unicode SendInput, then require the exact in-memory value.
+            edit.click_input()
+            pyautogui.hotkey("ctrl", "a")
+            if send_unicode_text(URL) != 0 or not wait_for_edit_text(edit, URL, timeout=8):
+                raise RuntimeError("in-app URL field did not commit")
     finally:
         clear_clipboard()
     if not force_submit_import_modal():
