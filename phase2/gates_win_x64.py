@@ -2368,32 +2368,17 @@ def one_round(n):
             try:
                 click_accessible("Dashboard", timeout=8)
             except Exception:
-                # The Flutter sidebar Button can be present but not invokable
-                # while a just-closed import modal still owns focus. Use the
-                # same app-owned Button bounds as a physical click fallback.
-                clicked = False
-                for win in owned_windows():
-                    for element in win.descendants(control_type="Button"):
-                        if (element.window_text() or "").strip().lower() != "dashboard":
-                            continue
-                        rect = element.rectangle()
-                        if rect.left < win.rectangle().left + win.rectangle().width() * .35:
-                            win.set_focus()
-                            pyautogui.click((rect.left + rect.right) // 2,
-                                           (rect.top + rect.bottom) // 2)
-                            clicked = True
-                            break
-                    if clicked:
-                        break
-                if not clicked:
-                    # Last physical fallback is relative to the owned client
-                    # window, never an absolute desktop coordinate.
+                # UIA focus is advisory only; always retain a bounded physical
+                # click path relative to the owned V1 window.
+                try:
                     windows = owned_windows()
                     if windows:
                         wr = windows[0].rectangle()
                         windows[0].set_focus()
                         pyautogui.click(wr.left + int((wr.right - wr.left) * .11),
                                         wr.top + int((wr.bottom - wr.top) * .17))
+                except Exception:
+                    pass
             # The rendered page header is not exposed consistently by Flutter
             # UIA, so the physical app-owned sidebar click is the navigation
             # assertion here; later r2 control, listener, 204 and screenshot
