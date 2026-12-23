@@ -715,6 +715,15 @@ def deep_link_import_subscription(n, exe=None):
                     if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                         click_anonymous_link_confirmation()
                 if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                    # Re-forward the exact URL through the installed client's
+                    # argv transport on every confirmation round. A cold
+                    # Flutter shell can be visible before its link listener is
+                    # attached; one early argv is otherwise lost.
+                    if exe is not None:
+                        subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
+                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                    time.sleep(2)
+                if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                     # ARM hosted images can return from os.startfile before
                     # the registered app_links handler receives the URI.
                     # Re-dispatch the identical client-owned scheme through
