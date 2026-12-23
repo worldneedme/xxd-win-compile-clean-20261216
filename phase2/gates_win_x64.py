@@ -1407,19 +1407,40 @@ def click_power_button(n=None, expected_running=None, attempt=1):
         pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
         method = "uia-semantic"
     else:
+        # Flutter may expose the r2 label as a Text child rather than a
+        # Button. Prefer an app-owned visible label when available; clicking
+        # its bounds still uses the real rendered control and avoids guessing
+        # a screen coordinate.
+        text_matches = []
+        for win in owned_windows():
+            try:
+                for element in win.descendants():
+                    text = (element.window_text() or "").strip().lower()
+                    if element.is_visible() and text in labels:
+                        rect = element.rectangle()
+                        if rect.width() > 0 and rect.height() > 0:
+                            text_matches.append((element, rect))
+            except Exception:
+                continue
+        if len(text_matches) == 1:
+            rect = text_matches[0][1]
+            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            method = "uia-text-semantic"
+            bounds = [rect.left, rect.top, rect.right, rect.bottom]
+        else:
         # Flutter's hosted UIA tree may omit the icon-only r2 control. Use the
         # known r2 position relative to the actual V1 client window, rather
         # than screen coordinates (which hit the wrong surface on DPI/ARM
         # layouts and can leave the core process alive without a listener).
-        windows = [w for w in owned_windows() if w.is_visible()]
-        if windows:
-            wr = max(windows, key=lambda w: w.rectangle().width() * w.rectangle().height()).rectangle()
-            pyautogui.click(wr.left + round(wr.width() * 870 / 1024),
-                            wr.top + round(wr.height() * 249 / 768))
-            method = "window-relative-coordinate"
-        else:
-            sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-            pyautogui.click(round(870*pw/sw), round(249*ph/sh))
+            windows = [w for w in owned_windows() if w.is_visible()]
+            if windows:
+                wr = max(windows, key=lambda w: w.rectangle().width() * w.rectangle().height()).rectangle()
+                pyautogui.click(wr.left + round(wr.width() * 870 / 1024),
+                                wr.top + round(wr.height() * 249 / 768))
+                method = "window-relative-coordinate"
+            else:
+                sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+                pyautogui.click(round(870*pw/sw), round(249*ph/sh))
     if n is not None:
         stage = "off" if expected_running else "on"
         (OUT / f"power-control-{n}-{attempt}-{stage}.json").write_text(json.dumps({
