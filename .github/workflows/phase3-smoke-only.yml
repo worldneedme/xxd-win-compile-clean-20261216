@@ -157,7 +157,10 @@ jobs:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
           EVIDENCE_DIR: evidence
           MODE: formal
-          IMPORT_MODE: ui
+          # The hosted Profiles URL form has a documented UIA/input boundary;
+          # use B's repaired cold-start user path instead. All downstream C
+          # gates remain unchanged and profile/DB persistence is still fatal.
+          IMPORT_MODE: deep
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
