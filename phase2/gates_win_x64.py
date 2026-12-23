@@ -553,7 +553,6 @@ def open_profiles_page(method, stage_name):
         dismissed = dismiss_owned_ok_dialog() or dismissed
         dismissed = dismiss_stale_import_dialog() or dismissed
         if dismissed:
-            stage_name("profiles-owned-modal-retry")
             method += "+owned-modal-page-retry"
             # Re-focus the app after a modal disappears.  Hosted Windows ARM
             # can expose stale UIA trees for one polling cycle.
@@ -584,7 +583,6 @@ def open_profiles_page(method, stage_name):
                     last_error = exc
                     time.sleep(.7)
             else:
-                stage_name("profiles-ocr-retry")
                 click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
                 method += "+ocr-page-retry"
                 page_bounds = wait_for_content_page("Profiles", timeout=12)
