@@ -962,6 +962,12 @@ def in_app_import_subscription(n):
     time.sleep(.8)
     edit = owned_edit(timeout=12, n=n, stage="profile-url-form")
     edit.click_input()
+    # Flutter may expose the Edit through UIA while its click_input does not
+    # transfer keyboard focus. Physically focus the same app-owned rectangle
+    # before every input attempt; no screen-wide coordinate is used.
+    edit_rect = edit.rectangle()
+    pyautogui.click((edit_rect.left + edit_rect.right) // 2,
+                    (edit_rect.top + edit_rect.bottom) // 2)
     pyautogui.hotkey("ctrl", "a")
     set_clipboard(URL)
     try:
@@ -972,10 +978,16 @@ def in_app_import_subscription(n):
             # updating the ValuePattern. Retry the same focused field through
             # Unicode SendInput, then require the exact in-memory value.
             edit.click_input()
+            edit_rect = edit.rectangle()
+            pyautogui.click((edit_rect.left + edit_rect.right) // 2,
+                            (edit_rect.top + edit_rect.bottom) // 2)
             pyautogui.hotkey("ctrl", "a")
             input_committed = send_unicode_text(URL) == 0 and wait_for_edit_text(edit, URL, timeout=8)
             if not input_committed:
                 edit.click_input()
+                edit_rect = edit.rectangle()
+                pyautogui.click((edit_rect.left + edit_rect.right) // 2,
+                                (edit_rect.top + edit_rect.bottom) // 2)
                 pyautogui.hotkey("ctrl", "a")
                 # Deliberately use a distinct interval so the workflow's
                 # secret-safe clipboard rewrite does not replace this final
