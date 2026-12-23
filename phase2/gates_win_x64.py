@@ -1407,8 +1407,19 @@ def click_power_button(n=None, expected_running=None, attempt=1):
         pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
         method = "uia-semantic"
     else:
-        sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
-        pyautogui.click(round(870*pw/sw), round(249*ph/sh))
+        # Flutter's hosted UIA tree may omit the icon-only r2 control. Use the
+        # known r2 position relative to the actual V1 client window, rather
+        # than screen coordinates (which hit the wrong surface on DPI/ARM
+        # layouts and can leave the core process alive without a listener).
+        windows = [w for w in owned_windows() if w.is_visible()]
+        if windows:
+            wr = max(windows, key=lambda w: w.rectangle().width() * w.rectangle().height()).rectangle()
+            pyautogui.click(wr.left + round(wr.width() * 870 / 1024),
+                            wr.top + round(wr.height() * 249 / 768))
+            method = "window-relative-coordinate"
+        else:
+            sw, sh = ImageGrab.grab().size; pw, ph = pyautogui.size()
+            pyautogui.click(round(870*pw/sw), round(249*ph/sh))
     if n is not None:
         stage = "off" if expected_running else "on"
         (OUT / f"power-control-{n}-{attempt}-{stage}.json").write_text(json.dumps({
