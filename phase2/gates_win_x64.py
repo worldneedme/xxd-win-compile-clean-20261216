@@ -1,5 +1,5 @@
 """Windows G3/G4 harness. It never prints or persists the subscription value."""
-import base64, binascii, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, urllib.parse, urllib.request
+import base64, binascii, ctypes, hashlib, json, os, re, secrets, sqlite3, subprocess, sys, time, traceback, urllib.parse, urllib.request
 from pathlib import Path
 
 import psutil
@@ -570,10 +570,24 @@ def open_profiles_page(method, stage):
             else:
                 raise last_error
         else:
-            stage("profiles-ocr-retry")
-            click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
-            method += "+ocr-page-retry"
-            page_bounds = wait_for_content_page("Profiles", timeout=12)
+            # UIA can report a successful sidebar click while Flutter remains
+            # on Dashboard. Retry the app-owned click and require the content
+            # header after each press before using the OCR fallback.
+            last_error = None
+            for _ in range(3):
+                try:
+                    click_accessible("Profiles", timeout=6)
+                    page_bounds = wait_for_content_page("Profiles", timeout=5)
+                    method += "+uia-page-retry"
+                    break
+                except Exception as exc:
+                    last_error = exc
+                    time.sleep(.7)
+            else:
+                stage("profiles-ocr-retry")
+                click_text(r"^(Profiles|配置文件|配置)$", timeout=15)
+                method += "+ocr-page-retry"
+                page_bounds = wait_for_content_page("Profiles", timeout=12)
     return method, page_bounds
 
 
@@ -2516,7 +2530,10 @@ def one_round(n):
         if core is not None:
             try: direct_legacy_probe(core, n)
             except Exception as probe_exc: (OUT / f"direct-legacy-{n}-error.json").write_text(json.dumps({"error": safe_error(probe_exc)}), encoding="utf-8")
-        state = {"round": n, "error": safe_error(exc), "error_type": type(exc).__name__, "processes": []}
+        state = {"round": n, "error": safe_error(exc), "error_type": type(exc).__name__,
+                 "traceback_types": [line.strip() for line in traceback.format_exc().splitlines()
+                                     if line.strip().startswith("File ") or line.strip().startswith(type(exc).__name__)],
+                 "processes": []}
         for q in psutil.process_iter(["name", "pid"]):
             name = q.info.get("name") or ""
             lowered = name.lower()
