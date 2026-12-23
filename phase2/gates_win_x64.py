@@ -668,17 +668,15 @@ def deep_link_import_subscription(n, exe=None):
         deep_link = f"{scheme}://install-config?{query}"
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
         try:
-            # Use the actual registered URL scheme first. This exercises the
-            # same ShellExecute/app_links path users get from a browser or
-            # Android VIEW intent; direct executable argv is only a fallback
-            # for images whose registration is missing or stale.
-            os.startfile(deep_link)
-            # Forward the identical URL through the desktop client's argv
-            # transport as well. This is the same app import path and closes
-            # the cold-start ShellExecute/app_links race.
+            # On a cold Windows Flutter start, ShellExecute can win the
+            # single-instance race before app_links is attached. Start the
+            # installed client with the identical URI argv first, then use the
+            # registered scheme as the normal external-delivery retry.
             if exe is not None:
                 subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                time.sleep(8)
+            os.startfile(deep_link)
         except Exception as exc:
             row["status"] = type(exc).__name__
             attempts.append(row)
