@@ -264,7 +264,7 @@ def dashboard():
 
 def select_chinese(which):
     try:
-        tap_label(("代理", "Proxies"), 8)
+        tap_label(("代理组", "Proxy group", "代理", "Proxies"), 8)
     except RuntimeError:
         # 0.9.7's Android Dashboard exposes the policy group as a card rather
         # than a Proxies navigation label. Use the hosted Pixel card geometry,
