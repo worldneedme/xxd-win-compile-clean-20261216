@@ -2331,8 +2331,13 @@ def one_round(n):
         # merely seeing that semantic does not prove that Dashboard is open.
         # Always press the app-owned sidebar item after URL import, then wait
         # for the page transition before locating the r2 power control.
-        if not click_accessible("Dashboard", timeout=15):
-            raise RuntimeError("import succeeded but Dashboard navigation was not available")
+        # If the cold-start argv already returned to Dashboard, do not press
+        # the sidebar again; otherwise press it and require the content header
+        # (not the always-present sidebar label) before continuing.
+        if not wait_for_content_page("Dashboard", timeout=2):
+            click_accessible("Dashboard", timeout=15)
+            if not wait_for_content_page("Dashboard", timeout=12):
+                raise RuntimeError("import succeeded but Dashboard navigation was not available")
         time.sleep(3)
         base_selection = choose_routable_chinese_node(profile, n)
         selection_metadata = dict(base_selection["metadata"])
