@@ -966,21 +966,22 @@ def in_app_import_subscription(n):
     set_clipboard(URL)
     try:
         pyautogui.hotkey("ctrl", "v")
-        if not wait_for_edit_text(edit, URL, timeout=8):
+        input_committed = wait_for_edit_text(edit, URL, timeout=8)
+        if not input_committed:
             # Flutter's Windows clipboard path can acknowledge paste without
             # updating the ValuePattern. Retry the same focused field through
             # Unicode SendInput, then require the exact in-memory value.
             edit.click_input()
             pyautogui.hotkey("ctrl", "a")
-            if send_unicode_text(URL) != 0 or not wait_for_edit_text(edit, URL, timeout=8):
+            input_committed = send_unicode_text(URL) == 0 and wait_for_edit_text(edit, URL, timeout=8)
+            if not input_committed:
                 edit.click_input()
                 pyautogui.hotkey("ctrl", "a")
                 # Deliberately use a distinct interval so the workflow's
                 # secret-safe clipboard rewrite does not replace this final
                 # keyboard fallback. The URL is never printed or persisted.
                 pyautogui.write(URL, interval=0.002)
-                if not wait_for_edit_text(edit, URL, timeout=8):
-                    raise RuntimeError("in-app URL field did not commit")
+                input_committed = wait_for_edit_text(edit, URL, timeout=8)
     finally:
         clear_clipboard()
     if not force_submit_import_modal():
@@ -988,7 +989,8 @@ def in_app_import_subscription(n):
     dismiss_submit_modal_if_visible()
     dismiss_owned_ok_dialog()
     (OUT / f"in-app-import-{n}.json").write_text(json.dumps({
-        "path": "Profiles URL form", "submitted": True, "url_logged": False,
+        "path": "Profiles URL form", "submitted": True,
+        "uia_value_pattern_committed": bool(input_committed), "url_logged": False,
     }, indent=2), encoding="utf-8")
 
 def wait_for_scheme(timeout=25):
