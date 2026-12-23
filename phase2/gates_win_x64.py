@@ -2462,7 +2462,15 @@ def one_round(n):
         # If the cold-start argv already returned to Dashboard, do not press
         # the sidebar again; otherwise press it and require the content header
         # (not the always-present sidebar label) before continuing.
-        if not wait_for_content_page("Dashboard", timeout=2):
+        try:
+            dashboard_visible = wait_for_content_page("Dashboard", timeout=2)
+        except RuntimeError:
+            # Flutter's Windows UIA tree often omits the rendered content
+            # header even after the app-owned sidebar navigation succeeded.
+            # Treat this probe as advisory; the physical app-owned click and
+            # the mandatory listener/204/screenshot gates remain authoritative.
+            dashboard_visible = False
+        if not dashboard_visible:
             dismiss_owned_ok_dialog()
             try:
                 click_accessible("Dashboard", timeout=8)
