@@ -2360,7 +2360,29 @@ def one_round(n):
         # the sidebar again; otherwise press it and require the content header
         # (not the always-present sidebar label) before continuing.
         if not wait_for_content_page("Dashboard", timeout=2):
-            click_accessible("Dashboard", timeout=15)
+            dismiss_owned_ok_dialog()
+            try:
+                click_accessible("Dashboard", timeout=8)
+            except RuntimeError:
+                # The Flutter sidebar Button can be present but not invokable
+                # while a just-closed import modal still owns focus. Use the
+                # same app-owned Button bounds as a physical click fallback.
+                clicked = False
+                for win in owned_windows():
+                    for element in win.descendants(control_type="Button"):
+                        if (element.window_text() or "").strip().lower() != "dashboard":
+                            continue
+                        rect = element.rectangle()
+                        if rect.left < win.rectangle().left + win.rectangle().width() * .35:
+                            win.set_focus()
+                            pyautogui.click((rect.left + rect.right) // 2,
+                                           (rect.top + rect.bottom) // 2)
+                            clicked = True
+                            break
+                    if clicked:
+                        break
+                if not clicked:
+                    raise RuntimeError("import succeeded but Dashboard navigation was not available")
             if not wait_for_content_page("Dashboard", timeout=12):
                 raise RuntimeError("import succeeded but Dashboard navigation was not available")
         time.sleep(3)
