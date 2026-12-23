@@ -299,10 +299,14 @@ def proxy_country():
         ("https://ifconfig.co/country-code", True),
     )
     evidence = []
+    # Hosted Android API-35 images do not ship curl (adb shell returned 127).
+    # Forward the app's actual device-local mixed port and use the runner's
+    # curl; traffic still traverses the running V1 proxy, never a direct probe.
+    adb("forward", "tcp:17890", "tcp:7890", timeout=15)
     for target, country_probe in probes:
-        r = adb("shell", "curl", "-4", "-sS", "--connect-timeout", "8",
-                "--max-time", "25", "--proxy", "http://127.0.0.1:7890",
-                "--noproxy", "", target, timeout=35)
+        r = subprocess.run(["curl", "-4", "-sS", "--connect-timeout", "8",
+                            "--max-time", "25", "--proxy", "http://127.0.0.1:17890",
+                            "--noproxy", "", target], capture_output=True, timeout=35)
         text = r.stdout.decode("utf-8", "replace")
         row = {"target": target, "returncode": r.returncode,
                "bytes": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
