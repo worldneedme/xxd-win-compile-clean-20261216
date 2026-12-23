@@ -302,23 +302,26 @@ def proxy_country():
     # Hosted Android API-35 images do not ship curl (adb shell returned 127).
     # Forward the app's actual device-local mixed port and use the runner's
     # curl; traffic still traverses the running V1 proxy, never a direct probe.
-    adb("forward", "tcp:17890", "tcp:7890", timeout=15)
-    for target, country_probe in probes:
-        r = subprocess.run(["curl", "-4", "-sS", "--connect-timeout", "8",
-                            "--max-time", "25", "--proxy", "http://127.0.0.1:17890",
-                            "--noproxy", "", target], capture_output=True, timeout=35)
-        text = r.stdout.decode("utf-8", "replace")
-        row = {"target": target, "returncode": r.returncode,
-               "bytes": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
-        evidence.append(row)
-        if country_probe:
-            m = re.search(r"(?m)^(?:loc|country|country_code|country-code)\s*[:=]?\s*([A-Za-z]{2})\s*$", text)
-            if not m:
-                m = re.search(r"(?im)^\s*([A-Za-z]{2})\s*$", text)
-            if r.returncode == 0 and m:
-                row["country_found"] = True
-                (OUT / "proxy-country-probe.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
-                return m.group(1).upper()
+    for device_port in (7890, 7891, 7892, 7893, 1080):
+        adb("forward", "--remove", "tcp:17890", timeout=15)
+        adb("forward", "tcp:17890", f"tcp:{device_port}", timeout=15)
+        for target, country_probe in probes:
+            r = subprocess.run(["curl", "-4", "-sS", "--connect-timeout", "8",
+                                "--max-time", "25", "--proxy", "http://127.0.0.1:17890",
+                                "--noproxy", "", target], capture_output=True, timeout=35)
+            text = r.stdout.decode("utf-8", "replace")
+            row = {"target": target, "returncode": r.returncode,
+                   "bytes": len(text), "sha256": hashlib.sha256(text.encode()).hexdigest()}
+            evidence.append(row)
+            if country_probe:
+                m = re.search(r"(?m)^(?:loc|country|country_code|country-code)\s*[:=]?\s*([A-Za-z]{2})\s*$", text)
+                if not m:
+                    m = re.search(r"(?im)^\s*([A-Za-z]{2})\s*$", text)
+                if r.returncode == 0 and m:
+                    row["country_found"] = True
+                    row["device_port"] = device_port
+                    (OUT / "proxy-country-probe.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
+                    return m.group(1).upper()
     (OUT / "proxy-country-probe.json").write_text(json.dumps(evidence, indent=2), encoding="utf-8")
     capture_full_crash_diagnostics("android-proxy-country-failure")
     raise RuntimeError("proxy country probe failed")
