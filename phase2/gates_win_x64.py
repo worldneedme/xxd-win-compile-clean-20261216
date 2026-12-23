@@ -954,6 +954,14 @@ def in_app_import_subscription(n):
     """Import through Profiles' own URL form, not the external URL scheme."""
     click_add_profile_button(n)
     time.sleep(1)
+    # The current Profiles dialog opens with source choices (Link/File) and
+    # only creates the URL Edit control after the app-owned Link choice is
+    # selected. Do this through the visible semantic button, never coordinates.
+    try:
+        click_accessible("Link", timeout=6)
+    except RuntimeError:
+        pass
+    time.sleep(.8)
     edit = owned_edit(timeout=12, n=n, stage="profile-url-form")
     edit.click_input()
     pyautogui.hotkey("ctrl", "a")
