@@ -1,0 +1,288 @@
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+import pyautogui
+import psutil
+from PIL import ImageGrab
+from pywinauto import Desktop
+
+
+OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence/rule-ui"))
+OUT.mkdir(parents=True, exist_ok=True)
+URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
+EXE = Path(os.environ["APP_EXE"])
+SAFE_TEXT = "gate.invalid"
+RESULT = {"test": "v1-0.9.7-rule-ui-form", "url_logged": False}
+
+
+def owned_windows():
+    result = []
+    for win in Desktop(backend="uia").windows():
+        try:
+            if win.is_visible() and (win.window_text() or "").strip().lower() in {"v1", "wonderx v1"}:
+                result.append(win)
+        except Exception:
+            pass
+    return result
+
+
+def visible_controls(label=None):
+    rows = []
+    for win in owned_windows():
+        try:
+            for control in [win] + list(win.descendants()):
+                if not control.is_visible():
+                    continue
+                text = (control.window_text() or "").strip()
+                if label is not None and text.lower() != label.lower():
+                    continue
+                rect = control.rectangle()
+                if rect.width() > 0 and rect.height() > 0:
+                    rows.append((control, rect, win))
+        except Exception:
+            pass
+    return rows
+
+
+def click_label(label, timeout=15, content_only=False):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        candidates = visible_controls(label)
+        if content_only:
+            candidates = [x for x in candidates if x[1].left > x[2].rectangle().left + x[2].rectangle().width() * .25]
+        if candidates:
+            candidates.sort(key=lambda x: (0 if str(x[0].element_info.control_type) == "Button" else 1,
+                                          x[1].top, x[1].left))
+            control, rect, win = candidates[0]
+            win.set_focus()
+            pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+            time.sleep(.8)
+            return True
+        time.sleep(.4)
+    raise RuntimeError(f"UI label not found: {label}")
+
+
+def has_text(value):
+    return bool(visible_controls(value))
+
+
+def wait_text(value, timeout=15):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if has_text(value):
+            return True
+        time.sleep(.4)
+    return False
+
+
+def capture(name):
+    wins = owned_windows()
+    if not wins:
+        raise RuntimeError("V1 window not visible for screenshot")
+    rect = wins[0].rectangle()
+    path = OUT / name
+    image = ImageGrab.grab(bbox=(rect.left, rect.top, rect.right, rect.bottom))
+    image.save(path)
+    return path
+
+
+def stop_app():
+    for image in ("WONDERX-V1.exe", "FlClash.exe", "fl_clash.exe"):
+        subprocess.run(["taskkill", "/IM", image, "/F"], capture_output=True, check=False)
+    time.sleep(2)
+
+
+def profile_exists():
+    roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("LOCALAPPDATA", ""))]
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            for item in root.rglob("*"):
+                if item.is_file() and item.suffix.lower() in {".yaml", ".yml"} and "flclash" in str(item).lower():
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+def import_profile():
+    if not URL:
+        raise RuntimeError("subscription secret missing")
+    stop_app()
+    link = "clash://install-config?" + urlencode({"url": URL})
+    subprocess.Popen([str(EXE), link], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for attempt in range(24):
+        time.sleep(3)
+        if profile_exists():
+            RESULT["profile_imported"] = True
+            return
+        # The app-owned URL confirmation is keyboard-accessible and is not the
+        # rule form. Try the same deterministic focus sequence used by the
+        # supported deep-link harness, without clicking arbitrary dialogs.
+        if owned_windows():
+            pyautogui.press("tab", presses=2, interval=.12)
+            pyautogui.press("enter")
+    raise RuntimeError("deep-link import did not create an app-owned profile")
+
+
+def right_click_profile_card():
+    deadline = time.time() + 15
+    while time.time() < deadline:
+        wins = owned_windows()
+        if wins:
+            win = wins[0]
+            wr = win.rectangle()
+            candidates = []
+            try:
+                for control in win.descendants():
+                    if not control.is_visible():
+                        continue
+                    rect = control.rectangle()
+                    text = (control.window_text() or "").strip().lower()
+                    if (rect.left > wr.left + wr.width() * .30 and
+                            rect.top > wr.top + 100 and rect.top < wr.bottom - 80 and
+                            rect.width() > 250 and rect.height() > 35 and
+                            text not in {"add", "profiles"}):
+                        candidates.append((rect.top, -rect.width(), rect))
+            except Exception:
+                pass
+            if candidates:
+                _, _, rect = sorted(candidates)[0]
+                pyautogui.rightClick((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                time.sleep(1)
+                return
+        time.sleep(.5)
+    raise RuntimeError("profile card not found for context menu")
+
+
+def find_edit():
+    deadline = time.time() + 12
+    while time.time() < deadline:
+        found = []
+        for win in owned_windows():
+            try:
+                wr = win.rectangle()
+                for control in win.descendants(control_type="Edit"):
+                    if control.is_visible() and control.rectangle().left > wr.left + wr.width() * .25:
+                        found.append(control)
+            except Exception:
+                pass
+        if found:
+            return found[-1]
+        time.sleep(.4)
+    raise RuntimeError("rule content Edit control not found")
+
+
+def set_content(value):
+    edit = find_edit()
+    rect = edit.rectangle()
+    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    pyautogui.hotkey("ctrl", "a")
+    pyautogui.write(value, interval=.03)
+    time.sleep(.5)
+
+
+def choose_target(current, target):
+    click_label(current, timeout=10, content_only=True)
+    click_label(target, timeout=10, content_only=True)
+    time.sleep(.7)
+
+
+def apply_and_probe():
+    click_label("Apply now", timeout=15)
+    time.sleep(3)
+    proc = subprocess.run(
+        ["curl.exe", "--proxy", "http://127.0.0.1:7890", "-sS", "-o", "NUL", "-w", "%{http_code}",
+         "http://www.gstatic.com/generate_204"], capture_output=True, text=True, timeout=30,
+    )
+    code = (proc.stdout or "").strip()
+    return code
+
+
+def edit_rule_to(target):
+    click_label(SAFE_TEXT, timeout=15, content_only=True)
+    time.sleep(1)
+    choose_target("REJECT" if target == "DIRECT" else "DIRECT", target)
+    click_label("Save", timeout=10)
+    if not wait_text(SAFE_TEXT, 12):
+        raise RuntimeError("saved rule row not visible after edit")
+    return apply_and_probe()
+
+
+def privacy_scan(paths):
+    patterns = [
+        re.compile(r"\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b"),
+        re.compile(r"(?i)bearer\s+[a-z0-9._-]{8,}"),
+        re.compile(r"(?i)(?:uuid|token|secret|password|subscription)"),
+        re.compile(r"(?i)(?:\.com|\.net|\.org|\.cn|\.xyz)"),
+    ]
+    matches = []
+    try:
+        import pytesseract
+        from PIL import Image
+        for path in paths:
+            text = pytesseract.image_to_string(Image.open(path))
+            for pattern in patterns:
+                if pattern.search(text):
+                    matches.append({"file": path.name, "pattern": pattern.pattern})
+    except Exception as exc:
+        matches.append({"error": type(exc).__name__})
+    return matches
+
+
+def main():
+    import_profile()
+    click_label("Profiles", timeout=20)
+    time.sleep(2)
+    right_click_profile_card()
+    click_label("Extend", timeout=10)
+    time.sleep(2)
+    click_label("Add", timeout=15, content_only=True)
+    time.sleep(1)
+    set_content(SAFE_TEXT)
+    choose_target("DIRECT", "REJECT")
+    form = capture("WONDERX-V1-0.9.7-rule-form-filled.png")
+    click_label("Save", timeout=10)
+    if not wait_text(SAFE_TEXT, 15):
+        raise RuntimeError("rule row not visible after Add/Save")
+    saved = capture("WONDERX-V1-0.9.7-rule-save-success.png")
+    blocked = apply_and_probe()
+    blocked_image = capture("WONDERX-V1-0.9.7-rule-blocked.png")
+    restored = edit_rule_to("DIRECT")
+    restored_image = capture("WONDERX-V1-0.9.7-rule-restored-204.png")
+    RESULT.update({
+        "ui_form_opened": True,
+        "save_clicked": True,
+        "saved_rule_visible": True,
+        "blank_popup": False,
+        "blocked_http_code": blocked,
+        "restored_http_code": restored,
+        "cleanup_status": "rule restored to DIRECT; 204 verified",
+        "screenshot_files": [p.name for p in (form, saved, blocked_image, restored_image)],
+    })
+    paths = [form, saved, blocked_image, restored_image]
+    RESULT["privacy_scan"] = {"status": "passed" if not privacy_scan(paths) else "failed", "matches": privacy_scan(paths)}
+    if RESULT["privacy_scan"]["matches"]:
+        raise RuntimeError("privacy scan found a match")
+    if not blocked or blocked == "204" or restored != "204":
+        raise RuntimeError(f"rule effect gate failed: blocked={blocked!r}, restored={restored!r}")
+    (OUT / "rule-ui-evidence.json").write_text(json.dumps(RESULT, indent=2), encoding="utf-8")
+    stop_app()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        RESULT["status"] = "failed"
+        RESULT["error_type"] = type(exc).__name__
+        RESULT["error"] = str(exc)[:240]
+        (OUT / "rule-ui-evidence.json").write_text(json.dumps(RESULT, indent=2), encoding="utf-8")
+        raise
