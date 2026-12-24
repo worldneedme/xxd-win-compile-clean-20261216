@@ -194,13 +194,18 @@ jobs:
           if (-not $setup) { throw 'current setup artifact missing' }
           python phase2/gates_win_x64.py $setup.FullName
       - name: Redact GUI evidence before artifact upload
+        id: redact_gui
         if: always()
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           python v1_click_safe_screenshots.py
+          $pngs = @(Get-ChildItem evidence -Recurse -File -Filter '*.png')
+          $unsafe = @($pngs | Where-Object { $_.FullName -notlike '*\click-safe\*' })
+          if ($unsafe.Count -ne 0) { throw 'fail-closed screenshot check found PNG outside click-safe' }
+          $pngs | ForEach-Object { $_.FullName }
       - uses: actions/upload-artifact@v4
-        if: always()
+        if: ${{ always() && steps.redact_gui.outcome == 'success' }}
         with:
           name: smoke-only-windows-${{ matrix.arch }}-${{ github.run_id }}
           path: evidence/

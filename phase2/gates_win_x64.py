@@ -2553,7 +2553,7 @@ def l3_pages(n, group):
     return result
 
 
-def rule_ui_gate(n, port):
+def rule_ui_gate(n, port, exe, restricted):
     """Exercise the real Added-rules form with a fixed, bounded click path.
 
     This gate deliberately uses the same already-passed import/start/listener
@@ -2574,6 +2574,7 @@ def rule_ui_gate(n, port):
     raw_dir.mkdir(parents=True, exist_ok=True)
     rule_id = None
     cleanup_failed = False
+    before_rect_state = None
     db = find_app_database()
     with sqlite3.connect(str(db), timeout=5) as conn:
         before_ids = {row[0] for row in conn.execute("SELECT id FROM rules")}
@@ -2596,6 +2597,8 @@ def rule_ui_gate(n, port):
         time.sleep(1)
         rect = win.rectangle()
         result["window_bounds"] = [rect.left, rect.top, rect.right, rect.bottom]
+        before_rect_state = [before_rect.left, before_rect.top,
+                             before_rect.width(), before_rect.height()]
         if abs(rect.width() - 922) > 2 or abs(rect.height() - 648) > 2:
             raise RuntimeError("rule UI gate window size did not lock to 922x648")
 
@@ -2616,6 +2619,16 @@ def rule_ui_gate(n, port):
             if owned_text_elements(label):
                 return True
             return any(text == label.lower() for text, _x, _y, _w, _h in ocr())
+
+        def fixed_words_on_one_line(words):
+            tokens = [row for row in ocr() if row[0] in {word.lower() for word in words}]
+            if len(tokens) < len(words):
+                return False
+            for _text, _x, y, _w, _h in tokens:
+                if all(any(abs(other[2] - y) <= 24 for other in tokens if other[0] == word.lower())
+                       for word in words):
+                    return True
+            return False
 
         def fixed_click_label(label, timeout=10):
             deadline = time.time() + timeout
@@ -2675,12 +2688,12 @@ def rule_ui_gate(n, port):
         except RuntimeError:
             fixed_click(865, 175)
             fixed_click_label("Extend", timeout=8)
-        if not wait_label("Extend", 8) or not wait_label("Added rules", 8):
+        if not wait_label("Extend", 8) or not (fixed_words_on_one_line(("added", "rules"))):
             raise RuntimeError("rule UI Extend page did not open")
 
         result["coordinates"]["add"] = [856, 307]
         fixed_click(856, 307)
-        if not wait_label("Add rule", 8) or not wait_label("Save", 8):
+        if not wait_label("Save", 8) or not wait_label("Cancel", 8):
             raise RuntimeError("rule UI Add rule form did not open")
         edit = edit_control()
         if edit is None:
@@ -2705,9 +2718,9 @@ def rule_ui_gate(n, port):
         result["coordinates"]["save"] = [675, 470]
         fixed_click(675, 470)
         deadline = time.time() + 8
-        while time.time() < deadline and fixed_visible("Add rule"):
+        while time.time() < deadline and fixed_visible("Cancel"):
             time.sleep(.25)
-        if fixed_visible("Add rule") or not fixed_visible("DOMAIN") or not fixed_visible("REJECT"):
+        if fixed_visible("Cancel") or not fixed_visible("DOMAIN") or not fixed_visible("REJECT"):
             raise RuntimeError("rule UI save did not close or show DOMAIN REJECT")
         save_mean = capture_rule("WONDERX-V1-0.9.7-rule-save-success.png")
         result["modal_brightness"] = {"form_mean": round(form_mean, 2), "saved_mean": round(save_mean, 2),
@@ -2738,13 +2751,15 @@ def rule_ui_gate(n, port):
 
         result["coordinates"]["edit_row"] = [570, 361]
         fixed_click(570, 361)
+        if not wait_label("Save", 8) or not wait_label("Cancel", 8):
+            raise RuntimeError("rule UI edit form did not open")
         fixed_click(710, 393)
         fixed_click_label("DIRECT", timeout=6)
         fixed_click(675, 470)
         deadline = time.time() + 8
-        while time.time() < deadline and fixed_visible("Add rule"):
+        while time.time() < deadline and fixed_visible("Cancel"):
             time.sleep(.25)
-        if fixed_visible("Add rule") or not fixed_visible("DOMAIN") or not fixed_visible("DIRECT"):
+        if fixed_visible("Cancel") or not fixed_visible("DOMAIN") or not fixed_visible("DIRECT"):
             raise RuntimeError("rule UI DIRECT save did not show DOMAIN DIRECT")
         fixed_click(843, 69)
         time.sleep(3)
@@ -2757,13 +2772,33 @@ def rule_ui_gate(n, port):
         result["status"] = "passed"
         return result
     finally:
+        if before_rect_state is not None:
+            try:
+                current = owned_windows()
+                if len(current) == 1:
+                    user32 = ctypes.windll.user32
+                    user32.SetWindowPos(int(current[0].handle), 0,
+                                        before_rect_state[0], before_rect_state[1],
+                                        before_rect_state[2], before_rect_state[3], 0x0014)
+                    time.sleep(.5)
+                    restored_window = current[0].rectangle()
+                    result["window_restore_bounds"] = [restored_window.left, restored_window.top,
+                                                       restored_window.right, restored_window.bottom]
+                    if (abs(restored_window.left - before_rect_state[0]) > 2 or
+                            abs(restored_window.top - before_rect_state[1]) > 2 or
+                            abs(restored_window.width() - before_rect_state[2]) > 2 or
+                            abs(restored_window.height() - before_rect_state[3]) > 2):
+                        cleanup_failed = True
+                        result["status"] = "failed"
+            except Exception as exc:
+                result["window_restore_error_type"] = type(exc).__name__
         if rule_id is not None:
             try:
                 stop_app_processes()
                 with sqlite3.connect(str(db), timeout=5) as conn:
                     conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
                     conn.commit()
-                restart_app_and_start(SETUP, False, port, n, "rule-ui-cleanup")
+                restart_app_and_start(exe, restricted, port, n, "rule-ui-cleanup")
                 _, restored_rules = controller_get("/rules")
                 result["cleanup_rule_count"] = len(restored_rules.get("rules") or [])
                 result["cleanup_http_code"] = proxy_curl_attempt(
@@ -3394,7 +3429,7 @@ def one_round(n):
             matrix = protocol_matrix(profile, selection["group"],
                                      selection["node"], n, proxy_port)
             l3 = l3_pages(n, selection["group"])
-            ui_rule_gate = rule_ui_gate(n, proxy_port)
+            ui_rule_gate = rule_ui_gate(n, proxy_port, exe, restricted)
             rule_gate = rule_edit_gate(exe, restricted, n, proxy_port)
             settings_gate = settings_persistence_gate(exe, restricted, n, proxy_port)
             expanded = {"protocol_matrix_missing": matrix["missing"],

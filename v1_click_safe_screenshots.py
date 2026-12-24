@@ -78,7 +78,10 @@ def main():
         )
         if rule_dir.exists():
             for name in rule_names:
-                app_crop(load(name, rule_dir)).save(OUT / name)
+                # Rule screenshots are already 922x648 app-window crops from
+                # the formal gate; do not apply the screen-coordinate crop a
+                # second time.
+                load(name, rule_dir).save(OUT / name)
 
         findings = []
         sensitive = re.compile(
