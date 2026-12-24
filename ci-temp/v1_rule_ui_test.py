@@ -400,6 +400,8 @@ def main():
     choose_target("DIRECT", "REJECT")
     form = capture("WONDERX-V1-0.9.7-rule-form-filled.png")
     save_rule_form()
+    time.sleep(2)
+    save_result = capture("WONDERX-V1-0.9.7-rule-save-result.png")
     if not wait_rule_row(15):
         raise RuntimeError("rule row not visible after Add/Save")
     saved = capture("WONDERX-V1-0.9.7-rule-save-success.png")
