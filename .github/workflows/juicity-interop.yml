@@ -30,6 +30,7 @@ jobs:
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
           git -C concord checkout -q --detach FETCH_HEAD
+          bash tools/concord-v1/apply-nowhere.sh concord
           python3 tools/phase3/protocols/apply_protocols.py concord
           # Second run must verify as already-applied, not fail or duplicate.
           python3 tools/phase3/protocols/apply_protocols.py concord
@@ -55,6 +56,8 @@ jobs:
           cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-proxy juicity -- --nocapture
           cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-proxy every_advertised_type_gets_past_unsupported -- --nocapture
           cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-config unsupported_things_are_quarantined_not_rejected -- --nocapture
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p wonderx-nowhere -- --nocapture
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-config nowhere_tcp_parses_and_other_nets_quarantine -- --nocapture
           echo UNIT_TESTS_OK
       - name: Download juicity-server and generate chain
         shell: bash
