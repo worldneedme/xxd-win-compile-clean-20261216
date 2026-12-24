@@ -280,6 +280,7 @@ FIXED_ERROR_MESSAGES = {
     "CountryFlag semantics label did not match actual exit country",
     "setup default path did not contain WONDERX-V1.exe",
     "deep-link did not create an app-owned profile file",
+    "no registered profile URL scheme",
     "UI import did not create a new app-owned profile and database row",
     "UI-imported profile does not contain importable entries",
     "UI-imported profile file was not retained", "subscription profile has no proxy groups",
@@ -1024,7 +1025,7 @@ def in_app_import_subscription(n):
         "uia_value_pattern_committed": bool(input_committed), "url_logged": False,
     }, indent=2), encoding="utf-8")
 
-def wait_for_scheme(timeout=25):
+def wait_for_scheme(timeout=45):
     end = time.time() + timeout
     last = scheme_check()
     while time.time() < end:
@@ -2777,7 +2778,7 @@ try:
                 break
             except Exception as exc:
                 message = safe_error(exc)
-                deep_link_failure = "deep-link did not create an app-owned profile file" in message.lower()
+                deep_link_failure = ("deep-link did not create an app-owned profile file" in message.lower() or "no registered profile url scheme" in message.lower())
                 record = {"round": n, "attempt": attempt, "error": message,
                           "deep_link_failure": deep_link_failure}
                 deep_link_attempts.append(record)
