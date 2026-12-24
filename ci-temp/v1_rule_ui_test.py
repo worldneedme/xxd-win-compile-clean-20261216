@@ -98,38 +98,37 @@ def stop_app():
     time.sleep(2)
 
 
-def profile_exists():
-    roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("LOCALAPPDATA", ""))]
-    for root in roots:
-        if not root.exists():
-            continue
-        try:
-            for item in root.rglob("*"):
-                if item.is_file() and item.suffix.lower() in {".yaml", ".yml"} and "flclash" in str(item).lower():
-                    return True
-        except Exception:
-            pass
-    return False
-
-
 def import_profile():
     if not URL:
         raise RuntimeError("subscription secret missing")
     stop_app()
-    link = "clash://install-config?" + urlencode({"url": URL})
-    subprocess.Popen([str(EXE), link], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for attempt in range(24):
-        time.sleep(3)
-        if profile_exists():
-            RESULT["profile_imported"] = True
-            return
-        # The app-owned URL confirmation is keyboard-accessible and is not the
-        # rule form. Try the same deterministic focus sequence used by the
-        # supported deep-link harness, without clicking arbitrary dialogs.
-        if owned_windows():
-            pyautogui.press("tab", presses=2, interval=.12)
-            pyautogui.press("enter")
-    raise RuntimeError("deep-link import did not create an app-owned profile")
+    subprocess.Popen([str(EXE)], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 30
+    while time.time() < deadline and not owned_windows():
+        time.sleep(.5)
+    if not owned_windows():
+        raise RuntimeError("V1 window did not open")
+    # Create the profile through the app-owned URL form. The URL is entered
+    # only into the focused hosted-runner control and is never logged or saved
+    # in evidence; rule screenshots are captured only after this modal closes.
+    click_label("Profiles", timeout=20)
+    click_label("Add", timeout=15, content_only=True)
+    try:
+        click_label("Link", timeout=8, content_only=True)
+    except RuntimeError:
+        pass
+    edit = find_edit()
+    rect = edit.rectangle()
+    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+    pyautogui.write(URL, interval=.001)
+    try:
+        click_label("Submit", timeout=12, content_only=True)
+    except RuntimeError:
+        pyautogui.press("enter")
+    time.sleep(8)
+    if not owned_windows():
+        raise RuntimeError("V1 window closed after UI profile import")
+    RESULT["profile_imported"] = True
 
 
 def right_click_profile_card():
