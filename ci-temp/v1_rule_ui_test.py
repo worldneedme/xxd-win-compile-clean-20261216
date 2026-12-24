@@ -186,6 +186,21 @@ def right_click_profile_card():
                     if visible_controls("Extend") or visible_controls("Edit"):
                         return
                     pyautogui.press("esc")
+            # Flutter's Card can be absent from the UIA tree while its
+            # visible content remains stable. Use only the app-owned window
+            # rectangle and a small set of content-card-relative points as a
+            # physical-user fallback; accept only when the menu appears.
+            for win in wins:
+                try:
+                    wr = win.rectangle()
+                    for fx, fy in ((.62, .28), (.62, .38), (.52, .28)):
+                        pyautogui.rightClick(wr.left + int(wr.width() * fx), wr.top + int(wr.height() * fy))
+                        time.sleep(.6)
+                        if visible_controls("Extend") or visible_controls("Edit"):
+                            return
+                        pyautogui.press("esc")
+                except Exception:
+                    pass
         time.sleep(.5)
     raise RuntimeError("profile card not found for context menu")
 
