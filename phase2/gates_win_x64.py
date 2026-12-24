@@ -2332,7 +2332,41 @@ def controller_select(profile, group, node, n):
                     with urllib.request.urlopen(req, timeout=5) as response:
                         attempt["version_status"] = int(response.status)
                         version = response.read(4096).decode("utf-8", "replace")
-                    path = urllib.parse.quote(group, safe="")
+                    # The core catalog is authoritative for group names:
+                    # the overlay may rename/replace profile groups, so a
+                    # profile group name can 404 even with auth passing
+                    # (/version 200). Prefer the exact group; otherwise
+                    # select through a Selector group in the catalog that
+                    # actually contains the node. Counts and hashes only.
+                    effective_group = group
+                    attempt["group_source"] = "profile"
+                    try:
+                        req = urllib.request.Request(base + "/proxies", headers=headers)
+                        with urllib.request.urlopen(req, timeout=10) as response:
+                            attempt["proxies_status"] = int(response.status)
+                            catalog = json.loads(response.read(1_000_000).decode("utf-8", "replace"))
+                        entries = catalog.get("proxies") or {}
+                        if isinstance(entries, list):
+                            entries = {str(e.get("name")): e for e in entries if isinstance(e, dict)}
+                        groups = {name: e for name, e in entries.items()
+                                  if isinstance(e, dict) and isinstance(e.get("all"), list)}
+                        attempt["catalog_proxy_count"] = len(entries)
+                        attempt["catalog_group_count"] = len(groups)
+                        attempt["catalog_group_sha256"] = sorted(
+                            hashlib.sha256(name.encode()).hexdigest() for name in groups)
+                        if group not in groups:
+                            containing = [name for name, e in groups.items()
+                                          if node in e.get("all", [])
+                                          and str(e.get("type") or "").lower() in ("selector", "select")]
+                            if containing:
+                                effective_group = containing[0]
+                                attempt["group_source"] = "catalog-selector"
+                    except urllib.error.HTTPError as exc:
+                        attempt["proxies_status"] = int(exc.code)
+                    except Exception as exc:
+                        attempt["proxies_error_type"] = type(exc).__name__
+                    attempt["selected_group_sha256"] = hashlib.sha256(effective_group.encode()).hexdigest()
+                    path = urllib.parse.quote(effective_group, safe="")
                     body = json.dumps({"name": node}).encode("utf-8")
                     req = urllib.request.Request(base + "/proxies/" + path, data=body,
                                                 method="PUT", headers=headers)
