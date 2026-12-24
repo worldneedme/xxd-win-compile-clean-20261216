@@ -351,6 +351,39 @@ def set_content(value):
     time.sleep(.5)
 
 
+def click_rule_content():
+    try:
+        return click_label(SAFE_TEXT, timeout=8, content_only=True)
+    except RuntimeError:
+        pass
+    screen = ImageGrab.grab()
+    data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
+    tokens = []
+    for i, text in enumerate(data.get("text", [])):
+        value = re.sub(r"[^a-z0-9]", "", text.strip().lower())
+        if value in {"gateinvalid", "gate", "invalid"}:
+            tokens.append((value, data["left"][i], data["top"][i], data["width"][i], data["height"][i]))
+    point = None
+    for value, x, y, w, h in tokens:
+        if value == "gateinvalid":
+            point = (x + w // 2, y + h // 2)
+            break
+    if point is None:
+        for first in tokens:
+            for second in tokens:
+                if first[0] == "gate" and second[0] == "invalid" and abs(first[2] - second[2]) < 24:
+                    point = ((first[1] + first[3] + second[1]) // 2,
+                             (first[2] + second[2] + max(first[4], second[4])) // 2)
+                    break
+            if point:
+                break
+    if point:
+        pyautogui.click(*point)
+        time.sleep(1)
+        return True
+    raise RuntimeError("rule content token not found for edit")
+
+
 def choose_target(current, target):
     click_label(current, timeout=10, content_only=True)
     click_label(target, timeout=10, content_only=True)
@@ -369,7 +402,7 @@ def apply_and_probe():
 
 
 def edit_rule_to(target):
-    click_label(SAFE_TEXT, timeout=15, content_only=True)
+    click_rule_content()
     time.sleep(1)
     choose_target("REJECT" if target == "DIRECT" else "DIRECT", target)
     save_rule_form()
@@ -418,8 +451,10 @@ def main():
         raise RuntimeError("rule row not visible after Add/Save")
     saved = capture("WONDERX-V1-0.9.7-rule-save-success.png")
     blocked = apply_and_probe()
+    RESULT["blocked_http_code"] = blocked
     blocked_image = capture("WONDERX-V1-0.9.7-rule-blocked.png")
     restored = edit_rule_to("DIRECT")
+    RESULT["restored_http_code"] = restored
     restored_image = capture("WONDERX-V1-0.9.7-rule-restored-204.png")
     RESULT.update({
         "ui_form_opened": True,
