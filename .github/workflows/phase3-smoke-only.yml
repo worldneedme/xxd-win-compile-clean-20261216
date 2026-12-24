@@ -172,6 +172,7 @@ jobs:
           $p = 'phase2/gates_win_x64.py'
           $s = Get-Content -Raw $p
           $s = $s.Replace('pyautogui.write(URL, interval=0.001)', "pyautogui.hotkey('ctrl', 'v')")
+          $s = $s.Replace('if label in ("Tools", "Dashboard"):', 'if label in ("Tools", "Dashboard", "Proxies"):')
           $s = $s.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
           Set-Content -Path $p -Value $s -NoNewline
           python $p $setup.FullName
@@ -187,6 +188,7 @@ jobs:
           $setup = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
           if (-not $setup) { throw 'current setup artifact missing' }
           python phase2/gates_win_x64.py $setup.FullName
+          python v1_click_safe_screenshots.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
