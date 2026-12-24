@@ -3320,7 +3320,13 @@ try:
     # 0.9.6 comparison: its contract ends at profile/database persistence and
     # does not require running the core or observing two exit regions.  Keep
     # the two-region requirement mandatory for the normal C/full smoke path.
-    if os.environ.get("BASELINE_COMPARE") != "1" and len(set(countries)) < 2:
+    # Cold-import-only rounds never start the core, so they record no
+    # exit country; the two-region requirement is enforced by the full
+    # GUI step of the same smoke run (51531359664: AU/SG/SG/AU passed,
+    # cold step then failed only on this check).
+    if (os.environ.get("BASELINE_COMPARE") != "1"
+            and os.environ.get("COLD_IMPORT_ONLY") != "1"
+            and len(set(countries)) < 2):
         raise RuntimeError("at least two distinct actual exit regions are required")
 except Exception as exc:
     results["status"] = "failed"
