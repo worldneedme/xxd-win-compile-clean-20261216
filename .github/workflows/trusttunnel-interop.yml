@@ -1,0 +1,78 @@
+name: TrustTunnel interop (Concord overlay vs mihomo listener)
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref: {required: true, type: string}
+permissions: {contents: read}
+env:
+  SOURCE_REF: ${{ inputs.source_ref }}
+  CONCORD_SHA: 75f4014f32e149732979cf167485820199263400
+  MIHOMO_SHA: 6256b432152f755f39b1dbecc2f7d79c14f7fa2d
+jobs:
+  trusttunnel-interop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ env.SOURCE_REF }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Fetch Concord and apply TrustTunnel overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -f tools/concord-v1/apply-trusttunnel.sh
+          git init -q concord; git -C concord config core.autocrlf false
+          git -C concord -c core.hooksPath=/dev/null fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
+          git -C concord -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          bash tools/concord-v1/apply-trusttunnel.sh concord
+          cp tools/concord-v1/trusttunnel_interop.rs concord/crates/proxy/tests/trusttunnel_interop.rs
+          test -f concord/crates/proxy/src/trusttunnel.rs
+          grep -q '"trusttunnel"' concord/crates/config/src/proxy/parse.rs
+          echo TRUSTTUNNEL_APPLIED
+      - name: Install build dependencies and Rust
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq cmake nasm ninja-build pkg-config perl unzip
+          rustup toolchain install 1.100.0 --profile minimal --no-self-update
+          rustup default 1.100.0
+      - name: Unit and registration tests
+        shell: bash
+        env:
+          RUSTFLAGS: ''
+        run: |
+          set -euo pipefail
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-config trusttunnel -- --nocapture
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-proxy trusttunnel -- --nocapture
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-proxy every_advertised_type_gets_past_unsupported -- --nocapture
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-config unsupported_things_are_quarantined_not_rejected -- --nocapture
+          echo UNIT_TESTS_OK
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Build mihomo (TrustTunnel listener peer)
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q mihomo-src
+          git -C mihomo-src -c core.hooksPath=/dev/null fetch -q --depth=1 https://github.com/MetaCubeX/mihomo.git "$MIHOMO_SHA"
+          git -C mihomo-src -c core.hooksPath=/dev/null checkout -q --detach FETCH_HEAD
+          cd mihomo-src && go build -trimpath -o "$GITHUB_WORKSPACE/mihomo" .
+          "$GITHUB_WORKSPACE/mihomo" -v || true
+          echo MIHOMO_BUILT
+      - name: Interop H2/H3 x TCP/UDP + _check against mihomo
+        shell: bash
+        env:
+          RUSTFLAGS: ''
+          CONCORD_MIHOMO: ${{ github.workspace }}/mihomo
+        run: |
+          set -euo pipefail
+          cargo +1.100.0 test --manifest-path concord/Cargo.toml -p concord-proxy \
+            --test trusttunnel_interop -- --ignored --nocapture
+          echo TRUSTTUNNEL_INTEROP_OK
