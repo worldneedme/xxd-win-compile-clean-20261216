@@ -2253,12 +2253,14 @@ def proxy_check(n, port, attempt=1):
     https_code = attempts[1].get("http_code") if len(attempts) > 1 else None
     return {"endpoint": "loopback", "port": port, "http": 204, "https_http": https_code}
 
-def persisted_controller():
-    """Read address/secret the app persisted in shared_preferences.json.
+def persisted_controllers():
+    """All (address, secret) pairs the app persisted, newest file first.
 
     The generated controller secret lives in patchClashConfig, not in the
-    subscription profile. Bounded search only; values are never logged or
-    written to artifacts.
+    subscription profile. An overwrite install can leave more than one
+    shared_preferences.json behind (old and new app dirs), so every
+    distinct persisted secret is a candidate, newest first; values are
+    never logged or written to artifacts.
     """
     found = []
     for root in (USER_APPDATA, USER_LOCALAPPDATA):
@@ -2270,8 +2272,8 @@ def persisted_controller():
                 dirnames[:] = []
             if "shared_preferences.json" in filenames:
                 found.append(Path(dirpath) / "shared_preferences.json")
-    found.sort(key=lambda p: (0 if any(k in str(p).lower() for k in
-                ("wonderx", "com.follow", "clash")) else 1, len(str(p))))
+    candidates = []
+    seen = set()
     for path in found:
         try:
             if path.stat().st_size > 5_000_000:
@@ -2282,47 +2284,85 @@ def persisted_controller():
             patch = (config or {}).get("patchClashConfig") or {}
             address = str(patch.get("external-controller") or "").strip()
             secret = str(patch.get("secret") or "").strip()
-            if secret:
-                return address, secret
+            if secret and secret not in seen:
+                seen.add(secret)
+                candidates.append((path.stat().st_mtime, address, secret))
         except Exception:
             continue
-    return "", ""
+    candidates.sort(key=lambda row: row[0], reverse=True)
+    return [(address, secret) for _, address, secret in candidates]
 
 def controller_select(profile, group, node, n):
-    """Select a real Clash policy through the running core controller."""
+    """Select a real Clash policy through the running core controller.
+
+    Records the HTTP status code of every attempt (401 = secret mismatch,
+    503 = controller moved/retired, URLError = not listening) plus which
+    secret source was used -- never the secret or response body. Re-reads
+    the persisted config on each round so a late persist flush or a
+    controller restart is picked up within a bounded wait.
+    """
     import yaml
     data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
-    persisted_address, persisted_secret = persisted_controller()
-    configured = persisted_address or str(data.get("external-controller") or "").strip()
-    candidates = []
-    if configured:
-        candidates.append(configured)
-    candidates += ["127.0.0.1:9090", "127.0.0.1:9097", "127.0.0.1:9091"]
-    secret = persisted_secret or str(data.get("secret") or "").strip()
-    headers = {"Content-Type": "application/json"}
-    if secret:
-        headers["Authorization"] = f"Bearer {secret}"
+    profile_secret = str(data.get("secret") or "").strip()
     attempts = []
-    for address in dict.fromkeys(candidates):
-        base = address if address.startswith("http") else f"http://{address}"
-        try:
-            req = urllib.request.Request(base + "/version", headers=headers)
-            with urllib.request.urlopen(req, timeout=5) as response:
-                version = response.read(4096).decode("utf-8", "replace")
-            path = urllib.parse.quote(group, safe="")
-            body = json.dumps({"name": node}).encode("utf-8")
-            req = urllib.request.Request(base + "/proxies/" + path, data=body,
-                                        method="PUT", headers=headers)
-            with urllib.request.urlopen(req, timeout=10) as response:
-                response.read(4096)
-            result = {"controller": base, "group_sha256": hashlib.sha256(group.encode()).hexdigest(),
-                      "node_sha256": hashlib.sha256(node.encode()).hexdigest(),
-                      "version_bytes": len(version), "status": "selected"}
-            (OUT / f"controller-selection-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-            return result
-        except Exception as exc:
-            attempts.append({"address": address, "error_type": type(exc).__name__})
-    (OUT / f"controller-selection-{n}.json").write_text(json.dumps({"status":"failed","attempts":attempts}, indent=2), encoding="utf-8")
+    for round_index in range(6):
+        sources = []
+        for index, (address, secret) in enumerate(persisted_controllers()):
+            sources.append((f"persisted-{index}", address, secret))
+        if profile_secret and all(secret != profile_secret for _, _, secret in sources):
+            sources.append(("profile", "", profile_secret))
+        if not sources:
+            sources.append(("none", "", ""))
+        for source, persisted_address, secret in sources:
+            configured = persisted_address or str(data.get("external-controller") or "").strip()
+            candidates = []
+            if configured:
+                candidates.append(configured)
+            candidates += ["127.0.0.1:9090", "127.0.0.1:9097", "127.0.0.1:9091"]
+            headers = {"Content-Type": "application/json"}
+            if secret:
+                headers["Authorization"] = f"Bearer {secret}"
+            for address in dict.fromkeys(candidates):
+                base = address if address.startswith("http") else f"http://{address}"
+                attempt = {"round": round_index + 1, "address": address,
+                           "secret_source": source, "secret_present": bool(secret),
+                           "version_status": None, "put_status": None}
+                try:
+                    req = urllib.request.Request(base + "/version", headers=headers)
+                    with urllib.request.urlopen(req, timeout=5) as response:
+                        attempt["version_status"] = int(response.status)
+                        version = response.read(4096).decode("utf-8", "replace")
+                    path = urllib.parse.quote(group, safe="")
+                    body = json.dumps({"name": node}).encode("utf-8")
+                    req = urllib.request.Request(base + "/proxies/" + path, data=body,
+                                                method="PUT", headers=headers)
+                    with urllib.request.urlopen(req, timeout=10) as response:
+                        attempt["put_status"] = int(response.status)
+                        response.read(4096)
+                    attempts.append(attempt)
+                    result = {"controller": base, "group_sha256": hashlib.sha256(group.encode()).hexdigest(),
+                              "node_sha256": hashlib.sha256(node.encode()).hexdigest(),
+                              "version_bytes": len(version), "status": "selected",
+                              "secret_source": source,
+                              "version_status": attempt["version_status"],
+                              "put_status": attempt["put_status"],
+                              "attempts": attempts}
+                    (OUT / f"controller-selection-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+                    return result
+                except urllib.error.HTTPError as exc:
+                    attempt["error_type"] = "HTTPError"
+                    attempt["http_status"] = int(exc.code)
+                    if attempt["version_status"] is None:
+                        attempt["version_status"] = int(exc.code)
+                    else:
+                        attempt["put_status"] = int(exc.code)
+                    attempts.append(attempt)
+                except Exception as exc:
+                    attempt["error_type"] = type(exc).__name__
+                    attempts.append(attempt)
+        if round_index < 5:
+            time.sleep(5)
+    (OUT / f"controller-selection-{n}.json").write_text(json.dumps({"status": "failed", "attempts": attempts}, indent=2), encoding="utf-8")
     raise RuntimeError("external-controller API did not select policy node")
 
 
