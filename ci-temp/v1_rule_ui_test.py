@@ -11,6 +11,12 @@ import pyautogui
 import psutil
 from PIL import ImageGrab
 from pywinauto import Desktop
+import pytesseract
+
+try:
+    pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+except Exception:
+    pass
 
 
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence/rule-ui"))
@@ -65,6 +71,20 @@ def click_label(label, timeout=15, content_only=False):
             time.sleep(.8)
             return True
         time.sleep(.4)
+    # ContextMenuRegion can expose its menu only to OCR on hosted Flutter
+    # Windows. OCR is used only to locate the requested fixed UI label; its
+    # text is never persisted or printed.
+    screen = ImageGrab.grab()
+    data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
+    sw, sh = screen.size
+    pw, ph = pyautogui.size()
+    for i, text in enumerate(data.get("text", [])):
+        if text.strip().lower() == label.lower():
+            x = data["left"][i] + data["width"][i] // 2
+            y = data["top"][i] + data["height"][i] // 2
+            pyautogui.click(round(x * pw / sw), round(y * ph / sh))
+            time.sleep(.8)
+            return True
     raise RuntimeError(f"UI label not found: {label}")
 
 
@@ -156,10 +176,16 @@ def right_click_profile_card():
             except Exception:
                 pass
             if candidates:
-                _, _, rect = sorted(candidates)[0]
-                pyautogui.rightClick((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
-                time.sleep(1)
-                return
+                # Try semantic card candidates in order; only accept the
+                # physical press after the app-owned context menu exposes a
+                # known profile action.
+                candidates.sort(key=lambda x: (0 if x[2].width() > 0 else 1, x[0], x[1]))
+                for _, _, rect in candidates[:8]:
+                    pyautogui.rightClick((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
+                    time.sleep(.6)
+                    if visible_controls("Extend") or visible_controls("Edit"):
+                        return
+                    pyautogui.press("esc")
         time.sleep(.5)
     raise RuntimeError("profile card not found for context menu")
 
