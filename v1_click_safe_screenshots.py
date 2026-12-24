@@ -4,6 +4,8 @@ import json
 import re
 import subprocess
 
+TESSERACT_PATH = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+
 ROOT = Path("evidence")
 OUT = ROOT / "click-safe"
 OUT.mkdir(parents=True, exist_ok=True)
@@ -92,7 +94,7 @@ def main():
             except Exception:
                 gate_status = None
         diagnostic_failure_evidence = gate_status == "failed" and bool(rule_failure_images)
-        tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+        tesseract = TESSERACT_PATH
         engine_valid = False
         try:
             engine_valid = tesseract.exists() and subprocess.run(
@@ -105,6 +107,7 @@ def main():
             scan = {
                 "status": "failed",
                 "ocr_engine": "missing",
+                "ocr_engine_path": str(TESSERACT_PATH),
                 "screenshot_count": len(images),
                 "ocr_text_lengths": {path.name: 0 for path in images},
                 "ocr_sensitive_matches": [],
@@ -139,6 +142,7 @@ def main():
             "status": "passed" if not findings and not empty_ocr and (
                 not rule_missing or diagnostic_failure_evidence) else "failed",
             "ocr_engine": "valid",
+            "ocr_engine_path": str(TESSERACT_PATH),
             "screenshot_count": len(images),
             "ocr_text_lengths": ocr_lengths,
             "ocr_empty_images": empty_ocr,
