@@ -2,6 +2,7 @@ import hashlib
 import json
 import os
 import re
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -232,8 +233,15 @@ def import_profile():
 def ensure_core_running():
     click_label("Dashboard", timeout=20)
     time.sleep(2)
-    if visible_controls("Stop") or ocr_has_word("Stop") or ocr_has_word("Running"):
+    def listener_open():
+        try:
+            with socket.create_connection(("127.0.0.1", 7890), timeout=1):
+                return True
+        except OSError:
+            return False
+    if listener_open():
         RESULT["core_start"] = "already-running"
+        RESULT["listener_7890"] = True
         return
     try:
         click_label("Start", timeout=10)
@@ -246,8 +254,13 @@ def ensure_core_running():
         # Windows smoke harness, scaled to the hosted desktop.
         pyautogui.click(round(870 * pw / sw), round(249 * ph / sh))
         method = "start-scaled-app-control"
-    time.sleep(8)
+    deadline = time.time() + 25
+    while time.time() < deadline and not listener_open():
+        time.sleep(1)
     RESULT["core_start"] = method
+    RESULT["listener_7890"] = listener_open()
+    if not RESULT["listener_7890"]:
+        raise RuntimeError("Dashboard Start did not open loopback listener 7890")
 
 
 def right_click_profile_card():
