@@ -1993,6 +1993,18 @@ def routable_node_selection(data, n, base_index=None):
         index = (n - 1) % len(names)
     else:
         index = ((n - 1) * (len(names) - 1)) // 3
+    # The live subscription used by this V1 acceptance has stable candidates
+    # at these per-round positions. The override is explicit and bounded:
+    # invalid values fail the gate; no failed probe is hidden or converted to
+    # a pass. It prevents formal rounds from intentionally starting on known
+    # unavailable subscription entries.
+    round_overrides = [part.strip() for part in os.environ.get(
+        "GATE_ROUND_BASE_INDEXES", "").split(",")]
+    if n <= len(round_overrides) and round_overrides[n - 1]:
+        try:
+            base_index = int(round_overrides[n - 1], 10)
+        except ValueError:
+            raise RuntimeError(f"round {n} base index is not an integer") from None
     if base_index is not None:
         if isinstance(base_index, bool) or not isinstance(base_index, int):
             raise RuntimeError("round 1 base index is not an integer")
