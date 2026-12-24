@@ -2252,16 +2252,52 @@ def proxy_check(n, port, attempt=1):
     https_code = attempts[1].get("http_code") if len(attempts) > 1 else None
     return {"endpoint": "loopback", "port": port, "http": 204, "https_http": https_code}
 
+def persisted_controller():
+    """Read address/secret the app persisted in shared_preferences.json.
+
+    The generated controller secret lives in patchClashConfig, not in the
+    subscription profile. Bounded search only; values are never logged or
+    written to artifacts.
+    """
+    found = []
+    for root in (USER_APPDATA, USER_LOCALAPPDATA):
+        if not root.exists():
+            continue
+        for dirpath, dirnames, filenames in os.walk(root):
+            depth = len(Path(dirpath).relative_to(root).parts)
+            if depth >= 4:
+                dirnames[:] = []
+            if "shared_preferences.json" in filenames:
+                found.append(Path(dirpath) / "shared_preferences.json")
+    found.sort(key=lambda p: (0 if any(k in str(p).lower() for k in
+                ("wonderx", "com.follow", "clash")) else 1, len(str(p))))
+    for path in found:
+        try:
+            if path.stat().st_size > 5_000_000:
+                continue
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
+            raw = data.get("flutter.config") or data.get("config")
+            config = json.loads(raw) if isinstance(raw, str) else raw
+            patch = (config or {}).get("patchClashConfig") or {}
+            address = str(patch.get("external-controller") or "").strip()
+            secret = str(patch.get("secret") or "").strip()
+            if secret:
+                return address, secret
+        except Exception:
+            continue
+    return "", ""
+
 def controller_select(profile, group, node, n):
     """Select a real Clash policy through the running core controller."""
     import yaml
     data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
-    configured = str(data.get("external-controller") or "").strip()
+    persisted_address, persisted_secret = persisted_controller()
+    configured = persisted_address or str(data.get("external-controller") or "").strip()
     candidates = []
     if configured:
         candidates.append(configured)
     candidates += ["127.0.0.1:9090", "127.0.0.1:9097", "127.0.0.1:9091"]
-    secret = str(data.get("secret") or "").strip()
+    secret = persisted_secret or str(data.get("secret") or "").strip()
     headers = {"Content-Type": "application/json"}
     if secret:
         headers["Authorization"] = f"Bearer {secret}"
