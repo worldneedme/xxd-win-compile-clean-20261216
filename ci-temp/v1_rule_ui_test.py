@@ -112,7 +112,10 @@ def import_profile():
     # only into the focused hosted-runner control and is never logged or saved
     # in evidence; rule screenshots are captured only after this modal closes.
     click_label("Profiles", timeout=20)
-    click_label("Add", timeout=15, content_only=True)
+    try:
+        click_label("Add profile", timeout=15, content_only=True)
+    except RuntimeError:
+        click_label("Add", timeout=15, content_only=True)
     try:
         click_label("Link", timeout=8, content_only=True)
     except RuntimeError:
