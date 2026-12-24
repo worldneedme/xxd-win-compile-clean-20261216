@@ -1366,8 +1366,6 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
             if max(r, g, b) - min(r, g, b) < 45 and (min(r, g, b) > 170 or max(r, g, b) < 110):
                 neutral_center += 1
     if running:
-        if neutral_center < 180:
-            raise RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")
         stem = glyph_segment(is_blue)
     else:
         stem = glyph_segment(lambda r, g, b: min(r, g, b) > 190 and max(r, g, b) - min(r, g, b) < 30)
@@ -1383,6 +1381,10 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
         "theme_verified": expected_dark is None or (card_luma < 120 if expected_dark else card_luma > 150),
         "power_glyph_segment_pixels": stem, "running_icon_blue": bool(running and stem >= 16),
     }, indent=2), encoding="utf-8")
+    # Metrics are written before this raise so a failure artifact carries
+    # the actual centre-disc count instead of only the error name.
+    if running and neutral_center < 180:
+        raise RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")
 
 def ocr():
     im = ImageGrab.grab(all_screens=False)
@@ -3106,8 +3108,34 @@ def one_round(n):
         (OUT / f"g3-{n}.json").write_text(json.dumps(g3_state, indent=2), encoding="utf-8")
         country = exit_country(n, proxy_port)
         matched_flag = verify_flag_country(n, country["country_code"])
-        image = snap(f"connected-{n}.png")
-        validate_g4(OUT / f"connected-{n}.png", True, n >= 3, matched_flag["bounds"])
+        # The running Bloom control animates; a single frame can catch a
+        # transition. Bounded fresh-screenshot retries at the same
+        # threshold, with per-attempt metrics retained in the artifact.
+        g4_attempts = []
+        for g4_attempt in range(1, 6):
+            image = snap(f"connected-{n}.png")
+            try:
+                validate_g4(OUT / f"connected-{n}.png", True, n >= 3, matched_flag["bounds"])
+                g4_attempts.append({"attempt": g4_attempt, "status": "passed"})
+                break
+            except RuntimeError as exc:
+                metrics = {}
+                try:
+                    metrics = json.loads((OUT / f"connected-{n}-g4.json").read_text(encoding="utf-8"))
+                except Exception:
+                    pass
+                g4_attempts.append({"attempt": g4_attempt, "status": "failed",
+                                    "error": safe_error(exc),
+                                    "center_disc_neutral_pixels": metrics.get("center_disc_neutral_pixels"),
+                                    "blue_pixels": metrics.get("blue_pixels"),
+                                    "power_control_bounds": metrics.get("power_control_bounds")})
+                (OUT / f"g4-connected-attempts-{n}.json").write_text(
+                    json.dumps(g4_attempts, indent=2), encoding="utf-8")
+                if g4_attempt == 5:
+                    raise
+                time.sleep(3)
+        (OUT / f"g4-connected-attempts-{n}.json").write_text(
+            json.dumps(g4_attempts, indent=2), encoding="utf-8")
         expanded = None
         if n == 1:
             # Expanded delivery gates, once per smoke run on the first
@@ -3139,6 +3167,11 @@ def one_round(n):
         withheld = 0
         for prefix in ("idle", "connected"):
             for image_path in OUT.glob(f"{prefix}-{n}*.png"):
+                # Retain the small power-control and flag crops: they
+                # carry no node/profile text and are the only visual
+                # evidence for a G4 pixel-gate failure.
+                if image_path.name.endswith(("-power-control.png", "-flag.png")):
+                    continue
                 try:
                     image_path.unlink()
                     withheld += 1
