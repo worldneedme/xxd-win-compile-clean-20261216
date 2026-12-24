@@ -481,6 +481,9 @@ def privacy_scan(paths):
         from PIL import Image
         for path in paths:
             text = pytesseract.image_to_string(Image.open(path))
+            # The fixed public probe host is test input, not a node, endpoint,
+            # or credential. Remove it before the generic domain scan.
+            text = re.sub(r"(?i)www[.\\s]+gstatic[.\\s]+com", "<test-domain>", text)
             for pattern in patterns:
                 if pattern.search(text):
                     matches.append({"file": path.name, "pattern": pattern.pattern})
