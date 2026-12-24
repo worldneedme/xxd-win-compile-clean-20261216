@@ -216,6 +216,27 @@ def right_click_profile_card():
                         pyautogui.press("esc")
                 except Exception:
                     pass
+            child_targets = []
+            try:
+                for control in win.descendants():
+                    if not control.is_visible():
+                        continue
+                    rect = control.rectangle()
+                    if (rect.left > wr.left + wr.width() * .25 and
+                            rect.top > wr.top + 100 and rect.bottom < wr.bottom - 50 and
+                            rect.width() > 30 and rect.height() > 20):
+                        child_targets.append((rect.top, rect.left, rect))
+            except Exception:
+                child_targets = []
+            for _, _, rect in sorted(child_targets)[:48]:
+                x = (rect.left + rect.right) // 2
+                y = (rect.top + rect.bottom) // 2
+                pyautogui.click(x, y)
+                pyautogui.hotkey("shift", "f10")
+                time.sleep(.25)
+                if visible_controls("Extend") or visible_controls("Edit") or ocr_has_word("Extend"):
+                    return
+                pyautogui.press("esc")
         time.sleep(.5)
     raise RuntimeError("profile card not found for context menu")
 
@@ -342,5 +363,11 @@ if __name__ == "__main__":
         RESULT["status"] = "failed"
         RESULT["error_type"] = type(exc).__name__
         RESULT["error"] = str(exc)[:240]
+        RESULT["diagnostic"] = {
+            "window_count": len(owned_windows()),
+            "window_bounds": [[w.rectangle().left, w.rectangle().top, w.rectangle().right, w.rectangle().bottom]
+                              for w in owned_windows()],
+            "no_raw_ui_text_persisted": True,
+        }
         (OUT / "rule-ui-evidence.json").write_text(json.dumps(RESULT, indent=2), encoding="utf-8")
         raise
