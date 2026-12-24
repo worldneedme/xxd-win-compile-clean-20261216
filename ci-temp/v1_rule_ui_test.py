@@ -137,6 +137,22 @@ def stop_app():
     time.sleep(2)
 
 
+def imported_profile_count():
+    roots = [Path(os.environ.get("APPDATA", "")), Path(os.environ.get("LOCALAPPDATA", ""))]
+    count = 0
+    for root in roots:
+        if not root.exists():
+            continue
+        try:
+            for ext in ("*.yaml", "*.yml"):
+                for item in root.rglob(ext):
+                    if "profiles" in {part.lower() for part in item.parts}:
+                        count += 1
+        except Exception:
+            pass
+    return count
+
+
 def import_profile():
     if not URL:
         raise RuntimeError("subscription secret missing")
@@ -167,7 +183,9 @@ def import_profile():
         click_label("Submit", timeout=12, content_only=True)
     except RuntimeError:
         pyautogui.press("enter")
-    time.sleep(8)
+    deadline = time.time() + 60
+    while time.time() < deadline and imported_profile_count() == 0:
+        time.sleep(1)
     if not owned_windows():
         subprocess.Popen([str(EXE)], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 20
@@ -175,7 +193,10 @@ def import_profile():
             time.sleep(.5)
         if not owned_windows():
             raise RuntimeError("V1 window closed after UI profile import")
+    if imported_profile_count() == 0:
+        raise RuntimeError("UI profile form submit did not create an app-owned profile")
     RESULT["profile_imported"] = True
+    RESULT["profile_file_count"] = imported_profile_count()
 
 
 def right_click_profile_card():
