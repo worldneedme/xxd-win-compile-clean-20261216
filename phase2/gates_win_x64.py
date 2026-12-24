@@ -279,6 +279,7 @@ FIXED_ERROR_MESSAGES = {
     "could not verify actual exit country through loopback proxy",
     "CountryFlag semantics label did not match actual exit country",
     "setup default path did not contain WONDERX-V1.exe",
+    "deep-link did not create an app-owned profile file",
     "UI import did not create a new app-owned profile and database row",
     "UI-imported profile does not contain importable entries",
     "UI-imported profile file was not retained", "subscription profile has no proxy groups",
