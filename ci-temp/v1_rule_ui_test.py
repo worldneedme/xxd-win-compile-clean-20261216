@@ -157,35 +157,24 @@ def import_profile():
     if not URL:
         raise RuntimeError("subscription secret missing")
     stop_app()
-    subprocess.Popen([str(EXE)], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    deadline = time.time() + 30
-    while time.time() < deadline and not owned_windows():
-        time.sleep(.5)
-    if not owned_windows():
-        raise RuntimeError("V1 window did not open")
-    # Create the profile through the app-owned URL form. The URL is entered
-    # only into the focused hosted-runner control and is never logged or saved
-    # in evidence; rule screenshots are captured only after this modal closes.
-    click_label("Profiles", timeout=20)
-    try:
-        click_label("Add profile", timeout=15, content_only=True)
-    except RuntimeError:
-        click_label("Add", timeout=15, content_only=True)
-    try:
-        click_label("Link", timeout=8, content_only=True)
-    except RuntimeError:
-        pass
-    edit = find_edit()
-    rect = edit.rectangle()
-    pyautogui.click((rect.left + rect.right) // 2, (rect.top + rect.bottom) // 2)
-    pyautogui.write(URL, interval=.001)
-    try:
-        click_label("Submit", timeout=12, content_only=True)
-    except RuntimeError:
-        pyautogui.press("enter")
-    deadline = time.time() + 60
-    while time.time() < deadline and imported_profile_count() == 0:
-        time.sleep(1)
+    # Use the same supported cold-start URL-scheme path that produced the
+    # accepted fresh-click package evidence. The URL is passed only as a
+    # process argument and never logged or persisted in evidence.
+    link = "clash://install-config?" + urlencode({"url": URL})
+    subprocess.Popen([str(EXE), link], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + 120
+    for attempt in range(24):
+        time.sleep(5)
+        if imported_profile_count() > 0:
+            break
+        if attempt in {2, 6, 12}:
+            try:
+                os.startfile(link)
+            except Exception:
+                pass
+        if owned_windows():
+            pyautogui.press("tab", presses=2, interval=.12)
+            pyautogui.press("enter")
     if not owned_windows():
         subprocess.Popen([str(EXE)], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         deadline = time.time() + 20
@@ -194,7 +183,7 @@ def import_profile():
         if not owned_windows():
             raise RuntimeError("V1 window closed after UI profile import")
     if imported_profile_count() == 0:
-        raise RuntimeError("UI profile form submit did not create an app-owned profile")
+        raise RuntimeError("supported deep-link import did not create an app-owned profile")
     RESULT["profile_imported"] = True
     RESULT["profile_file_count"] = imported_profile_count()
 
