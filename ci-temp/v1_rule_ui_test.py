@@ -95,6 +95,17 @@ def has_text(value):
     return bool(visible_controls(value))
 
 
+def has_text_fragment(value):
+    wanted = value.strip().lower()
+    for control, _rect, _win in visible_controls():
+        try:
+            if wanted in (control.window_text() or "").strip().lower():
+                return True
+        except Exception:
+            pass
+    return False
+
+
 def ocr_has_word(value):
     screen = ImageGrab.grab()
     data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
@@ -136,7 +147,9 @@ def wait_text(value, timeout=15):
 def wait_rule_row(timeout=15, target="REJECT"):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if (has_text(SAFE_TEXT) or ocr_has_word(SAFE_TEXT) or
+        if (has_text(SAFE_TEXT) or has_text_fragment(SAFE_TEXT) or
+                has_text_fragment("DOMAIN") and has_text_fragment(target) or
+                ocr_has_word(SAFE_TEXT) or
                 ocr_has_normalized(SAFE_TEXT) or
                 (ocr_has_word("DOMAIN") and ocr_has_word(target))):
             return True
@@ -395,24 +408,24 @@ def click_rule_content():
     screen = ImageGrab.grab()
     data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
     tokens = []
+    wanted = re.sub(r"[^a-z0-9]", "", SAFE_TEXT.lower())
     for i, text in enumerate(data.get("text", [])):
         value = re.sub(r"[^a-z0-9]", "", text.strip().lower())
-        if value in {"gateinvalid", "gate", "invalid"}:
+        if value in {wanted, "www", "gstatic", "com"}:
             tokens.append((value, data["left"][i], data["top"][i], data["width"][i], data["height"][i]))
     point = None
     for value, x, y, w, h in tokens:
-        if value == "gateinvalid":
+        if value == wanted:
             point = (x + w // 2, y + h // 2)
             break
     if point is None:
-        for first in tokens:
-            for second in tokens:
-                if first[0] == "gate" and second[0] == "invalid" and abs(first[2] - second[2]) < 24:
-                    point = ((first[1] + first[3] + second[1]) // 2,
-                             (first[2] + second[2] + max(first[4], second[4])) // 2)
-                    break
-            if point:
-                break
+        same_line = [item for item in tokens if abs(item[2] - tokens[0][2]) < 24] if tokens else []
+        if same_line:
+            left = min(item[1] for item in same_line)
+            right = max(item[1] + item[3] for item in same_line)
+            top = min(item[2] for item in same_line)
+            bottom = max(item[2] + item[4] for item in same_line)
+            point = ((left + right) // 2, (top + bottom) // 2)
     if point:
         pyautogui.click(*point)
         time.sleep(1)
