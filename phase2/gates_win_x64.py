@@ -2549,10 +2549,13 @@ def restart_app_and_start(exe, restricted, port, n, tag):
     time.sleep(2)
     deadline = time.time() + 90
     clicked = False
+    wait_until = time.time() + 25
     while time.time() < deadline:
         if configured_core_listeners(port):
             return p
-        if not clicked and core_proc() is not None:
+        # The app may auto-resume the running state; only press power
+        # after a bounded wait with no listener, never toggle a live core.
+        if not clicked and time.time() > wait_until:
             try:
                 click_power_button(n, False, 1)
             except Exception:
