@@ -62,7 +62,8 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
         def call(method, args):
             seq[0] += 1
             response = rpc_call(pipe, seq[0], method, args)
-            result["rpc"].append({"method": method, "request": args, "response": response})
+            safe = {k: ("<redacted>" if k == "secret" else v) for k, v in args.items()}
+            result["rpc"].append({"method": method, "request": safe, "response": response})
             if isinstance(response, dict) and (response.get("error") or response.get("err")):
                 raise RuntimeError(f"{method} returned error: {json.dumps(response, ensure_ascii=False)}")
             return response
