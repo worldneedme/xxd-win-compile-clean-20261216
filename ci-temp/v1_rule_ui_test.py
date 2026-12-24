@@ -24,7 +24,9 @@ OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence/rule-ui"))
 OUT.mkdir(parents=True, exist_ok=True)
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 EXE = Path(os.environ["APP_EXE"])
-SAFE_TEXT = "gate.invalid"
+# Use one reachable, non-secret host in both the UI rule and the proxy probe.
+# This keeps the test about the form path and makes REJECT/DIRECT observable.
+SAFE_TEXT = "www.gstatic.com"
 RESULT = {"test": "v1-0.9.7-rule-ui-form", "url_logged": False}
 
 
