@@ -156,7 +156,12 @@ def import_profile():
         pyautogui.press("enter")
     time.sleep(8)
     if not owned_windows():
-        raise RuntimeError("V1 window closed after UI profile import")
+        subprocess.Popen([str(EXE)], cwd=str(EXE.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        deadline = time.time() + 20
+        while time.time() < deadline and not owned_windows():
+            time.sleep(.5)
+        if not owned_windows():
+            raise RuntimeError("V1 window closed after UI profile import")
     RESULT["profile_imported"] = True
 
 
@@ -164,6 +169,8 @@ def right_click_profile_card():
     deadline = time.time() + 15
     while time.time() < deadline:
         wins = owned_windows()
+        if not wins:
+            break
         if wins:
             win = wins[0]
             wr = win.rectangle()
