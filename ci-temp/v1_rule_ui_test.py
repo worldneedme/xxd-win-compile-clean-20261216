@@ -130,12 +130,12 @@ def wait_text(value, timeout=15):
     return False
 
 
-def wait_rule_row(timeout=15):
+def wait_rule_row(timeout=15, target="REJECT"):
     deadline = time.time() + timeout
     while time.time() < deadline:
         if (has_text(SAFE_TEXT) or ocr_has_word(SAFE_TEXT) or
                 ocr_has_normalized(SAFE_TEXT) or
-                (ocr_has_word("DOMAIN") and ocr_has_word("REJECT"))):
+                (ocr_has_word("DOMAIN") and ocr_has_word(target))):
             return True
         time.sleep(.5)
     return False
@@ -414,7 +414,7 @@ def edit_rule_to(target):
     time.sleep(1)
     choose_target("REJECT" if target == "DIRECT" else "DIRECT", target)
     save_rule_form()
-    if not wait_rule_row(12):
+    if not wait_rule_row(12, target):
         raise RuntimeError("saved rule row not visible after edit")
     return apply_and_probe()
 
@@ -455,7 +455,7 @@ def main():
     save_rule_form()
     time.sleep(2)
     save_result = capture("WONDERX-V1-0.9.7-rule-save-result.png")
-    if not wait_rule_row(15):
+    if not wait_rule_row(15, "REJECT"):
         raise RuntimeError("rule row not visible after Add/Save")
     saved = capture("WONDERX-V1-0.9.7-rule-save-success.png")
     blocked = apply_and_probe()
