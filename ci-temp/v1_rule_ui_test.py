@@ -381,6 +381,14 @@ def click_rule_content():
         pyautogui.click(*point)
         time.sleep(1)
         return True
+    wins = owned_windows()
+    if wins:
+        wr = wins[0].rectangle()
+        for fx, fy in ((.52, .50), (.52, .55), (.60, .55), (.45, .55)):
+            pyautogui.click(wr.left + int(wr.width() * fx), wr.top + int(wr.height() * fy))
+            time.sleep(.8)
+            if has_text("Edit rule") or has_text("Save") or ocr_has_word("Edit rule"):
+                return True
     raise RuntimeError("rule content token not found for edit")
 
 
