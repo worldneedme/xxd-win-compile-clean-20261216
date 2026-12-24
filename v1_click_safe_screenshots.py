@@ -52,38 +52,46 @@ def remove_raw_pngs():
 def main():
     try:
         required = (ROOT / "idle-1.png", ROOT / "connected-1.png", ROOT / "l3-proxies-1.png")
-        if not all(path.exists() for path in required):
-            (OUT / "screenshot-privacy-scan.json").write_text(json.dumps({
-                "status": "not-run",
-                "screenshot_count": 0,
-                "ocr_sensitive_matches": [],
-                "source": "formal smoke did not reach screenshot gate",
-            }, indent=2), encoding="utf-8")
-            return
-        idle = redact_dashboard(load("idle-1.png"))
-        running = redact_dashboard(load("connected-1.png"))
-        proxies = redact_proxies(load("l3-proxies-1.png"))
-        idle.save(OUT / "WONDERX-V1-0.9.7-click-dashboard-open.png")
-        running.save(OUT / "WONDERX-V1-0.9.7-click-dashboard-running.png")
-        proxies.save(OUT / "WONDERX-V1-0.9.7-click-proxies-policy-safe.png")
-        running.crop((240, 105, 900, 310)).save(
-            OUT / "WONDERX-V1-0.9.7-click-proxy-204-flag-safe.png")
+        dashboard_missing = [path.name for path in required if not path.exists()]
+        if not dashboard_missing:
+            idle = redact_dashboard(load("idle-1.png"))
+            running = redact_dashboard(load("connected-1.png"))
+            proxies = redact_proxies(load("l3-proxies-1.png"))
+            idle.save(OUT / "WONDERX-V1-0.9.7-click-dashboard-open.png")
+            running.save(OUT / "WONDERX-V1-0.9.7-click-dashboard-running.png")
+            proxies.save(OUT / "WONDERX-V1-0.9.7-click-proxies-policy-safe.png")
+            running.crop((240, 105, 900, 310)).save(
+                OUT / "WONDERX-V1-0.9.7-click-proxy-204-flag-safe.png")
 
         rule_dir = ROOT / "rule-ui-raw"
-        rule_names = (
+        rule_expected = (
             "WONDERX-V1-0.9.7-rule-form-filled.png",
             "WONDERX-V1-0.9.7-rule-save-success.png",
             "WONDERX-V1-0.9.7-rule-blocked.png",
             "WONDERX-V1-0.9.7-rule-restored-204.png",
         )
+        rule_missing = list(rule_expected)
         if rule_dir.exists():
-            for name in rule_names:
+            for path in sorted(rule_dir.glob("*.png")):
                 # Rule screenshots are already 922x648 app-window crops from
                 # the formal gate; do not apply the screen-coordinate crop a
-                # second time.
-                load(name, rule_dir).save(OUT / name)
+                # second time. Failure screenshots are safe because they are
+                # captured only after Extend has opened.
+                Image.open(path).convert("RGB").save(OUT / path.name)
+                if path.name in rule_missing:
+                    rule_missing.remove(path.name)
 
         images = sorted(OUT.glob("*.png"))
+        rule_failure_images = sorted(path.name for path in images
+                                    if path.name.startswith("WONDERX-V1-0.9.7-rule-failure-"))
+        gate_status = None
+        gates_path = ROOT / "gates.json"
+        if gates_path.exists():
+            try:
+                gate_status = json.loads(gates_path.read_text(encoding="utf-8")).get("status")
+            except Exception:
+                gate_status = None
+        diagnostic_failure_evidence = gate_status == "failed" and bool(rule_failure_images)
         tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
         engine_valid = False
         try:
@@ -128,17 +136,25 @@ def main():
             if sensitive.search(scan_text):
                 findings.append(path.name)
         scan = {
-            "status": "passed" if not findings and not empty_ocr else "failed",
+            "status": "passed" if not findings and not empty_ocr and (
+                not rule_missing or diagnostic_failure_evidence) else "failed",
             "ocr_engine": "valid",
             "screenshot_count": len(images),
             "ocr_text_lengths": ocr_lengths,
             "ocr_empty_images": empty_ocr,
             "ocr_sensitive_matches": findings,
+            "dashboard_status": "passed" if not dashboard_missing else "not-run",
+            "dashboard_missing": dashboard_missing,
+            "rule_ui_status": "passed" if not rule_missing else "incomplete",
+            "rule_ui_missing": rule_missing,
+            "rule_failure_images": rule_failure_images,
+            "gate_status": gate_status,
+            "diagnostic_failure_evidence": diagnostic_failure_evidence,
             "node_label_policy": "dynamic node/group labels covered before upload",
             "source": "fresh windows-latest formal smoke run",
         }
         (OUT / "screenshot-privacy-scan.json").write_text(json.dumps(scan, indent=2), encoding="utf-8")
-        if findings or empty_ocr:
+        if findings or empty_ocr or (rule_missing and not diagnostic_failure_evidence):
             raise SystemExit("privacy scan failed")
     finally:
         remove_raw_pngs()

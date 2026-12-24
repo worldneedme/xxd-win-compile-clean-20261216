@@ -2575,6 +2575,9 @@ def rule_ui_gate(n, port, exe, restricted):
     rule_id = None
     cleanup_failed = False
     before_rect_state = None
+    current_step = "pre-rule"
+    rule_evidence_started = False
+    gate_errors = []
     db = find_app_database()
     with sqlite3.connect(str(db), timeout=5) as conn:
         before_ids = {row[0] for row in conn.execute("SELECT id FROM rules")}
@@ -2615,13 +2618,39 @@ def rule_ui_gate(n, port, exe, restricted):
             time.sleep(.8)
             return point
 
-        def fixed_visible(label):
-            if owned_text_elements(label):
+        def window_ocr():
+            current = owned_windows()
+            if len(current) != 1:
+                return []
+            bounds = current[0].rectangle()
+            image = ImageGrab.grab(bbox=(bounds.left, bounds.top, bounds.right, bounds.bottom))
+            data = pytesseract.image_to_data(
+                image, config="--psm 11", output_type=pytesseract.Output.DICT)
+            return [(s.strip().lower(), int(data["left"][i]), int(data["top"][i]),
+                     int(data["width"][i]), int(data["height"][i]))
+                    for i, s in enumerate(data["text"]) if s.strip()]
+
+        def fixed_visible(label, contains=False):
+            if owned_text_elements(label, contains=contains):
                 return True
-            return any(text == label.lower() for text, _x, _y, _w, _h in ocr())
+            target = label.lower()
+            return any((target in text if contains else text == target)
+                       for text, _x, _y, _w, _h in window_ocr())
+
+        def profiles_title_visible():
+            current = owned_windows()
+            if len(current) != 1:
+                return False
+            bounds = current[0].rectangle()
+            image = ImageGrab.grab(bbox=(bounds.left + 240, bounds.top + 45,
+                                         bounds.left + 420, bounds.top + 95))
+            data = pytesseract.image_to_data(
+                image, config="--psm 11", output_type=pytesseract.Output.DICT)
+            return any("profiles" in text.strip().lower()
+                       for text in data["text"] if text.strip())
 
         def fixed_words_on_one_line(words):
-            tokens = [row for row in ocr() if row[0] in {word.lower() for word in words}]
+            tokens = [row for row in window_ocr() if row[0] in {word.lower() for word in words}]
             if len(tokens) < len(words):
                 return False
             for _text, _x, y, _w, _h in tokens:
@@ -2673,14 +2702,24 @@ def rule_ui_gate(n, port, exe, restricted):
                     return edits[-1]
             return None
 
+        current_step = "profiles"
         result["coordinates"]["profiles"] = [80, 243]
         try:
             fixed_click_label("Profiles", timeout=6)
         except RuntimeError:
             fixed_click(80, 243)
-        if not wait_label("Profiles", 8):
+        profiles_title_ocr = False
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            if profiles_title_visible():
+                profiles_title_ocr = True
+                break
+            time.sleep(.25)
+        result["profiles_title_ocr"] = profiles_title_ocr
+        if not profiles_title_ocr:
             raise RuntimeError("rule UI Profiles page did not open")
 
+        current_step = "extend"
         result["coordinates"]["profile_card_menu"] = [[507, 148, "right"], [868, 148, "left"]]
         try:
             fixed_click(507, 148, "right")
@@ -2690,7 +2729,9 @@ def rule_ui_gate(n, port, exe, restricted):
             fixed_click_label("Extend", timeout=15)
         if not wait_label("Extend", 8) or not (fixed_words_on_one_line(("added", "rules"))):
             raise RuntimeError("rule UI Extend page did not open")
+        rule_evidence_started = True
 
+        current_step = "add-form"
         result["coordinates"]["add"] = [856, 307]
         fixed_click(856, 307)
         if not wait_label("Save", 8) or not wait_label("Cancel", 8):
@@ -2715,18 +2756,13 @@ def rule_ui_gate(n, port, exe, restricted):
         result["coordinates"]["strategy_reject"] = [710, 393]
         form_mean = capture_rule("WONDERX-V1-0.9.7-rule-form-filled.png")
 
+        current_step = "save"
         result["coordinates"]["save"] = [675, 470]
         fixed_click(675, 470)
         deadline = time.time() + 8
         while time.time() < deadline and fixed_visible("Cancel"):
             time.sleep(.25)
-        if fixed_visible("Cancel") or not fixed_visible("DOMAIN") or not fixed_visible("REJECT"):
-            raise RuntimeError("rule UI save did not close or show DOMAIN REJECT")
         save_mean = capture_rule("WONDERX-V1-0.9.7-rule-save-success.png")
-        result["modal_brightness"] = {"form_mean": round(form_mean, 2), "saved_mean": round(save_mean, 2),
-                                       "delta": round(save_mean - form_mean, 2)}
-        if save_mean - form_mean < 20:
-            raise RuntimeError("rule UI save left a modal mask")
         after_ids = set()
         deadline = time.time() + 8
         while time.time() < deadline:
@@ -2736,19 +2772,43 @@ def rule_ui_gate(n, port, exe, restricted):
                 break
             time.sleep(.25)
         new_ids = sorted(after_ids - before_ids)
-        if len(new_ids) != 1:
-            raise RuntimeError("rule UI save did not create one database row")
-        rule_id = new_ids[0]
+        if len(new_ids) == 1:
+            rule_id = new_ids[0]
+        save_checks = {
+            "cancel_uia": bool(owned_text_elements("Cancel", contains=True)),
+            "cancel_ocr": fixed_visible("Cancel", contains=True),
+            "domain_uia": bool(owned_text_elements("DOMAIN", contains=True)),
+            "domain_ocr": fixed_visible("DOMAIN", contains=True),
+            "reject_uia": bool(owned_text_elements("REJECT", contains=True)),
+            "reject_ocr": fixed_visible("REJECT", contains=True),
+            "brightness_delta": round(save_mean - form_mean, 2),
+            "db_new_rows": len(new_ids),
+        }
+        result["modal_brightness"] = {"form_mean": round(form_mean, 2),
+                                       "saved_mean": round(save_mean, 2),
+                                       "delta": save_checks["brightness_delta"]}
+        result["save_checks"] = save_checks
+        save_ok = (
+            save_checks["db_new_rows"] == 1 and
+            save_checks["brightness_delta"] >= 20 and
+            not save_checks["cancel_uia"] and not save_checks["cancel_ocr"] and
+            (save_checks["domain_uia"] or save_checks["domain_ocr"]) and
+            (save_checks["reject_uia"] or save_checks["reject_ocr"])
+        )
+        if not save_ok:
+            gate_errors.append("rule UI save did not close or show DOMAIN REJECT")
 
+        current_step = "blocked"
         result["coordinates"]["apply"] = [843, 69]
         fixed_click(843, 69)
         time.sleep(3)
         blocked = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
         result["blocked_http_code"] = blocked.get("http_code")
         if blocked.get("http_code") in (None, 204):
-            raise RuntimeError("rule UI REJECT did not block the gated domain")
+            gate_errors.append("rule UI REJECT did not block the gated domain")
         capture_rule("WONDERX-V1-0.9.7-rule-blocked.png")
 
+        current_step = "edit"
         result["coordinates"]["edit_row"] = [570, 361]
         fixed_click(570, 361)
         if not wait_label("Save", 8) or not wait_label("Cancel", 8):
@@ -2759,18 +2819,47 @@ def rule_ui_gate(n, port, exe, restricted):
         deadline = time.time() + 8
         while time.time() < deadline and fixed_visible("Cancel"):
             time.sleep(.25)
-        if fixed_visible("Cancel") or not fixed_visible("DOMAIN") or not fixed_visible("DIRECT"):
-            raise RuntimeError("rule UI DIRECT save did not show DOMAIN DIRECT")
+        edit_save_mean = capture_rule("WONDERX-V1-0.9.7-rule-edit-save-result.png")
+        edit_checks = {
+            "cancel_uia": bool(owned_text_elements("Cancel", contains=True)),
+            "cancel_ocr": fixed_visible("Cancel", contains=True),
+            "domain_uia": bool(owned_text_elements("DOMAIN", contains=True)),
+            "domain_ocr": fixed_visible("DOMAIN", contains=True),
+            "direct_uia": bool(owned_text_elements("DIRECT", contains=True)),
+            "direct_ocr": fixed_visible("DIRECT", contains=True),
+            "brightness_delta_from_form": round(edit_save_mean - form_mean, 2),
+        }
+        result["edit_checks"] = edit_checks
+        edit_ok = (
+            not edit_checks["cancel_uia"] and not edit_checks["cancel_ocr"] and
+            (edit_checks["domain_uia"] or edit_checks["domain_ocr"]) and
+            (edit_checks["direct_uia"] or edit_checks["direct_ocr"])
+        )
+        if not edit_ok:
+            gate_errors.append("rule UI DIRECT save did not show DOMAIN DIRECT")
+        current_step = "restored"
         fixed_click(843, 69)
         time.sleep(3)
         restored = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
         result["restored_http_code"] = restored.get("http_code")
         if restored.get("http_code") != 204:
-            raise RuntimeError("rule UI DIRECT did not restore 204")
+            gate_errors.append("rule UI DIRECT did not restore 204")
         capture_rule("WONDERX-V1-0.9.7-rule-restored-204.png")
 
+        if gate_errors:
+            raise RuntimeError(gate_errors[0])
         result["status"] = "passed"
         return result
+    except Exception:
+        result["failure_step"] = current_step
+        result["failure_error_type"] = "RuntimeError"
+        if rule_evidence_started:
+            try:
+                capture_rule(f"WONDERX-V1-0.9.7-rule-failure-{current_step}.png")
+                result["failure_screenshot"] = True
+            except Exception:
+                result["failure_screenshot"] = False
+        raise
     finally:
         if before_rect_state is not None:
             try:
