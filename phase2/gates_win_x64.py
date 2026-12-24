@@ -2588,6 +2588,10 @@ def rule_ui_gate(n, port, exe, restricted):
         result["baseline_http_code"] = baseline.get("http_code")
         if baseline.get("http_code") != 204:
             raise RuntimeError("rule UI gate baseline was not 204")
+        _, baseline_rules = controller_get("/rules")
+        baseline_controller_rule_count = len(baseline_rules.get("rules") or [])
+        result["baseline_controller_rule_count"] = baseline_controller_rule_count
+        result["baseline_db_rule_count"] = len(before_ids)
 
         windows = owned_windows()
         if len(windows) != 1:
@@ -2902,6 +2906,8 @@ def rule_ui_gate(n, port, exe, restricted):
         result["blocked_http_code"] = blocked.get("http_code")
         if blocked.get("http_code") in (None, 204):
             gate_errors.append("rule UI REJECT did not block the gated domain")
+        _, blocked_rules = controller_get("/rules")
+        result["blocked_controller_rule_count"] = len(blocked_rules.get("rules") or [])
         capture_rule("WONDERX-V1-0.9.7-rule-blocked.png")
 
         current_step = "edit"
@@ -2985,10 +2991,26 @@ def rule_ui_gate(n, port, exe, restricted):
                     conn.commit()
                 restart_app_and_start(exe, restricted, port, n, "rule-ui-cleanup")
                 _, restored_rules = controller_get("/rules")
-                result["cleanup_rule_count"] = len(restored_rules.get("rules") or [])
+                controller_rules = restored_rules.get("rules") or []
+                result["cleanup_controller_rule_count"] = len(controller_rules)
+                with sqlite3.connect(str(db), timeout=5) as conn:
+                    cleanup_db_ids = {row[0] for row in conn.execute("SELECT id FROM rules")}
+                result["cleanup_db_rule_count"] = len(cleanup_db_ids)
+                result["cleanup_db_ids_match"] = cleanup_db_ids == before_ids
+                result["cleanup_probe_absent"] = not any(
+                    "gstatic.com" in json.dumps(rule, ensure_ascii=False).lower()
+                    and "reject" in json.dumps(rule, ensure_ascii=False).lower()
+                    for rule in controller_rules if isinstance(rule, dict)
+                )
                 result["cleanup_http_code"] = proxy_curl_attempt(
                     "gstatic_http", "http://www.gstatic.com/generate_204", port).get("http_code")
-                if result["cleanup_rule_count"] != len(before_ids) or result["cleanup_http_code"] != 204:
+                cleanup_ok = (
+                    result["cleanup_db_ids_match"] and
+                    result["cleanup_controller_rule_count"] == baseline_controller_rule_count and
+                    result["cleanup_probe_absent"] and
+                    result["cleanup_http_code"] == 204
+                )
+                if not cleanup_ok:
                     result["status"] = "failed"
                     raise RuntimeError("rule UI cleanup did not restore baseline")
             except Exception as exc:
