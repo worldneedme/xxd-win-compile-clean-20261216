@@ -92,6 +92,12 @@ def has_text(value):
     return bool(visible_controls(value))
 
 
+def ocr_has_word(value):
+    screen = ImageGrab.grab()
+    data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
+    return any(t.strip().lower() == value.lower() for t in data.get("text", []))
+
+
 def wait_text(value, timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -193,10 +199,19 @@ def right_click_profile_card():
             for win in wins:
                 try:
                     wr = win.rectangle()
-                    for fx, fy in ((.62, .28), (.62, .38), (.52, .28)):
-                        pyautogui.rightClick(wr.left + int(wr.width() * fx), wr.top + int(wr.height() * fy))
+                    for fx, fy in ((.55, .22), (.70, .22), (.55, .32), (.70, .32),
+                                   (.55, .42), (.70, .42), (.55, .52), (.70, .52),
+                                   (.55, .62), (.70, .62)):
+                        x = wr.left + int(wr.width() * fx)
+                        y = wr.top + int(wr.height() * fy)
+                        pyautogui.rightClick(x, y)
                         time.sleep(.6)
-                        if visible_controls("Extend") or visible_controls("Edit"):
+                        if visible_controls("Extend") or visible_controls("Edit") or ocr_has_word("Extend"):
+                            return
+                        pyautogui.click(x, y)
+                        pyautogui.hotkey("shift", "f10")
+                        time.sleep(.6)
+                        if visible_controls("Extend") or visible_controls("Edit") or ocr_has_word("Extend"):
                             return
                         pyautogui.press("esc")
                 except Exception:
