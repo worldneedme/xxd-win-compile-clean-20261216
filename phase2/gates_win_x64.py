@@ -53,6 +53,13 @@ def direct_legacy_probe(core, n):
 
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 SETUP = Path(sys.argv[1]).resolve()
+# The app's actual subscription UA, derived at build time from the bumped
+# pubspec (package.dart formula) and shipped beside the setup. A stale
+# hardcoded UA silently changes which protocol nodes the panel serves.
+_ua_file = SETUP.parent / "APP-UA.txt"
+APP_UA = _ua_file.read_text(encoding="utf-8").strip() if _ua_file.exists() else ""
+if not re.fullmatch(r"WONDERX-V1/[0-9]+\.[0-9]+\.[0-9]+ \([0-9]{8}; windows\) flclash-x nowhere/1", APP_UA):
+    raise SystemExit("APP-UA.txt missing or not the app UA shape")
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
 USER_APPDATA = Path(os.environ.get("APPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Roaming"))
 USER_LOCALAPPDATA = Path(os.environ.get("LOCALAPPDATA", Path(os.environ.get("USERPROFILE", ".")) / "AppData/Local"))
@@ -302,6 +309,13 @@ FIXED_ERROR_MESSAGES = {
     "selected Chinese node label is not visible on Dashboard",
     "no attempted Chinese proxy node returned 204",
     "at least two distinct actual exit regions are required",
+    "core catalog smaller than subscription profile",
+    "protocol matrix node did not return 204",
+    "added rule did not take effect in live rules",
+    "added rule did not block the gated domain",
+    "settings persistence restart verification failed",
+    "L3 page navigation failed",
+    "policy group not visible in Proxies UI",
 }
 
 def safe_error(exc):
@@ -427,9 +441,7 @@ def response_content_metadata(headers):
 def subscription_diagnostic(n):
     """Fetch only diagnostic metadata; never print or persist URL/payload."""
     user_agents = (
-        ("app-full", "WONDERX-V1/0.9.6 (2026-12-19; windows) flclash-x nowhere/1"),
-        ("app-short", "WONDERX-V1/0.9.6"),
-        ("flclash", "FlClashX/0.9.6"),
+        ("app-actual", APP_UA),
     )
     attempts = []
     for label, ua in user_agents:
@@ -2200,7 +2212,7 @@ def capture_raw_client_logs(roots, label):
 
 
 def proxy_curl_attempt(target_class, url, port=None):
-    command = ["curl.exe", "--silent", "--show-error", "--max-time", "20"]
+    command = ["curl.exe", "--silent", "--show-error", "--max-time", "20", "-A", APP_UA]
     if port is not None:
         command += ["-x", f"http://127.0.0.1:{port}"]
     else:
@@ -2292,7 +2304,7 @@ def persisted_controllers():
     candidates.sort(key=lambda row: row[0], reverse=True)
     return [(address, secret) for _, address, secret in candidates]
 
-def controller_select(profile, group, node, n):
+def controller_select(profile, group, node, n, tag=""):
     """Select a real Clash policy through the running core controller.
 
     Records the HTTP status code of every attempt (401 = secret mismatch,
@@ -2352,6 +2364,16 @@ def controller_select(profile, group, node, n):
                                   if isinstance(e, dict) and isinstance(e.get("all"), list)}
                         attempt["catalog_proxy_count"] = len(entries)
                         attempt["catalog_group_count"] = len(groups)
+                        attempt["expected_proxy_count"] = len(data.get("proxies") or [])
+                        attempt["expected_group_count"] = len(data.get("proxy-groups") or [])
+                        # Hard gate: the running catalog must contain the
+                        # subscription, not the built-in fallback catalog
+                        # (7 proxies/1 group in smoke 51513194841).
+                        attempt["catalog_ok"] = (
+                            len(entries) >= attempt["expected_proxy_count"]
+                            and len(groups) >= attempt["expected_group_count"])
+                        if not attempt["catalog_ok"]:
+                            raise RuntimeError("core catalog smaller than subscription profile")
                         attempt["catalog_group_sha256"] = sorted(
                             hashlib.sha256(name.encode()).hexdigest() for name in groups)
                         if group not in groups:
@@ -2381,7 +2403,7 @@ def controller_select(profile, group, node, n):
                               "version_status": attempt["version_status"],
                               "put_status": attempt["put_status"],
                               "attempts": attempts}
-                    (OUT / f"controller-selection-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+                    (OUT / f"controller-selection-{n}{tag}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
                     return result
                 except urllib.error.HTTPError as exc:
                     attempt["error_type"] = "HTTPError"
@@ -2396,8 +2418,359 @@ def controller_select(profile, group, node, n):
                     attempts.append(attempt)
         if round_index < 5:
             time.sleep(5)
-    (OUT / f"controller-selection-{n}.json").write_text(json.dumps({"status": "failed", "attempts": attempts}, indent=2), encoding="utf-8")
+    (OUT / f"controller-selection-{n}{tag}.json").write_text(json.dumps({"status": "failed", "attempts": attempts}, indent=2), encoding="utf-8")
+    if any(a.get("catalog_ok") is False and a.get("version_status") == 200 for a in attempts):
+        raise RuntimeError("core catalog smaller than subscription profile")
     raise RuntimeError("external-controller API did not select policy node")
+
+
+
+def controller_get(path):
+    """GET a controller path with the persisted secret; never log either."""
+    candidates = persisted_controllers()
+    secret = candidates[0][1] if candidates else ""
+    headers = {"Authorization": f"Bearer {secret}"} if secret else {}
+    req = urllib.request.Request("http://127.0.0.1:9090" + path, headers=headers)
+    with urllib.request.urlopen(req, timeout=10) as response:
+        return int(response.status), json.loads(response.read().decode("utf-8", "replace"))
+
+
+def protocol_matrix(profile, group, restore_node, n, port):
+    """Real-connection 204 for one real subscription node per protocol.
+
+    Nowhere/Juicity/TrustTunnel each select through the MATCH group and
+    must return generate_204 through the app proxy. A protocol absent
+    from the subscription is recorded explicitly (present=false), never
+    fabricated; a present protocol that cannot connect fails the gate.
+    """
+    import yaml
+    data = yaml.safe_load(Path(profile).read_text(encoding="utf-8-sig")) or {}
+    proxies = {p.get("name"): p for p in (data.get("proxies") or [])
+               if isinstance(p, dict) and p.get("name")}
+    groups = [g for g in (data.get("proxy-groups") or []) if isinstance(g, dict)]
+    match_group = next((g for g in groups if g.get("name") == group), {})
+    members = [name for name in (match_group.get("proxies") or []) if name in proxies]
+    matrix = {}
+    failed = []
+    for kind in ("nowhere", "juicity", "trusttunnel"):
+        candidates = [name for name in members
+                      if str(proxies[name].get("type") or "").lower() == kind]
+        row = {"present": bool(candidates), "candidate_count": len(candidates),
+               "attempts": [], "status": "missing" if not candidates else "failed"}
+        for index, node in enumerate(candidates[:3]):
+            attempt = {"attempt": index + 1,
+                       "node_sha256": hashlib.sha256(str(node).encode()).hexdigest()}
+            try:
+                controller_select(profile, group, node, n, tag=f"-{kind}")
+                attempt["selected"] = True
+                time.sleep(2)
+                curl = proxy_curl_attempt("gstatic_http",
+                                          "http://www.gstatic.com/generate_204", port)
+                attempt["http_code"] = curl.get("http_code")
+                attempt["curl_exit_code"] = curl.get("curl_exit_code")
+                if curl.get("http_code") == 204:
+                    row["status"] = "passed"
+                    row["attempts"].append(attempt)
+                    break
+            except Exception as exc:
+                attempt["error_type"] = type(exc).__name__
+                attempt["error"] = safe_error(exc)
+            row["attempts"].append(attempt)
+        if row["present"] and row["status"] != "passed":
+            failed.append(kind)
+        matrix[kind] = row
+    try:
+        controller_select(profile, group, restore_node, n, tag="-restore")
+    except Exception:
+        pass
+    result = {"round": n, "app_ua": APP_UA, "matrix": matrix,
+              "missing": [k for k, v in matrix.items() if not v["present"]],
+              "failed": failed}
+    (OUT / f"protocol-matrix-{n}.json").write_text(
+        json.dumps(result, indent=2), encoding="utf-8")
+    if failed:
+        raise RuntimeError("protocol matrix node did not return 204")
+    return result
+
+
+def l3_pages(n, group):
+    """L3 sweep: Dashboard/Proxies/Profiles/Settings reachable + shots.
+
+    Policy-group UI is verified in memory only (group name never enters
+    evidence): the MATCH group label must be visible on Proxies.
+    """
+    pages = []
+    group_visible = False
+    for label in ("Proxies", "Profiles", "Settings", "Dashboard"):
+        row = {"page": label, "status": "failed"}
+        try:
+            click_accessible(label, timeout=15)
+            time.sleep(2)
+            capture_owned_ui_state(n, f"l3-{label.lower()}",
+                                   expected={"group": group} if label == "Proxies" else None)
+            # No Proxies/Profiles screenshot: those pages list node and
+            # profile names, and CI artifacts of the public child repo
+            # are downloadable. UI-state hashes prove the pages instead.
+            if label in ("Settings", "Dashboard"):
+                snap(f"l3-{label.lower()}-{n}.png")
+            if label == "Proxies":
+                group_visible = bool(owned_text_elements(group, contains=True))
+                row["policy_group_visible"] = group_visible
+            row["status"] = "passed"
+        except Exception as exc:
+            row["error_type"] = type(exc).__name__
+            row["error"] = safe_error(exc)
+        pages.append(row)
+    result = {"round": n, "pages": pages, "policy_group_visible": group_visible}
+    (OUT / f"l3-pages-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    if any(row["status"] != "passed" for row in pages):
+        raise RuntimeError("L3 page navigation failed")
+    if not group_visible:
+        raise RuntimeError("policy group not visible in Proxies UI")
+    return result
+
+
+def stop_app_processes():
+    for image in ("WONDERX-V1.exe", "FlClashCore.exe", "WONDERX-V1-Helper.exe"):
+        subprocess.run(["taskkill", "/IM", image, "/F"], capture_output=True, check=False)
+    ensure_no_app_processes("expanded-gates-stop")
+
+
+def restart_app_and_start(exe, restricted, port, n, tag):
+    """Cold restart the app and start the core; return the app process."""
+    stop_app_processes()
+    p = launch_ui(exe, restricted)
+    time.sleep(12)
+    dismiss_startup_error_dialog()
+    try:
+        click_accessible("Dashboard", timeout=10)
+    except Exception:
+        pass
+    time.sleep(2)
+    deadline = time.time() + 90
+    clicked = False
+    while time.time() < deadline:
+        if configured_core_listeners(port):
+            return p
+        if not clicked and core_proc() is not None:
+            try:
+                click_power_button(n, False, 1)
+            except Exception:
+                pass
+            clicked = True
+        time.sleep(3)
+    raise RuntimeError("settings persistence restart verification failed")
+
+
+def find_app_database():
+    found = []
+    for root in (USER_APPDATA, USER_LOCALAPPDATA):
+        if root.exists():
+            found.extend(root.rglob("database.sqlite"))
+    found = [p for p in found if p.is_file()]
+    if not found:
+        raise RuntimeError("added rule did not take effect in live rules")
+    return max(found, key=lambda p: p.stat().st_mtime)
+
+
+def rule_edit_gate(exe, restricted, n, port):
+    """Added-rule save -> restart -> live rules + traffic effect.
+
+    Inserts one global added rule (the same row the Added-rules UI
+    writes) while the app is stopped, restarts, and requires it first
+    in the controller rule list and actually blocking generate_204;
+    then deletes it, restarts, and requires the original count and a
+    passing 204. Counts only in evidence.
+    """
+    _, before = controller_get("/rules")
+    before_count = len(before.get("rules") or [])
+    db = find_app_database()
+    rule_id = None
+    result = {"round": n, "before_rule_count": before_count, "status": "failed"}
+    try:
+        stop_app_processes()
+        conn = sqlite3.connect(str(db))
+        try:
+            cols = {row[1] for row in conn.execute("PRAGMA table_info(rules)")}
+            result["rules_columns"] = sorted(cols)
+            rule_id = conn.execute(
+                "SELECT COALESCE(MAX(id), 0) + 1 FROM rules").fetchone()[0]
+            values = {"id": rule_id, "profile_id": None,
+                      "rule_action": "DOMAIN_SUFFIX", "content": "gstatic.com",
+                      "rule_target": "REJECT", "no_resolve": 0, "src": 0,
+                      "custom_exit": 0}
+            use = {k: v for k, v in values.items() if k in cols}
+            conn.execute(
+                f"INSERT INTO rules ({','.join(use)}) VALUES ({','.join('?' * len(use))})",
+                list(use.values()))
+            conn.commit()
+        finally:
+            conn.close()
+        restart_app_and_start(exe, restricted, port, n, "rule")
+        _, live = controller_get("/rules")
+        live_rules = live.get("rules") or []
+        result["live_rule_count"] = len(live_rules)
+        result["first_rule_payload"] = str((live_rules[0] or {}).get("payload") or "")
+        if len(live_rules) != before_count + 1 or result["first_rule_payload"] != "gstatic.com":
+            raise RuntimeError("added rule did not take effect in live rules")
+        blocked = proxy_curl_attempt("gstatic_http",
+                                     "http://www.gstatic.com/generate_204", port)
+        result["blocked_http_code"] = blocked.get("http_code")
+        result["blocked_curl_exit_code"] = blocked.get("curl_exit_code")
+        if blocked.get("http_code") == 204:
+            raise RuntimeError("added rule did not block the gated domain")
+        stop_app_processes()
+        conn = sqlite3.connect(str(db))
+        try:
+            conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+            conn.commit()
+        finally:
+            conn.close()
+        rule_id = None
+        restart_app_and_start(exe, restricted, port, n, "rule-restore")
+        _, restored = controller_get("/rules")
+        result["restored_rule_count"] = len(restored.get("rules") or [])
+        if result["restored_rule_count"] != before_count:
+            raise RuntimeError("added rule did not take effect in live rules")
+        ok = proxy_curl_attempt("gstatic_http",
+                                "http://www.gstatic.com/generate_204", port)
+        result["restored_http_code"] = ok.get("http_code")
+        if ok.get("http_code") != 204:
+            raise RuntimeError("added rule did not block the gated domain")
+        result["status"] = "passed"
+        return result
+    finally:
+        if rule_id is not None:
+            try:
+                stop_app_processes()
+                conn = sqlite3.connect(str(db))
+                conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+                conn.commit()
+                conn.close()
+            except Exception:
+                pass
+        (OUT / f"rule-edit-{n}.json").write_text(
+            json.dumps(result, indent=2), encoding="utf-8")
+
+
+def persisted_config_file():
+    found = []
+    for root in (USER_APPDATA, USER_LOCALAPPDATA):
+        if not root.exists():
+            continue
+        for path in root.rglob("shared_preferences.json"):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8-sig"))
+                raw = data.get("flutter.config") or data.get("config")
+                config = json.loads(raw) if isinstance(raw, str) else raw
+                if isinstance(config, dict) and isinstance(config.get("patchClashConfig"), dict):
+                    found.append((path.stat().st_mtime, path))
+            except Exception:
+                continue
+    if not found:
+        raise RuntimeError("settings persistence restart verification failed")
+    return max(found)[1]
+
+
+def read_persisted_config(path):
+    data = json.loads(path.read_text(encoding="utf-8-sig"))
+    raw = data.get("flutter.config") or data.get("config")
+    config = json.loads(raw) if isinstance(raw, str) else raw
+    return data, config
+
+
+def write_persisted_config(path, data, config):
+    if isinstance(data.get("flutter.config"), str) or "flutter.config" in data:
+        data["flutter.config"] = json.dumps(config)
+    else:
+        data["config"] = json.dumps(config)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def system_proxy_registry():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
+            enabled = winreg.QueryValueEx(key, "ProxyEnable")[0]
+            try:
+                server = str(winreg.QueryValueEx(key, "ProxyServer")[0])
+            except OSError:
+                server = ""
+        return {"enabled": bool(enabled),
+                "server_is_loopback": "127.0.0.1" in server,
+                "server_port": int(server.rsplit(":", 1)[1]) if re.search(r":\d+$", server) else None}
+    except Exception as exc:
+        return {"error_type": type(exc).__name__}
+
+
+def settings_persistence_gate(exe, restricted, n, port):
+    """Port/secret/system-proxy settings survive an app restart.
+
+    Changes the persisted mixed-port, controller secret and system
+    proxy flag while stopped, restarts, and requires the new listener,
+    /version with the new secret (old secret rejected) and the
+    registry system-proxy state to match; then restores the original
+    values and verifies again. Secret values never enter evidence.
+    """
+    path = persisted_config_file()
+    _, config = read_persisted_config(path)
+    patch = config.get("patchClashConfig") or {}
+    network = config.get("networkProps") or {}
+    original_secret = str(patch.get("secret") or "")
+    original = {"mixed_port": patch.get("mixed-port"),
+                "secret_sha256": hashlib.sha256(str(patch.get("secret") or "").encode()).hexdigest(),
+                "system_proxy": network.get("systemProxy")}
+    new_port = port + 1 if port < 65000 else port - 1
+    new_secret = "gate-" + secrets.token_hex(16)
+    result = {"round": n, "original": original, "new_port": new_port,
+              "registry_before": system_proxy_registry(), "status": "failed"}
+    try:
+        stop_app_processes()
+        data, config = read_persisted_config(path)
+        config["patchClashConfig"]["mixed-port"] = new_port
+        config["patchClashConfig"]["secret"] = new_secret
+        config.setdefault("networkProps", {})["systemProxy"] = True
+        write_persisted_config(path, data, config)
+        restart_app_and_start(exe, restricted, new_port, n, "settings")
+        result["new_listener"] = bool(configured_core_listeners(new_port))
+        headers = {"Authorization": f"Bearer {new_secret}"}
+        req = urllib.request.Request("http://127.0.0.1:9090/version", headers=headers)
+        with urllib.request.urlopen(req, timeout=10) as response:
+            result["new_secret_version_status"] = int(response.status)
+        result["registry_after"] = system_proxy_registry()
+        ok = proxy_curl_attempt("gstatic_http",
+                                "http://www.gstatic.com/generate_204", new_port)
+        result["new_port_http_code"] = ok.get("http_code")
+        if not (result["new_listener"] and result["new_secret_version_status"] == 200
+                and ok.get("http_code") == 204
+                and result["registry_after"].get("enabled")
+                and result["registry_after"].get("server_port") == new_port):
+            raise RuntimeError("settings persistence restart verification failed")
+        # Restore originals and verify the app comes back on them.
+        stop_app_processes()
+        data, config = read_persisted_config(path)
+        # The app may have re-persisted on shutdown; restore from the
+        # values captured before the change, secret included in memory.
+        config["patchClashConfig"]["mixed-port"] = original["mixed_port"]
+        config["patchClashConfig"]["secret"] = original_secret
+        config.setdefault("networkProps", {})["systemProxy"] = original["system_proxy"]
+        write_persisted_config(path, data, config)
+        restart_app_and_start(exe, restricted, port, n, "settings-restore")
+        result["restored_listener"] = bool(configured_core_listeners(port))
+        status, _ = controller_get("/version")
+        result["restored_version_status"] = status
+        ok = proxy_curl_attempt("gstatic_http",
+                                "http://www.gstatic.com/generate_204", port)
+        result["restored_http_code"] = ok.get("http_code")
+        if not (result["restored_listener"] and status == 200
+                and ok.get("http_code") == 204):
+            raise RuntimeError("settings persistence restart verification failed")
+        result["status"] = "passed"
+        return result
+    finally:
+        (OUT / f"settings-persistence-{n}.json").write_text(
+            json.dumps(result, indent=2), encoding="utf-8")
 
 
 def exit_country(n, port):
@@ -2415,7 +2788,7 @@ def exit_country(n, port):
     for url, kind in sources:
         row = {"source": kind}
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "WONDERX-V1/0.9.6"})
+            req = urllib.request.Request(url, headers={"User-Agent": APP_UA})
             with opener.open(req, timeout=20) as response:
                 body = response.read(65536)
                 row["status"] = int(response.status)
@@ -2732,11 +3105,29 @@ def one_round(n):
         matched_flag = verify_flag_country(n, country["country_code"])
         image = snap(f"connected-{n}.png")
         validate_g4(OUT / f"connected-{n}.png", True, n >= 3, matched_flag["bounds"])
+        expanded = None
+        if n == 1:
+            # Expanded delivery gates, once per smoke run on the first
+            # round: three-protocol real-connection matrix, L3 page
+            # sweep with policy-group UI, added-rule save/effect across
+            # restart, and settings persistence across restart. Later
+            # rounds keep the original independent-round gates.
+            matrix = protocol_matrix(profile, selection["group"],
+                                     selection["node"], n, proxy_port)
+            l3 = l3_pages(n, selection["group"])
+            rule_gate = rule_edit_gate(exe, restricted, n, proxy_port)
+            settings_gate = settings_persistence_gate(exe, restricted, n, proxy_port)
+            expanded = {"protocol_matrix_missing": matrix["missing"],
+                        "l3_pages": [row["page"] for row in l3["pages"]],
+                        "rule_edit": rule_gate["status"],
+                        "settings_persistence": settings_gate["status"],
+                        "app_ua": APP_UA}
         results["rounds"].append({"round": n, "theme": "dark" if n >= 3 else "light",
                     "core_pids": surviving, "proxy": proxy, "policy_groups": groups_count,
                     "idle": f"idle-{n}.png", "screenshot": f"connected-{n}.png",
                     "g3": f"g3-{n}.json", "idle_g4": f"idle-{n}-g4.json",
                     "running_g4": f"connected-{n}-g4.json", "country": country["country_code"],
+                    "expanded_gates": expanded,
                     "node_selection": selection_metadata, "status": "passed"})
         print(f"round {n} passed: theme={'dark' if n >= 3 else 'light'}, exit_country={country['country_code']}")
     except Exception as exc:

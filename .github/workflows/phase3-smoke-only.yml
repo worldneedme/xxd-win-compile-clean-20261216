@@ -51,7 +51,7 @@ jobs:
           path: build
       - name: Install L1 dependencies
         shell: pwsh
-        run: python -m pip install --disable-pip-version-check pywin32 psutil
+        run: python -m pip install --disable-pip-version-check pywin32 psutil pyyaml
       - name: Run headless config.setup/apply/listener/204 contract
         shell: pwsh
         env:

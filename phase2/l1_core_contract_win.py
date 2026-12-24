@@ -13,6 +13,14 @@ import win32file, win32pipe
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
 OUT = Path(os.environ.get("EVIDENCE_DIR", "evidence")); OUT.mkdir(parents=True, exist_ok=True)
 SETUP = Path(sys.argv[1]).resolve()
+# The app's actual subscription UA, derived at build time from the bumped
+# pubspec (package.dart formula) and shipped beside the setup. Never
+# hardcode a version here: a stale UA silently changes which protocol
+# nodes the panel serves.
+_ua_file = SETUP.parent / "APP-UA.txt"
+APP_UA = _ua_file.read_text(encoding="utf-8").strip() if _ua_file.exists() else ""
+if not re.fullmatch(r"WONDERX-V1/[0-9]+\.[0-9]+\.[0-9]+ \([0-9]{8}; windows\) flclash-x nowhere/1", APP_UA):
+    raise SystemExit("APP-UA.txt missing or not the app UA shape")
 
 def rpc_call(handle, seq, method, arguments):
     body = json.dumps({"id": str(seq), "method": method, "arguments": arguments}, separators=(",", ":")).encode()
@@ -32,11 +40,24 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
     td = Path(td)
     home = td / "home"; home.mkdir()
     profile = home / "profile.yaml"
-    req = urllib.request.Request(URL, headers={"User-Agent": "WONDERX-V1"})
+    req = urllib.request.Request(URL, headers={"User-Agent": APP_UA})
     with urllib.request.urlopen(req, timeout=30) as response:
         payload = response.read()
     profile.write_bytes(payload)
-    (OUT / "l1-subscription-meta.json").write_text(json.dumps({"bytes": len(payload), "path": str(profile)}), encoding="utf-8")
+    import yaml
+    sub = yaml.safe_load(payload.decode("utf-8-sig")) or {}
+    sub_proxies = [p for p in (sub.get("proxies") or []) if isinstance(p, dict)]
+    sub_groups = [g for g in (sub.get("proxy-groups") or []) if isinstance(g, dict)]
+    sub_rules = sub.get("rules") or []
+    sub_types = {}
+    for p in sub_proxies:
+        kind = str(p.get("type") or "").lower()
+        sub_types[kind] = sub_types.get(kind, 0) + 1
+    (OUT / "l1-subscription-meta.json").write_text(json.dumps({
+        "bytes": len(payload), "path": str(profile), "app_ua": APP_UA,
+        "proxy_count": len(sub_proxies), "group_count": len(sub_groups),
+        "rule_count": len(sub_rules), "proxy_types": sub_types,
+    }), encoding="utf-8")
 
     install = subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], capture_output=True, text=True, timeout=180)
     (OUT / "l1-installer.json").write_text(json.dumps({"returncode": install.returncode, "stdout": install.stdout[-4000:], "stderr": install.stderr[-4000:]}), encoding="utf-8")
@@ -47,15 +68,36 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
     pipe = win32pipe.CreateNamedPipe(address, win32pipe.PIPE_ACCESS_DUPLEX, win32pipe.PIPE_TYPE_BYTE | win32pipe.PIPE_WAIT, 1, 65536, 65536, 0, None)
     proc = subprocess.Popen([str(core), address], cwd=core.parent, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     controller_secret = "l1-" + os.urandom(16).hex()
+    # GUI shape, not the old harness-only shape: Dart SetupParams carries
+    # no top-level external-controller/secret; they live in the overlay,
+    # which is built from profile_base's light config and therefore
+    # carries explicit nulls for the bulk sections it omits plus an
+    # added-rules list. Smoke 51513194841 proved those nulls deleted the
+    # subscription groups through the merge patch (catalog 7/1); this
+    # gate must reproduce the GUI overlay exactly or it proves nothing.
+    overlay = (
+        "mixed-port: 7890\n"
+        "external-controller: 127.0.0.1:9090\n"
+        f"secret: {controller_secret}\n"
+        "proxies: null\n"
+        "proxy-groups: null\n"
+        "rule: null\n"
+        "sub-rules: null\n"
+        "proxy-providers: null\n"
+        "rule-providers: null\n"
+        "rules:\n"
+        "  - DOMAIN-SUFFIX,gate.invalid,DIRECT\n"
+    )
     legacy_args = {
-        "base": {"path": str(profile), "overlay": "{}"},
+        "base": {"path": str(profile), "overlay": overlay},
         "selected-map": {},
-        "options": {},
-        "external-controller": "127.0.0.1:9090",
-        "secret": controller_secret,
+        "options": {"test-url": "http://www.gstatic.com/generate_204",
+                    "skip-cert-verify": False, "delay-test-timeout": 5000,
+                    "mitm-capture": False},
     }
     result = {"core": str(core), "pid": proc.pid, "rpc": [],
-              "requested_external_controller": legacy_args["external-controller"]}
+              "requested_external_controller": "127.0.0.1:9090",
+              "app_ua": APP_UA}
     try:
         win32pipe.ConnectNamedPipe(pipe, None)
         seq = [0]
@@ -63,6 +105,17 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
             seq[0] += 1
             response = rpc_call(pipe, seq[0], method, args)
             safe = {k: ("<redacted>" if k == "secret" else v) for k, v in args.items()}
+            if isinstance(safe.get("base"), dict):
+                # The overlay embeds the controller secret; record only
+                # its shape, never its text.
+                import hashlib
+                base = dict(safe["base"])
+                text = str(base.pop("overlay", ""))
+                base["overlay_sha256"] = hashlib.sha256(text.encode()).hexdigest()
+                base["overlay_keys"] = sorted(
+                    line.split(":", 1)[0] for line in text.splitlines()
+                    if line and not line[0].isspace() and ":" in line)
+                safe["base"] = base
             result["rpc"].append({"method": method, "request": safe, "response": response})
             if isinstance(response, dict) and (response.get("error") or response.get("err")):
                 raise RuntimeError(f"{method} returned error: {json.dumps(response, ensure_ascii=False)}")
@@ -97,12 +150,60 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
             raise RuntimeError(f"controller bearer API did not connect: {exc!r}")
         if result["controller_http_status"] != 200:
             raise RuntimeError(f"controller bearer API returned {result['controller_http_status']}")
+        # Catalog must contain the subscription, not the built-in
+        # fallback (7 proxies / 1 group in smoke 51513194841).
+        def controller_get(path):
+            req = urllib.request.Request(
+                "http://127.0.0.1:9090" + path,
+                headers={"Authorization": f"Bearer {controller_secret}"})
+            with urllib.request.urlopen(req, timeout=10) as response:
+                return json.loads(response.read().decode("utf-8", "replace"))
+        catalog = controller_get("/proxies").get("proxies") or {}
+        if isinstance(catalog, list):
+            catalog = {str(e.get("name")): e for e in catalog if isinstance(e, dict)}
+        catalog_groups = {k: v for k, v in catalog.items()
+                          if isinstance(v, dict) and isinstance(v.get("all"), list)}
+        catalog_types = {}
+        for entry in catalog.values():
+            if isinstance(entry, dict):
+                kind = str(entry.get("type") or "").lower()
+                catalog_types[kind] = catalog_types.get(kind, 0) + 1
+        result["catalog_proxy_count"] = len(catalog)
+        result["catalog_group_count"] = len(catalog_groups)
+        result["catalog_types"] = catalog_types
+        result["subscription_proxy_count"] = len(sub_proxies)
+        result["subscription_group_count"] = len(sub_groups)
+        result["protocol_matrix"] = {
+            kind: {"subscription_count": sub_types.get(kind, 0),
+                   "catalog_count": catalog_types.get(kind, 0),
+                   "present": sub_types.get(kind, 0) > 0}
+            for kind in ("nowhere", "juicity", "trusttunnel")}
+        if len(catalog_groups) < len(sub_groups) or len(catalog) < len(sub_proxies):
+            raise RuntimeError(
+                f"catalog smaller than subscription: catalog "
+                f"{len(catalog)} proxies/{len(catalog_groups)} groups vs "
+                f"subscription {len(sub_proxies)}/{len(sub_groups)}")
+        for kind, row in result["protocol_matrix"].items():
+            if row["present"] and row["catalog_count"] == 0:
+                raise RuntimeError(f"protocol {kind} in subscription but absent from catalog")
+        # Overlay added rule prepends; subscription rules must survive.
+        rules_payload = controller_get("/rules")
+        live_rules = rules_payload.get("rules") or []
+        result["live_rule_count"] = len(live_rules)
+        result["subscription_rule_count"] = len(sub_rules)
+        first = live_rules[0] if live_rules else {}
+        result["first_rule_payload"] = str(first.get("payload") or "")
+        if len(live_rules) < len(sub_rules) + 1:
+            raise RuntimeError(
+                f"live rules {len(live_rules)} < subscription {len(sub_rules)} + 1 added")
+        if result["first_rule_payload"] != "gate.invalid":
+            raise RuntimeError("added overlay rule is not first in live rules")
         codes = []; attempts = []
         proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
         opener = urllib.request.build_opener(proxy)
         deadline = time.time() + 90
         while len(codes) < 3 and time.time() < deadline:
-            request = urllib.request.Request("http://www.gstatic.com/generate_204", headers={"User-Agent": "WONDERX-V1"})
+            request = urllib.request.Request("http://www.gstatic.com/generate_204", headers={"User-Agent": APP_UA})
             try:
                 with opener.open(request, timeout=20) as response:
                     attempts.append({"status": response.status})
