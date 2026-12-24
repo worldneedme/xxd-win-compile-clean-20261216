@@ -120,6 +120,35 @@ def wait_text(value, timeout=15):
     return False
 
 
+def wait_rule_row(timeout=15):
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        if has_text(SAFE_TEXT) or ocr_has_word(SAFE_TEXT):
+            return True
+        time.sleep(.5)
+    return False
+
+
+def save_rule_form():
+    click_label("Save", timeout=10, content_only=True)
+    time.sleep(1)
+    # Flutter's form sheet can expose the text child before the modal route
+    # has completed. Confirm that Add rule is gone; retry the same Save action
+    # once through Enter only while that same app-owned form is still visible.
+    if has_text("Add rule") or ocr_has_word("Add rule"):
+        pyautogui.press("enter")
+        time.sleep(1)
+    deadline = time.time() + 8
+    while time.time() < deadline and (has_text("Add rule") or ocr_has_word("Add rule")):
+        try:
+            click_label("Save", timeout=3, content_only=True)
+        except RuntimeError:
+            pyautogui.press("enter")
+        time.sleep(1)
+    if has_text("Add rule") or ocr_has_word("Add rule"):
+        raise RuntimeError("Save did not close Add rule form")
+
+
 def capture(name):
     wins = owned_windows()
     if not wins:
@@ -331,8 +360,8 @@ def edit_rule_to(target):
     click_label(SAFE_TEXT, timeout=15, content_only=True)
     time.sleep(1)
     choose_target("REJECT" if target == "DIRECT" else "DIRECT", target)
-    click_label("Save", timeout=10)
-    if not wait_text(SAFE_TEXT, 12):
+    save_rule_form()
+    if not wait_rule_row(12):
         raise RuntimeError("saved rule row not visible after edit")
     return apply_and_probe()
 
@@ -370,8 +399,8 @@ def main():
     set_content(SAFE_TEXT)
     choose_target("DIRECT", "REJECT")
     form = capture("WONDERX-V1-0.9.7-rule-form-filled.png")
-    click_label("Save", timeout=10)
-    if not wait_text(SAFE_TEXT, 15):
+    save_rule_form()
+    if not wait_rule_row(15):
         raise RuntimeError("rule row not visible after Add/Save")
     saved = capture("WONDERX-V1-0.9.7-rule-save-success.png")
     blocked = apply_and_probe()
