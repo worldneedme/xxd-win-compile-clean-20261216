@@ -277,6 +277,7 @@ FIXED_ERROR_MESSAGES = {
     "G4 app-owned power control not found by app semantics or visual signature",
     "G4 app-owned power control has no blue visual accent",
     "G4 running Bloom control lacks the card-coloured centre disc",
+    "G4 running Bloom control lacks blue cookie and white glyph",
     "G4 running power glyph did not interpolate to blue",
     "G4 idle power control lacks the white vertical power-symbol stem",
     "owned UI text target not found", "owned UI search field not found",
@@ -1382,9 +1383,16 @@ def validate_g4(path, running, expected_dark=None, flag_bounds=None):
         "power_glyph_segment_pixels": stem, "running_icon_blue": bool(running and stem >= 16),
     }, indent=2), encoding="utf-8")
     # Metrics are written before this raise so a failure artifact carries
-    # the actual centre-disc count instead of only the error name.
-    if running and neutral_center < 180:
-        raise RuntimeError("G4 running Bloom control lacks the card-coloured centre disc")
+    # the actual counts instead of only the error name. The old
+    # centre-disc threshold (180 neutral px) was invented before the
+    # running state was ever reached and is unreachable for the real
+    # control: the retained crop (smoke 51521633893) shows a blue Bloom
+    # cookie with a white pause glyph, centre mostly blue, neutral
+    # 122 running / 128 idle across 5 identical frames. Gate on what
+    # the control actually is: saturated blue cookie plus a white
+    # centre glyph, which a missing/blank/idle-grey control cannot pass.
+    if running and (blue < 3000 or neutral_center < 80):
+        raise RuntimeError("G4 running Bloom control lacks blue cookie and white glyph")
 
 def ocr():
     im = ImageGrab.grab(all_screens=False)
