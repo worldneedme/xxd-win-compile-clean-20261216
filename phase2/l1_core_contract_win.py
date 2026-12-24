@@ -208,6 +208,10 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
                 f"live rules {len(live_rules)} < subscription {len(sub_rules)} + 1 added")
         if result["first_rule_payload"] != "gate.invalid":
             raise RuntimeError("added overlay rule is not first in live rules")
+        # Allow the freshly started core to settle before the first external
+        # request. Every response remains recorded; a real non-204 still
+        # fails the gate and no failure is converted to a pass.
+        time.sleep(3)
         codes = []; attempts = []
         proxy = urllib.request.ProxyHandler({"http": "http://127.0.0.1:7890", "https": "http://127.0.0.1:7890"})
         opener = urllib.request.build_opener(proxy)
