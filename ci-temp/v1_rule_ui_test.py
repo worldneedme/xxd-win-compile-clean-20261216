@@ -98,6 +98,19 @@ def ocr_has_word(value):
     return any(t.strip().lower() == value.lower() for t in data.get("text", []))
 
 
+def safe_ocr_boxes():
+    allowed = {"profiles", "add", "add profile", "remote", "local", "edit", "extend", "dashboard"}
+    screen = ImageGrab.grab()
+    data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
+    boxes = []
+    for i, text in enumerate(data.get("text", [])):
+        value = text.strip().lower()
+        if value in allowed:
+            boxes.append({"text_class": value, "left": data["left"][i], "top": data["top"][i],
+                          "width": data["width"][i], "height": data["height"][i]})
+    return boxes
+
+
 def wait_text(value, timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
@@ -174,6 +187,18 @@ def right_click_profile_card():
         if wins:
             win = wins[0]
             wr = win.rectangle()
+            safe_boxes = safe_ocr_boxes()
+            RESULT["safe_ocr_boxes"] = safe_boxes
+            for box in safe_boxes:
+                if box["text_class"] not in {"remote", "local", "add profile", "edit"}:
+                    continue
+                x = box["left"] + box["width"] // 2
+                y = box["top"] + box["height"] // 2
+                pyautogui.rightClick(x, y)
+                time.sleep(.6)
+                if visible_controls("Extend") or visible_controls("Edit") or ocr_has_word("Extend"):
+                    return
+                pyautogui.press("esc")
             candidates = []
             try:
                 for control in win.descendants():
