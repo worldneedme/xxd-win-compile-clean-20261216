@@ -2681,12 +2681,12 @@ def rule_ui_gate(n, port, exe, restricted):
         if not wait_label("Profiles", 8):
             raise RuntimeError("rule UI Profiles page did not open")
 
-        result["coordinates"]["profile_card_menu"] = [[430, 175, "right"], [865, 175, "left"]]
+        result["coordinates"]["profile_card_menu"] = [[507, 148, "right"], [868, 148, "left"]]
         try:
-            fixed_click(430, 175, "right")
+            fixed_click(507, 148, "right")
             fixed_click_label("Extend", timeout=10)
         except RuntimeError:
-            fixed_click(865, 175)
+            fixed_click(868, 148)
             fixed_click_label("Extend", timeout=15)
         if not wait_label("Extend", 8) or not (fixed_words_on_one_line(("added", "rules"))):
             raise RuntimeError("rule UI Extend page did not open")
