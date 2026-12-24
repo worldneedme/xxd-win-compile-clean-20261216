@@ -2702,6 +2702,111 @@ def rule_ui_gate(n, port, exe, restricted):
                     return edits[-1]
             return None
 
+        def edit_at_point(point):
+            candidates = []
+            for current in owned_windows():
+                try:
+                    candidates.extend(e for e in current.descendants(control_type="Edit") if e.is_visible())
+                except Exception:
+                    pass
+            containing = []
+            for edit in candidates:
+                try:
+                    rect = edit.rectangle()
+                    if rect.left <= point[0] <= rect.right and rect.top <= point[1] <= rect.bottom:
+                        containing.append((rect.width() * rect.height(), edit))
+                except Exception:
+                    pass
+            return min(containing, key=lambda row: row[0])[1] if containing else None
+
+        def focus_metadata(point, edit):
+            metadata = {"click_point": [point[0], point[1]], "control_type": None,
+                        "class_name": None, "bounds": None, "contains_click": False}
+            if edit is None:
+                return metadata
+            try:
+                rect = edit.rectangle()
+                metadata.update({
+                    "control_type": str(edit.element_info.control_type),
+                    "class_name": str(edit.element_info.class_name),
+                    "bounds": [rect.left, rect.top, rect.right, rect.bottom],
+                    "contains_click": bool(rect.left <= point[0] <= rect.right and
+                                            rect.top <= point[1] <= rect.bottom),
+                })
+            except Exception:
+                pass
+            return metadata
+
+        def content_region_ocr():
+            current = owned_windows()
+            if len(current) != 1:
+                return False
+            bounds = current[0].rectangle()
+            image = ImageGrab.grab(bbox=(bounds.left + 360, bounds.top + 305,
+                                         bounds.left + 780, bounds.top + 375))
+            text = pytesseract.image_to_string(image, config="--psm 11").lower()
+            return "gstatic" in text and "enter the rule content" not in text
+
+        def enter_rule_content():
+            result["coordinates"]["content"] = [700, 340]
+            attempts = []
+            point = fixed_click(700, 340)
+            time.sleep(.4)
+            edit = edit_at_point(point)
+            focus = focus_metadata(point, edit)
+            if edit is not None:
+                try:
+                    edit.set_focus()
+                except Exception:
+                    pass
+            pyautogui.hotkey("ctrl", "a")
+            input_method = "unicode-sendinput"
+            send_error = send_unicode_text("www.gstatic.com")
+            time.sleep(.4)
+            value = owned_edit_value(edit) if edit is not None else None
+            attempt = {"focus": focus, "input_method": input_method,
+                       "send_input_error": send_error,
+                       "content_uia": value == "www.gstatic.com",
+                       "content_ocr": content_region_ocr()}
+            attempts.append(attempt)
+            if not (attempt["content_uia"] and attempt["content_ocr"]):
+                retry_rect = None
+                if edit is not None:
+                    try:
+                        retry_rect = edit.rectangle()
+                    except Exception:
+                        retry_rect = None
+                if retry_rect is not None:
+                    retry_point = ((retry_rect.left + retry_rect.right) // 2,
+                                   (retry_rect.top + retry_rect.bottom) // 2)
+                    pyautogui.click(*retry_point)
+                    time.sleep(.4)
+                    retry_edit = edit_at_point(retry_point) or edit
+                    retry_focus = focus_metadata(retry_point, retry_edit)
+                    try:
+                        retry_edit.set_focus()
+                    except Exception:
+                        pass
+                    pyautogui.hotkey("ctrl", "a")
+                    send_error = send_unicode_text("www.gstatic.com")
+                    time.sleep(.4)
+                    retry_value = owned_edit_value(retry_edit)
+                    attempt = {"focus": retry_focus, "input_method": input_method,
+                               "send_input_error": send_error,
+                               "content_uia": retry_value == "www.gstatic.com",
+                               "content_ocr": content_region_ocr()}
+                    attempts.append(attempt)
+            result["content_input_method"] = input_method
+            result["content_focus"] = attempts[-1]["focus"]
+            result["content_entry"] = {
+                "attempt_count": len(attempts),
+                "content_uia": attempts[-1]["content_uia"],
+                "content_ocr": attempts[-1]["content_ocr"],
+                "send_input_error": attempts[-1]["send_input_error"],
+            }
+            if not (attempts[-1]["content_uia"] and attempts[-1]["content_ocr"]):
+                raise RuntimeError("rule UI content entry did not commit")
+
         current_step = "profiles"
         result["coordinates"]["profiles"] = [80, 243]
         try:
@@ -2736,21 +2841,8 @@ def rule_ui_gate(n, port, exe, restricted):
         fixed_click(856, 307)
         if not wait_label("Save", 8) or not wait_label("Cancel", 8):
             raise RuntimeError("rule UI Add rule form did not open")
-        edit = edit_control()
-        if edit is None:
-            fixed_click(700, 340)
-            edit = edit_control()
-        if edit is None:
-            raise RuntimeError("rule UI content field not found")
-        edit_rect = edit.rectangle()
-        pyautogui.click((edit_rect.left + edit_rect.right) // 2, (edit_rect.top + edit_rect.bottom) // 2)
-        pyautogui.hotkey("ctrl", "a")
-        set_clipboard("www.gstatic.com")
-        try:
-            pyautogui.hotkey("ctrl", "v")
-        finally:
-            clear_clipboard()
-        result["coordinates"]["content"] = [700, 340]
+        enter_rule_content()
+        capture_rule("WONDERX-V1-0.9.7-rule-content-typed.png")
         fixed_click(710, 393)
         fixed_click_label("REJECT", timeout=6)
         result["coordinates"]["strategy_reject"] = [710, 393]
@@ -2797,6 +2889,10 @@ def rule_ui_gate(n, port, exe, restricted):
         )
         if not save_ok:
             gate_errors.append("rule UI save did not close or show DOMAIN REJECT")
+        if save_checks["db_new_rows"] == 0:
+            result["blocked_http_code"] = "not-run(upstream)"
+            result["edit_status"] = "not-run(upstream)"
+            raise RuntimeError("rule UI save did not create one database row")
 
         current_step = "blocked"
         result["coordinates"]["apply"] = [843, 69]
