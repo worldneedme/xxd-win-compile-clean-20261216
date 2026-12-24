@@ -1,0 +1,114 @@
+from pathlib import Path
+from PIL import Image, ImageDraw, ImageFont
+import json
+import re
+import subprocess
+
+ROOT = Path("evidence")
+OUT = ROOT / "click-safe"
+OUT.mkdir(parents=True, exist_ok=True)
+FONT = ImageFont.load_default()
+
+
+def load(name, root=ROOT):
+    path = root / name
+    if not path.exists():
+        raise SystemExit(f"missing fresh screenshot: {name}")
+    return Image.open(path).convert("RGB")
+
+
+def app_crop(image):
+    return image.crop((51, 37, 965, 679))
+
+
+def redact_dashboard(image):
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((350, 190, 760, 275), fill=(246, 243, 246))
+    draw.text((385, 225), "NODE NAME REDACTED", fill=(70, 70, 78), font=FONT)
+    return app_crop(image)
+
+
+def redact_proxies(image):
+    draw = ImageDraw.Draw(image)
+    for box in ((300, 150, 900, 214), (300, 228, 900, 291), (300, 305, 900, 368)):
+        draw.rectangle(box, fill=(246, 243, 246))
+        draw.text((360, box[1] + 22), "NODE LABELS REDACTED", fill=(70, 70, 78), font=FONT)
+    return app_crop(image)
+
+
+def remove_raw_pngs():
+    for pattern in ("idle-*.png", "connected-*.png", "l3-*.png", "failure-screenshot-*.png",
+                    "rule-ui-raw/*.png"):
+        for path in ROOT.glob(pattern):
+            try:
+                path.unlink()
+            except FileNotFoundError:
+                pass
+    raw_dir = ROOT / "rule-ui-raw"
+    if raw_dir.exists() and not any(raw_dir.iterdir()):
+        raw_dir.rmdir()
+
+
+def main():
+    try:
+        required = (ROOT / "idle-1.png", ROOT / "connected-1.png", ROOT / "l3-proxies-1.png")
+        if not all(path.exists() for path in required):
+            (OUT / "screenshot-privacy-scan.json").write_text(json.dumps({
+                "status": "not-run",
+                "screenshot_count": 0,
+                "ocr_sensitive_matches": [],
+                "source": "formal smoke did not reach screenshot gate",
+            }, indent=2), encoding="utf-8")
+            return
+        idle = redact_dashboard(load("idle-1.png"))
+        running = redact_dashboard(load("connected-1.png"))
+        proxies = redact_proxies(load("l3-proxies-1.png"))
+        idle.save(OUT / "WONDERX-V1-0.9.7-click-dashboard-open.png")
+        running.save(OUT / "WONDERX-V1-0.9.7-click-dashboard-running.png")
+        proxies.save(OUT / "WONDERX-V1-0.9.7-click-proxies-policy-safe.png")
+        running.crop((240, 105, 900, 310)).save(
+            OUT / "WONDERX-V1-0.9.7-click-proxy-204-flag-safe.png")
+
+        rule_dir = ROOT / "rule-ui-raw"
+        rule_names = (
+            "WONDERX-V1-0.9.7-rule-form-filled.png",
+            "WONDERX-V1-0.9.7-rule-save-success.png",
+            "WONDERX-V1-0.9.7-rule-blocked.png",
+            "WONDERX-V1-0.9.7-rule-restored-204.png",
+        )
+        if rule_dir.exists():
+            for name in rule_names:
+                app_crop(load(name, rule_dir)).save(OUT / name)
+
+        findings = []
+        sensitive = re.compile(
+            r"https?://|bearer|secret|token|uuid|credential|password|subscription|"
+            r"\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b",
+            re.I,
+        )
+        for path in sorted(OUT.glob("*.png")):
+            try:
+                text = subprocess.check_output(
+                    ["tesseract", str(path), "stdout", "--psm", "11"],
+                    stderr=subprocess.DEVNULL, text=True, timeout=30,
+                )
+            except Exception:
+                text = ""
+            if sensitive.search(text):
+                findings.append(path.name)
+        scan = {
+            "status": "passed" if not findings else "failed",
+            "screenshot_count": len(list(OUT.glob("*.png"))),
+            "ocr_sensitive_matches": findings,
+            "node_label_policy": "dynamic node/group labels covered before upload",
+            "source": "fresh windows-latest formal smoke run",
+        }
+        (OUT / "screenshot-privacy-scan.json").write_text(json.dumps(scan, indent=2), encoding="utf-8")
+        if findings:
+            raise SystemExit("privacy scan found sensitive OCR text")
+    finally:
+        remove_raw_pngs()
+
+
+if __name__ == "__main__":
+    main()

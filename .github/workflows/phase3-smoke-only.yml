@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      rule_ui_gate:
+        description: Run the bounded formal Added-rules UI gate in round 1
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -161,6 +166,7 @@ jobs:
           # This only chooses the starting node; all 204, country, catalog,
           # protocol, rule, settings, and fallback hard gates remain active.
           GATE_ROUND_BASE_INDEXES: '3,10,20,3'
+          RULE_UI_GATE: ${{ inputs.rule_ui_gate && '1' || '0' }}
           # The hosted Profiles URL form has a documented UIA/input boundary;
           # use B's repaired cold-start user path instead. All downstream C
           # gates remain unchanged and profile/DB persistence is still fatal.
@@ -187,6 +193,12 @@ jobs:
           $setup = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
           if (-not $setup) { throw 'current setup artifact missing' }
           python phase2/gates_win_x64.py $setup.FullName
+      - name: Redact GUI evidence before artifact upload
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python v1_click_safe_screenshots.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

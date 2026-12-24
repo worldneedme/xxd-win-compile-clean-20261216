@@ -5,7 +5,7 @@ from pathlib import Path
 import psutil
 import pyautogui
 import pytesseract
-from PIL import ImageGrab, ImageDraw
+from PIL import ImageGrab, ImageDraw, ImageStat
 from pywinauto import Desktop
 
 def direct_legacy_probe(core, n):
@@ -2534,7 +2534,7 @@ def l3_pages(n, group):
             # No Proxies/Profiles screenshot: those pages list node and
             # profile names, and CI artifacts of the public child repo
             # are downloadable. UI-state hashes prove the pages instead.
-            if label in ("Tools", "Dashboard"):
+            if label in ("Tools", "Dashboard", "Proxies"):
                 snap(f"l3-{label.lower()}-{n}.png")
             if label == "Proxies":
                 group_visible = bool(owned_text_elements(group, contains=True))
@@ -2551,6 +2551,233 @@ def l3_pages(n, group):
     if not group_visible:
         raise RuntimeError("policy group not visible in Proxies UI")
     return result
+
+
+def rule_ui_gate(n, port):
+    """Exercise the real Added-rules form with a fixed, bounded click path.
+
+    This gate deliberately uses the same already-passed import/start/listener
+    path as the formal smoke harness. It does not search for dynamic profile or
+    node text: only fixed labels and the documented 922x648 window geometry
+    are accepted. Raw rule screenshots are temporary evidence and are removed
+    by the click-safe post-processing step before artifact upload.
+    """
+    if os.environ.get("RULE_UI_GATE") != "1":
+        return {"round": n, "status": "disabled"}
+    if n != 1:
+        return {"round": n, "status": "skipped"}
+
+    result = {"round": n, "status": "failed", "window_size": [922, 648],
+              "rule_content_class": "fixed-public-probe-host",
+              "coordinates": {}}
+    raw_dir = OUT / "rule-ui-raw"
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    rule_id = None
+    cleanup_failed = False
+    db = find_app_database()
+    with sqlite3.connect(str(db), timeout=5) as conn:
+        before_ids = {row[0] for row in conn.execute("SELECT id FROM rules")}
+    try:
+        if not configured_core_listeners(port):
+            raise RuntimeError("rule UI gate core listener not ready")
+        baseline = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
+        result["baseline_http_code"] = baseline.get("http_code")
+        if baseline.get("http_code") != 204:
+            raise RuntimeError("rule UI gate baseline was not 204")
+
+        windows = owned_windows()
+        if len(windows) != 1:
+            raise RuntimeError("rule UI gate application window is not unique")
+        win = windows[0]
+        before_rect = win.rectangle()
+        user32 = ctypes.windll.user32
+        user32.SetWindowPos(int(win.handle), 0, before_rect.left, before_rect.top,
+                            922, 648, 0x0014)
+        time.sleep(1)
+        rect = win.rectangle()
+        result["window_bounds"] = [rect.left, rect.top, rect.right, rect.bottom]
+        if abs(rect.width() - 922) > 2 or abs(rect.height() - 648) > 2:
+            raise RuntimeError("rule UI gate window size did not lock to 922x648")
+
+        def fixed_click(x, y, button="left"):
+            current = owned_windows()
+            if len(current) != 1:
+                raise RuntimeError("rule UI gate application window is not unique")
+            bounds = current[0].rectangle()
+            point = (bounds.left + x, bounds.top + y)
+            if button == "right":
+                pyautogui.rightClick(*point)
+            else:
+                pyautogui.click(*point)
+            time.sleep(.8)
+            return point
+
+        def fixed_visible(label):
+            if owned_text_elements(label):
+                return True
+            return any(text == label.lower() for text, _x, _y, _w, _h in ocr())
+
+        def fixed_click_label(label, timeout=10):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                try:
+                    click_accessible(label, timeout=1)
+                    return "uia"
+                except Exception:
+                    pass
+                try:
+                    click_text(re.escape(label), timeout=1)
+                    return "ocr-fixed-label"
+                except Exception:
+                    time.sleep(.25)
+            raise RuntimeError("rule UI fixed label not found")
+
+        def capture_rule(name):
+            current = owned_windows()
+            if len(current) != 1:
+                raise RuntimeError("rule UI gate application window is not unique")
+            bounds = current[0].rectangle()
+            image = ImageGrab.grab(bbox=(bounds.left, bounds.top, bounds.right, bounds.bottom)).convert("RGB")
+            path = raw_dir / name
+            image.save(path)
+            return ImageStat.Stat(image.crop((600, 520, 880, 600))).mean[0]
+
+        def wait_label(label, timeout=10):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                if fixed_visible(label):
+                    return True
+                time.sleep(.25)
+            return False
+
+        def edit_control():
+            for current in owned_windows():
+                try:
+                    edits = [e for e in current.descendants(control_type="Edit") if e.is_visible()]
+                except Exception:
+                    edits = []
+                if edits:
+                    return edits[-1]
+            return None
+
+        result["coordinates"]["profiles"] = [80, 243]
+        try:
+            fixed_click_label("Profiles", timeout=6)
+        except RuntimeError:
+            fixed_click(80, 243)
+        if not wait_label("Profiles", 8):
+            raise RuntimeError("rule UI Profiles page did not open")
+
+        result["coordinates"]["profile_card_menu"] = [[430, 175, "right"], [865, 175, "left"]]
+        try:
+            fixed_click(430, 175, "right")
+            fixed_click_label("Extend", timeout=4)
+        except RuntimeError:
+            fixed_click(865, 175)
+            fixed_click_label("Extend", timeout=8)
+        if not wait_label("Extend", 8) or not wait_label("Added rules", 8):
+            raise RuntimeError("rule UI Extend page did not open")
+
+        result["coordinates"]["add"] = [856, 307]
+        fixed_click(856, 307)
+        if not wait_label("Add rule", 8) or not wait_label("Save", 8):
+            raise RuntimeError("rule UI Add rule form did not open")
+        edit = edit_control()
+        if edit is None:
+            fixed_click(700, 340)
+            edit = edit_control()
+        if edit is None:
+            raise RuntimeError("rule UI content field not found")
+        edit_rect = edit.rectangle()
+        pyautogui.click((edit_rect.left + edit_rect.right) // 2, (edit_rect.top + edit_rect.bottom) // 2)
+        pyautogui.hotkey("ctrl", "a")
+        set_clipboard("www.gstatic.com")
+        try:
+            pyautogui.hotkey("ctrl", "v")
+        finally:
+            clear_clipboard()
+        result["coordinates"]["content"] = [700, 340]
+        fixed_click(710, 393)
+        fixed_click_label("REJECT", timeout=6)
+        result["coordinates"]["strategy_reject"] = [710, 393]
+        form_mean = capture_rule("WONDERX-V1-0.9.7-rule-form-filled.png")
+
+        result["coordinates"]["save"] = [675, 470]
+        fixed_click(675, 470)
+        deadline = time.time() + 8
+        while time.time() < deadline and fixed_visible("Add rule"):
+            time.sleep(.25)
+        if fixed_visible("Add rule") or not fixed_visible("DOMAIN") or not fixed_visible("REJECT"):
+            raise RuntimeError("rule UI save did not close or show DOMAIN REJECT")
+        save_mean = capture_rule("WONDERX-V1-0.9.7-rule-save-success.png")
+        result["modal_brightness"] = {"form_mean": round(form_mean, 2), "saved_mean": round(save_mean, 2),
+                                       "delta": round(save_mean - form_mean, 2)}
+        if save_mean - form_mean < 20:
+            raise RuntimeError("rule UI save left a modal mask")
+        after_ids = set()
+        deadline = time.time() + 8
+        while time.time() < deadline:
+            with sqlite3.connect(str(db), timeout=5) as conn:
+                after_ids = {row[0] for row in conn.execute("SELECT id FROM rules")}
+            if len(after_ids - before_ids) == 1:
+                break
+            time.sleep(.25)
+        new_ids = sorted(after_ids - before_ids)
+        if len(new_ids) != 1:
+            raise RuntimeError("rule UI save did not create one database row")
+        rule_id = new_ids[0]
+
+        result["coordinates"]["apply"] = [843, 69]
+        fixed_click(843, 69)
+        time.sleep(3)
+        blocked = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
+        result["blocked_http_code"] = blocked.get("http_code")
+        if blocked.get("http_code") in (None, 204):
+            raise RuntimeError("rule UI REJECT did not block the gated domain")
+        capture_rule("WONDERX-V1-0.9.7-rule-blocked.png")
+
+        result["coordinates"]["edit_row"] = [570, 361]
+        fixed_click(570, 361)
+        fixed_click(710, 393)
+        fixed_click_label("DIRECT", timeout=6)
+        fixed_click(675, 470)
+        deadline = time.time() + 8
+        while time.time() < deadline and fixed_visible("Add rule"):
+            time.sleep(.25)
+        if fixed_visible("Add rule") or not fixed_visible("DOMAIN") or not fixed_visible("DIRECT"):
+            raise RuntimeError("rule UI DIRECT save did not show DOMAIN DIRECT")
+        fixed_click(843, 69)
+        time.sleep(3)
+        restored = proxy_curl_attempt("gstatic_http", "http://www.gstatic.com/generate_204", port)
+        result["restored_http_code"] = restored.get("http_code")
+        if restored.get("http_code") != 204:
+            raise RuntimeError("rule UI DIRECT did not restore 204")
+        capture_rule("WONDERX-V1-0.9.7-rule-restored-204.png")
+
+        result["status"] = "passed"
+        return result
+    finally:
+        if rule_id is not None:
+            try:
+                stop_app_processes()
+                with sqlite3.connect(str(db), timeout=5) as conn:
+                    conn.execute("DELETE FROM rules WHERE id = ?", (rule_id,))
+                    conn.commit()
+                restart_app_and_start(SETUP, False, port, n, "rule-ui-cleanup")
+                _, restored_rules = controller_get("/rules")
+                result["cleanup_rule_count"] = len(restored_rules.get("rules") or [])
+                result["cleanup_http_code"] = proxy_curl_attempt(
+                    "gstatic_http", "http://www.gstatic.com/generate_204", port).get("http_code")
+                if result["cleanup_rule_count"] != len(before_ids) or result["cleanup_http_code"] != 204:
+                    result["status"] = "failed"
+                    raise RuntimeError("rule UI cleanup did not restore baseline")
+            except Exception as exc:
+                result["cleanup_error_type"] = type(exc).__name__
+                result["status"] = "failed"
+                cleanup_failed = True
+        (OUT / f"rule-ui-{n}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        if cleanup_failed:
+            raise RuntimeError("rule UI cleanup failed")
 
 
 def stop_app_processes():
@@ -3167,10 +3394,12 @@ def one_round(n):
             matrix = protocol_matrix(profile, selection["group"],
                                      selection["node"], n, proxy_port)
             l3 = l3_pages(n, selection["group"])
+            ui_rule_gate = rule_ui_gate(n, proxy_port)
             rule_gate = rule_edit_gate(exe, restricted, n, proxy_port)
             settings_gate = settings_persistence_gate(exe, restricted, n, proxy_port)
             expanded = {"protocol_matrix_missing": matrix["missing"],
                         "l3_pages": [row["page"] for row in l3["pages"]],
+                        "rule_ui": ui_rule_gate["status"],
                         "rule_edit": rule_gate["status"],
                         "settings_persistence": settings_gate["status"],
                         "app_ua": APP_UA}
