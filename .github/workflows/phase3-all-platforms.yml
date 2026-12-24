@@ -84,7 +84,24 @@ jobs:
           git rev-parse --verify HEAD >/dev/null
           git checkout -q --detach "$BASE_SHA"
           echo ASSEMBLE_AFTER_CHECKOUT
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/main.dart lib/application.dart lib/common/link.dart lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
+          # Assembly = source (retro 2026-12-24 S3.1): the archive list is
+          # auto-generated from compare BASE...SOURCE_REF, never a hand
+          # whitelist; deletions are removed; then a hard gate asserts the
+          # assembled app tree diff vs SOURCE_REF is empty. A package that
+          # differs from its provenance SHA fails here, not in smoke.
+          git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$SOURCE_REF" > /tmp/assemble-files.txt
+          echo "ASSEMBLE_FILES=$(wc -l < /tmp/assemble-files.txt)"
+          cat /tmp/assemble-files.txt
+          git -c core.autocrlf=false archive "$SOURCE_REF" $(cat /tmp/assemble-files.txt) | tar xf -
+          git diff --name-only --diff-filter=D "$BASE_SHA" "$SOURCE_REF" | while read -r f; do rm -f "$f"; done
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart assets/images/flags | tar xf -
+          git add -A -- lib windows assets pubspec.yaml
+          if ! git diff --cached --quiet "$SOURCE_REF" -- lib windows assets pubspec.yaml; then
+            echo "ASSEMBLED TREE DIFFERS FROM SOURCE_REF" >&2
+            git diff --cached --stat "$SOURCE_REF" -- lib windows assets pubspec.yaml >&2
+            exit 1
+          fi
+          echo ASSEMBLE_DIFF_ZERO_OK
           echo ASSEMBLE_AFTER_UI_ARCHIVE
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1/legacy/mod.rs tools/concord-v1/legacy/pipe.rs | tar xf -
@@ -370,13 +387,35 @@ jobs:
           set -euo pipefail
           git checkout -q --detach "$BASE_SHA"
           echo WIN64_AFTER_CHECKOUT
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/main.dart lib/application.dart lib/common/link.dart lib/common/task.dart lib/providers/actions/setup.dart lib/providers/config.dart lib/models/clash_config.dart lib/models/generated/clash_config.g.dart windows/packaging/exe/inno_setup.iss | tar xf -
+          # Assembly = source (retro 2026-12-24 S3.1): the archive list is
+          # auto-generated from compare BASE...SOURCE_REF, never a hand
+          # whitelist; deletions are removed; then a hard gate asserts the
+          # assembled app tree diff vs SOURCE_REF is empty. A package that
+          # differs from its provenance SHA fails here, not in smoke.
+          git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$SOURCE_REF" > /tmp/assemble-files.txt
+          echo "ASSEMBLE_FILES=$(wc -l < /tmp/assemble-files.txt)"
+          cat /tmp/assemble-files.txt
+          git -c core.autocrlf=false archive "$SOURCE_REF" $(cat /tmp/assemble-files.txt) | tar xf -
+          git diff --name-only --diff-filter=D "$BASE_SHA" "$SOURCE_REF" | while read -r f; do rm -f "$f"; done
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart assets/images/flags | tar xf -
+          git add -A -- lib windows assets pubspec.yaml
+          if ! git diff --cached --quiet "$SOURCE_REF" -- lib windows assets pubspec.yaml; then
+            echo "ASSEMBLED TREE DIFFERS FROM SOURCE_REF" >&2
+            git diff --cached --stat "$SOURCE_REF" -- lib windows assets pubspec.yaml >&2
+            exit 1
+          fi
+          echo ASSEMBLE_DIFF_ZERO_OK
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1/legacy/mod.rs tools/concord-v1/legacy/pipe.rs | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -
           echo WIN64_AFTER_ARCHIVES
           python tools/phase3/bump_version.py
           echo WIN64_AFTER_BUMP
+          # L0 static gates (retro S3.3): U/D parity checks on the
+          # assembled tree before any compile; failure stops here.
+          bash tool/check_wonderx_v1_ui.sh
+          python tool/check_wonderx_093_parity.py
+          echo L0_STATIC_OK
           git init -q concord; git -C concord config core.autocrlf false
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1 | tar xf -
@@ -454,7 +493,24 @@ jobs:
           rustup target add aarch64-pc-windows-msvc --toolchain 1.100.0
           git checkout -q --detach "$BASE_SHA"
           echo WINARM_AFTER_CHECKOUT
-          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart lib/common/file.dart lib/common/path.dart lib/models/profile.dart lib/views/dashboard/widgets/current_outbound.dart assets/images/flags pubspec.yaml | tar xf -
+          # Assembly = source (retro 2026-12-24 S3.1): the archive list is
+          # auto-generated from compare BASE...SOURCE_REF, never a hand
+          # whitelist; deletions are removed; then a hard gate asserts the
+          # assembled app tree diff vs SOURCE_REF is empty. A package that
+          # differs from its provenance SHA fails here, not in smoke.
+          git diff --name-only --diff-filter=ACMRT "$BASE_SHA" "$SOURCE_REF" > /tmp/assemble-files.txt
+          echo "ASSEMBLE_FILES=$(wc -l < /tmp/assemble-files.txt)"
+          cat /tmp/assemble-files.txt
+          git -c core.autocrlf=false archive "$SOURCE_REF" $(cat /tmp/assemble-files.txt) | tar xf -
+          git diff --name-only --diff-filter=D "$BASE_SHA" "$SOURCE_REF" | while read -r f; do rm -f "$f"; done
+          git -c core.autocrlf=false archive "$SOURCE_REF" lib/common/package.dart assets/images/flags | tar xf -
+          git add -A -- lib windows assets pubspec.yaml
+          if ! git diff --cached --quiet "$SOURCE_REF" -- lib windows assets pubspec.yaml; then
+            echo "ASSEMBLED TREE DIFFERS FROM SOURCE_REF" >&2
+            git diff --cached --stat "$SOURCE_REF" -- lib windows assets pubspec.yaml >&2
+            exit 1
+          fi
+          echo ASSEMBLE_DIFF_ZERO_OK
           git -c core.autocrlf=false archive "$SOURCE_REF" windows/packaging/exe/inno_setup.iss | tar xf -
           git -c core.autocrlf=false archive ea5630d30aafeb3fa8a5dbe743be94f370da9865 tools/concord-v1 | tar xf -
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/phase3 | tar xf -

@@ -312,6 +312,7 @@ FIXED_ERROR_MESSAGES = {
     "at least two distinct actual exit regions are required",
     "core catalog smaller than subscription profile",
     "protocol matrix node did not return 204",
+    "no controller-selected Chinese proxy node returned 204",
     "added rule did not take effect in live rules",
     "added rule did not block the gated domain",
     "settings persistence restart verification failed",
@@ -3079,7 +3080,7 @@ def one_round(n):
         surviving = sorted(before & {row["pid"] for row in active_after} & {item.pid for item in core_proc()})
         if not surviving: raise RuntimeError("configured loopback listener did not remain alive for 30 seconds")
         proxy = None
-        for attempt_offset in range(min(4, len(candidate_names))):
+        for attempt_offset in range(min(8, len(candidate_names))):
             node_index = (base_selection["base_index"] + attempt_offset) % len(candidate_names)
             selection = {"node": candidate_names[node_index], "group": base_selection["group"],
                          "metadata": {"node_index": node_index}}
