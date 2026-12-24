@@ -117,3 +117,21 @@ Concord 错误，Dart `CoreMethodException` 透传；禁止吞错/空错误串
 - 截图：idle/connected 深浅 + L3 Tools/Dashboard 已留；与 0.9.6
   同场景 SSIM/盲测未执行（明示，不冒充）。
 - 三轮独立 smoke 全过后才交付；子仓 Private 读回。
+
+## 4. DIFF-096 补齐（2026-12-24，源 b5bb3b55）
+
+0.9.6 Windows 已是 Rust Concord+自定义协议；0.9.7 是把 0.9.6 魔改
+补丁 replay/rebase 到 75f4014f，不是换发动机。补齐 1-5：
+① manual-delay 第四组 replay 到 75f + 三 job 接线（序
+nowhere→trusttunnel→juicity→manual-delay）+ L1 同节点手动延迟
+（controller delay，握手量级；与 0.9.6 同节点数值对照未做，明示）；
+② Juicity UDP 缺省恢复 0.9.6（absent=false）+ 三态 parse 测试，
+L1 记录真订阅 juicity udp 字段存在计数裁决；
+③ Nowhere underlay() 覆写；
+④ legacy 7 组重复 match 臂逐臂判重清理 + 唯一性断言；
+⑤ ea5630d 残留组装时删除（native.sh 进 SOURCE），matrix win11
+perl 删除。strings 协议门禁三 job 对齐。
+TrustTunnel 可用集变化明示：ALPN 写错 build 失败、unsupported
+TLS 选项 quarantine、无-ALPN 服务器放宽；真订阅 0 TT 节点，
+实连未证，不得宣称。补齐前不宣称完整 replay——本节为补齐记录，
+证据以新 build/smoke 为准。

@@ -53,10 +53,20 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
     for p in sub_proxies:
         kind = str(p.get("type") or "").lower()
         sub_types[kind] = sub_types.get(kind, 0) + 1
+    # Juicity UDP adjudication (DIFF section 4): field presence counts
+    # only, never node names/values beyond the udp boolean shape.
+    juicity_udp = {"absent": 0, "true": 0, "false": 0, "other": 0}
+    for p in sub_proxies:
+        if str(p.get("type") or "").lower() == "juicity":
+            value = p.get("udp", None)
+            key = "absent" if "udp" not in p else (
+                "true" if value is True else "false" if value is False else "other")
+            juicity_udp[key] += 1
     (OUT / "l1-subscription-meta.json").write_text(json.dumps({
         "bytes": len(payload), "path": str(profile), "app_ua": APP_UA,
         "proxy_count": len(sub_proxies), "group_count": len(sub_groups),
         "rule_count": len(sub_rules), "proxy_types": sub_types,
+        "juicity_udp_field": juicity_udp,
     }), encoding="utf-8")
 
     install = subprocess.run([str(SETUP), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"], capture_output=True, text=True, timeout=180)
@@ -212,6 +222,35 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
                 status = getattr(exc, "code", None)
                 attempts.append({"status": status, "error": repr(exc)})
             if len(codes) < 3: time.sleep(2)
+        # Manual delay (0.9.6 overlay): controller delay test on a real
+        # TCP-protocol node must return a handshake-scale value, not a
+        # full-path URL probe failure. Node name never recorded.
+        import urllib.parse
+        manual = {"status": "missing", "attempts": []}
+        for entry in sub_proxies:
+            kind = str(entry.get("type") or "").lower()
+            if kind not in ("trojan", "vless", "vmess", "ss", "anytls"):
+                continue
+            if len(manual["attempts"]) >= 5:
+                break
+            name = str(entry.get("name") or "")
+            path = "/proxies/" + urllib.parse.quote(name, safe="") + \
+                "/delay?url=http%3A%2F%2Fwww.gstatic.com%2Fgenerate_204&timeout=5000"
+            try:
+                payload_delay = controller_get(path)
+                delay = payload_delay.get("delay")
+                manual["attempts"].append({"type": kind, "delay": delay})
+                if isinstance(delay, (int, float)) and delay > 0:
+                    manual["status"] = "passed"
+                    manual["type"] = kind
+                    manual["delay"] = delay
+                    break
+            except Exception as exc:
+                manual["attempts"].append(
+                    {"type": kind, "error_status": getattr(exc, "code", None)})
+        result["manual_delay"] = manual
+        if manual["status"] != "passed":
+            raise RuntimeError(f"manual delay test failed: {manual}")
         result["generate_204_attempts"] = attempts
         result["generate_204"] = codes
         if codes != [204, 204, 204]: raise RuntimeError(f"generate_204 expected three 204 responses, got {codes}; attempts={attempts}")
