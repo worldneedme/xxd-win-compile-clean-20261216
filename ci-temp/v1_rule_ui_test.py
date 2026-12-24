@@ -229,6 +229,27 @@ def import_profile():
     RESULT["profile_file_count"] = imported_profile_count()
 
 
+def ensure_core_running():
+    click_label("Dashboard", timeout=20)
+    time.sleep(2)
+    if visible_controls("Stop") or ocr_has_word("Stop") or ocr_has_word("Running"):
+        RESULT["core_start"] = "already-running"
+        return
+    try:
+        click_label("Start", timeout=10)
+        method = "start-semantic"
+    except RuntimeError:
+        screen = ImageGrab.grab()
+        sw, sh = screen.size
+        pw, ph = pyautogui.size()
+        # Same app-owned power-control visual position used by the formal
+        # Windows smoke harness, scaled to the hosted desktop.
+        pyautogui.click(round(870 * pw / sw), round(249 * ph / sh))
+        method = "start-scaled-app-control"
+    time.sleep(8)
+    RESULT["core_start"] = method
+
+
 def right_click_profile_card():
     deadline = time.time() + 15
     while time.time() < deadline:
@@ -442,6 +463,7 @@ def privacy_scan(paths):
 
 def main():
     import_profile()
+    ensure_core_running()
     click_label("Profiles", timeout=20)
     time.sleep(2)
     right_click_profile_card()
