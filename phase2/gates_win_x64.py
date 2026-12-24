@@ -2504,14 +2504,14 @@ def protocol_matrix(profile, group, restore_node, n, port):
 
 
 def l3_pages(n, group):
-    """L3 sweep: Dashboard/Proxies/Profiles/Settings reachable + shots.
+    """L3 sweep: Dashboard/Proxies/Requests/Profiles/Tools reachable + shots.
 
     Policy-group UI is verified in memory only (group name never enters
     evidence): the MATCH group label must be visible on Proxies.
     """
     pages = []
     group_visible = False
-    for label in ("Proxies", "Profiles", "Settings", "Dashboard"):
+    for label in ("Proxies", "Requests", "Profiles", "Tools", "Dashboard"):
         row = {"page": label, "status": "failed"}
         try:
             click_accessible(label, timeout=15)
@@ -2521,7 +2521,7 @@ def l3_pages(n, group):
             # No Proxies/Profiles screenshot: those pages list node and
             # profile names, and CI artifacts of the public child repo
             # are downloadable. UI-state hashes prove the pages instead.
-            if label in ("Settings", "Dashboard"):
+            if label in ("Tools", "Dashboard"):
                 snap(f"l3-{label.lower()}-{n}.png")
             if label == "Proxies":
                 group_visible = bool(owned_text_elements(group, contains=True))
