@@ -31,6 +31,7 @@ jobs:
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"
           git -C concord checkout -q --detach FETCH_HEAD
           bash tools/concord-v1/apply-nowhere.sh concord
+          bash tools/concord-v1/apply-trusttunnel.sh concord
           python3 tools/phase3/protocols/apply_protocols.py concord
           # Second run must verify as already-applied, not fail or duplicate.
           python3 tools/phase3/protocols/apply_protocols.py concord
@@ -107,9 +108,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/juicity"
-          "$JUICITY_SERVER" run -c server.json > server.log 2>&1 &
-          echo $! > server.pid
-          trap 'kill "$(cat server.pid)" 2>/dev/null || true; echo --- juicity-server log ---; cat server.log' EXIT
+          "$JUICITY_SERVER" run -c server.json > "$RUNNER_TEMP/juicity/server.log" 2>&1 &
+          echo $! > "$RUNNER_TEMP/juicity/server.pid"
+          trap 'kill "$(cat "$RUNNER_TEMP/juicity/server.pid")" 2>/dev/null || true; echo --- juicity-server log ---; cat "$RUNNER_TEMP/juicity/server.log"' EXIT
           for i in $(seq 1 30); do
             if ss -lun | grep -q ":${JUICITY_PORT} "; then break; fi
             sleep 1

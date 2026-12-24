@@ -105,6 +105,7 @@ jobs:
           echo ASSEMBLE_AFTER_CONCORD_FETCH
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1 | tar xf -
           bash tools/concord-v1/apply-nowhere.sh concord
+          bash tools/concord-v1/apply-trusttunnel.sh concord
           python3 tools/phase3/protocols/apply_protocols.py concord
           echo ASSEMBLE_AFTER_PROTOCOLS
           # 0.9.7 removed the obsolete `reuse` argument from group URL tests.
@@ -380,6 +381,7 @@ jobs:
           git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1 | tar xf -
           bash tools/concord-v1/apply-nowhere.sh concord
+          bash tools/concord-v1/apply-trusttunnel.sh concord
           python tools/phase3/protocols/apply_protocols.py concord
           find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
           bash tools/concord-v1/legacy/native.sh concord
@@ -394,7 +396,7 @@ jobs:
           echo WIN64_AFTER_PATCH
           choco install nasm -y --no-progress
           (cd concord && cargo +1.100.0 build --release -p concord-desktop)
-          bin="$PWD/concord/target/release/concord.exe"; test -s "$bin"; strings "$bin" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"; grep -Eiq juicity "$RUNNER_TEMP/concord.strings" || { echo "juicity protocol missing from concord binary" >&2; exit 1; }; grep -Eiq nowhere "$RUNNER_TEMP/concord.strings" || { echo "nowhere protocol missing from concord binary" >&2; exit 1; }; echo JUICITY_NOWHERE_IN_BINARY
+          bin="$PWD/concord/target/release/concord.exe"; test -s "$bin"; strings "$bin" > "$RUNNER_TEMP/concord.strings"; grep -Eiq concord "$RUNNER_TEMP/concord.strings"; grep -Eiq juicity "$RUNNER_TEMP/concord.strings" || { echo "juicity protocol missing from concord binary" >&2; exit 1; }; grep -Eiq nowhere "$RUNNER_TEMP/concord.strings" || { echo "nowhere protocol missing from concord binary" >&2; exit 1; }; grep -Eiq trusttunnel "$RUNNER_TEMP/concord.strings" || { echo "trusttunnel protocol missing from concord binary" >&2; exit 1; }; echo JUICITY_NOWHERE_TRUSTTUNNEL_IN_BINARY
           export WONDERX_CONCORD_BINARY="$bin"; echo "WONDERX_CONCORD_BINARY=$bin" >> "$GITHUB_ENV"
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
           test -s "$(find dist -name '*windows-amd64-setup.exe' -print -quit)"
@@ -449,6 +451,7 @@ jobs:
           git init -q concord; git -C concord -c core.autocrlf=false fetch -q --depth=1 https://github.com/concord-net/concord.git "$CONCORD_SHA"; git -C concord checkout -q --detach FETCH_HEAD
           git -c core.autocrlf=false archive "$SOURCE_REF" tools/concord-v1 | tar xf -
           bash tools/concord-v1/apply-nowhere.sh concord
+          bash tools/concord-v1/apply-trusttunnel.sh concord
           python tools/phase3/protocols/apply_protocols.py concord
           find concord/crates/group -type f -name '*.rs' -exec perl -0pi -e 's/History::Configured,\s*false/History::Configured/g' {} +
           bash tools/concord-v1/legacy/native.sh concord
