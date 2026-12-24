@@ -200,10 +200,24 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           python v1_click_safe_screenshots.py
+          $helperExit = $LASTEXITCODE
+          if ($null -eq $helperExit) { $helperExit = 0 }
+          if ($helperExit -ne 0) {
+            Get-ChildItem evidence -Recurse -File -Filter '*.png' -ErrorAction SilentlyContinue |
+              Remove-Item -Force -ErrorAction SilentlyContinue
+          }
           $pngs = @(Get-ChildItem evidence -Recurse -File -Filter '*.png')
           $unsafe = @($pngs | Where-Object { $_.FullName -notlike '*\click-safe\*' })
-          if ($unsafe.Count -ne 0) { throw 'fail-closed screenshot check found PNG outside click-safe' }
+          if ($unsafe.Count -ne 0) {
+            $pngs | Remove-Item -Force -ErrorAction SilentlyContinue
+            $helperExit = 1
+          }
+          "helper_ok=$($helperExit -eq 0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $pngs | ForEach-Object { $_.FullName }
+      - name: Fail if GUI redaction failed
+        if: ${{ always() && steps.redact_gui.outputs.helper_ok != 'true' }}
+        shell: pwsh
+        run: throw 'GUI redaction/privacy scan failed; PNGs were removed fail-closed'
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.redact_gui.outcome == 'success' }}
         with:

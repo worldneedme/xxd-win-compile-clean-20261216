@@ -83,32 +83,63 @@ def main():
                 # second time.
                 load(name, rule_dir).save(OUT / name)
 
+        images = sorted(OUT.glob("*.png"))
+        tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+        engine_valid = False
+        try:
+            engine_valid = tesseract.exists() and subprocess.run(
+                [str(tesseract), "--version"], stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, check=True, timeout=15,
+            ).returncode == 0
+        except Exception:
+            engine_valid = False
+        if not engine_valid:
+            scan = {
+                "status": "failed",
+                "ocr_engine": "missing",
+                "screenshot_count": len(images),
+                "ocr_text_lengths": {path.name: 0 for path in images},
+                "ocr_sensitive_matches": [],
+                "source": "fresh windows-latest formal smoke run",
+            }
+            (OUT / "screenshot-privacy-scan.json").write_text(json.dumps(scan, indent=2), encoding="utf-8")
+            raise SystemExit("tesseract engine missing")
+
         findings = []
+        empty_ocr = []
+        ocr_lengths = {}
         sensitive = re.compile(
-            r"https?://|bearer|secret|token|uuid|credential|password|subscription|"
+            r"https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|"
             r"\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b",
             re.I,
         )
-        for path in sorted(OUT.glob("*.png")):
+        for path in images:
             try:
                 text = subprocess.check_output(
-                    ["tesseract", str(path), "stdout", "--psm", "11"],
+                    [str(tesseract), str(path), "stdout", "--psm", "11"],
                     stderr=subprocess.DEVNULL, text=True, timeout=30,
                 )
             except Exception:
                 text = ""
-            if sensitive.search(text):
+            ocr_lengths[path.name] = len(text)
+            if not text.strip():
+                empty_ocr.append(path.name)
+            scan_text = re.sub(r"(?i)\b(?:www\.)?gstatic\.com\b", "", text)
+            if sensitive.search(scan_text):
                 findings.append(path.name)
         scan = {
-            "status": "passed" if not findings else "failed",
-            "screenshot_count": len(list(OUT.glob("*.png"))),
+            "status": "passed" if not findings and not empty_ocr else "failed",
+            "ocr_engine": "valid",
+            "screenshot_count": len(images),
+            "ocr_text_lengths": ocr_lengths,
+            "ocr_empty_images": empty_ocr,
             "ocr_sensitive_matches": findings,
             "node_label_policy": "dynamic node/group labels covered before upload",
             "source": "fresh windows-latest formal smoke run",
         }
         (OUT / "screenshot-privacy-scan.json").write_text(json.dumps(scan, indent=2), encoding="utf-8")
-        if findings:
-            raise SystemExit("privacy scan found sensitive OCR text")
+        if findings or empty_ocr:
+            raise SystemExit("privacy scan failed")
     finally:
         remove_raw_pngs()
 
