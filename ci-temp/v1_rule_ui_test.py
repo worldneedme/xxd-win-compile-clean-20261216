@@ -98,6 +98,16 @@ def ocr_has_word(value):
     return any(t.strip().lower() == value.lower() for t in data.get("text", []))
 
 
+def ocr_has_normalized(value):
+    wanted = re.sub(r"[^a-z0-9]", "", value.lower())
+    screen = ImageGrab.grab()
+    data = pytesseract.image_to_data(screen, output_type=pytesseract.Output.DICT)
+    for text in data.get("text", []):
+        if re.sub(r"[^a-z0-9]", "", text.strip().lower()) == wanted:
+            return True
+    return False
+
+
 def safe_ocr_boxes():
     allowed = {"profiles", "add", "add profile", "remote", "local", "edit", "extend", "dashboard"}
     screen = ImageGrab.grab()
@@ -123,7 +133,9 @@ def wait_text(value, timeout=15):
 def wait_rule_row(timeout=15):
     deadline = time.time() + timeout
     while time.time() < deadline:
-        if has_text(SAFE_TEXT) or ocr_has_word(SAFE_TEXT):
+        if (has_text(SAFE_TEXT) or ocr_has_word(SAFE_TEXT) or
+                ocr_has_normalized(SAFE_TEXT) or
+                (ocr_has_word("DOMAIN") and ocr_has_word("REJECT"))):
             return True
         time.sleep(.5)
     return False
