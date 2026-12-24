@@ -405,6 +405,19 @@ jobs:
           if grep -Eiq 'metacubex/mihomo|runtime\.goexit|go\.buildinfo' "$RUNNER_TEMP/concord.strings"; then echo 'forbidden legacy core metadata' >&2; exit 1; fi
           if command -v go >/dev/null 2>&1; then if go version -m "$core"; then echo 'unexpected Go module metadata' >&2; exit 1; fi; fi
           appso=$(find build -type f -path '*/data/app.so' -print -quit); test -s "$appso"; appsha=$(sha256sum "$appso" | awk '{print $1}'); test "$appsha" != 'e8b021d7a887b1a3e72271feab6ab1574d6226d793f9c6c929714362c2dbcab7'; flag=$(find build -type f -path '*/data/flutter_assets/assets/images/flags/US.svg' -print -quit); test -s "$flag"; printf 'UI_APP_SO_SHA=%s\nUI_FLAG=%s\n' "$appsha" "$flag" | tee dist/UI-HARD-GATE.txt
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          # The app's actual subscription UA (lib/common/package.dart):
+          # WONDERX-V1/<version> (<build date>; windows) flclash-x nowhere/1
+          # Derived from the bumped pubspec, never hardcoded in the gates.
+          text = Path('pubspec.yaml').read_text(encoding='utf-8')
+          m = re.search(r'(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]{8})[0-9]*\s*$', text)
+          assert m, 'pubspec version+build not found'
+          ua = f'WONDERX-V1/{m.group(1)} ({m.group(2)}; windows) flclash-x nowhere/1'
+          Path('dist/APP-UA.txt').write_text(ua + '\n', encoding='utf-8')
+          print('APP_UA=' + ua)
+          PY
           sha256sum dist/* | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
