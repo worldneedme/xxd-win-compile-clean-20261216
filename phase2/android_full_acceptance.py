@@ -183,6 +183,11 @@ def recover_v1_foreground():
     # the app's explicit activity path before taking any evidence screenshot.
     for package in ("com.google.ar.lens", "com.google.android.googlequicksearchbox"):
         adb("shell", "am", "force-stop", package, timeout=15)
+    # MainActivity can preserve the deep-link route inside the same task;
+    # force-stop clears only that stale task/process, not app data or the
+    # imported-profile database, then the explicit launch recreates Dashboard.
+    adb("shell", "am", "force-stop", PKG, timeout=15)
+    time.sleep(1)
     ensure_foreground()
 
 def dismiss_startup():
@@ -276,6 +281,8 @@ def import_profile(url):
     # front even when it did not create a profile. Reassert MainActivity before
     # using the app-owned measured flow; otherwise every tap lands on the wrong
     # full-screen activity and the empty Dashboard remains unchanged.
+    adb("shell", "am", "force-stop", PKG, timeout=15)
+    time.sleep(1)
     ensure_foreground()
     time.sleep(2)
     tap_measured_android(540, 2260, "profiles")
