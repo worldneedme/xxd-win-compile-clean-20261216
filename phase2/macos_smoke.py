@@ -181,7 +181,10 @@ def main():
                     raise StageFailure("leftover_process_cleanup")
             else:
                 stop_exact(executable)
-            rc, _ = command(["open", app], 30)
+            # Fresh LaunchServices state avoids reopening a just-terminated
+            # single-instance app into a dead saved session. This is not
+            # `open -n`: exact bundle-path PID matching remains the gate.
+            rc, _ = command(["open", "-F", app], 30)
             result[f"round{round_number}_open_returncode"] = rc
             if rc != 0:
                 raise StageFailure(stage)
