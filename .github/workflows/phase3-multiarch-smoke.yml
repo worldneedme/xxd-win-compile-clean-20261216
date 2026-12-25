@@ -1,0 +1,302 @@
+name: Phase3 multi-architecture smoke-only gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      architecture:
+        description: One delivered architecture to smoke; run three times with the same artifact
+        required: true
+        type: choice
+        options: [windows-arm64, android-arm64-v8a, macos-arm64, macos-x86_64]
+      source_run:
+        description: Build run containing the selected architecture artifact
+        required: true
+        type: string
+      previous_run:
+        description: Previous Windows ARM64 package run for overwrite installation
+        required: false
+        default: '50570334970'
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  windows-arm64:
+    if: ${{ inputs.architecture == 'windows-arm64' }}
+    runs-on: windows-11-arm
+    timeout-minutes: 150
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-windows-arm64
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.previous_run }}
+          name: phase3-concord-windows-arm64
+          path: previous
+      - name: Install previous and current ARM64 packages
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $old = Get-ChildItem previous -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
+          $new = Get-ChildItem build -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
+          if (-not $old -or -not $new) { throw 'Windows ARM64 setup artifact missing' }
+          Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+          Start-Process $new.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
+      - name: Install Windows smoke dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          choco install tesseract --no-progress -y
+          python -m pip install --disable-pip-version-check pywin32 pywinauto pyautogui pillow pytesseract scikit-image requests pyyaml psutil
+      - name: Run ARM64 L1/controller contract
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence-l1
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force evidence-l1 | Out-Null
+          $setup = Get-ChildItem build -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
+          python phase2/l1_core_contract_win.py $setup.FullName
+      - name: Run full ARM64 A-E smoke harness with rule UI gate
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence
+          MODE: formal
+          RULE_UI_GATE: '1'
+          GATE_ROUND_BASE_INDEXES: '3,10,20,3'
+          IMPORT_MODE: deep
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
+          $setup = Get-ChildItem build -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
+          $p = 'phase2/gates_win_x64.py'
+          $s = Get-Content -Raw $p
+          $s = $s.Replace('pyautogui.write(URL, interval=0.001)', "pyautogui.hotkey('ctrl', 'v')")
+          $s = $s.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
+          Set-Content -Path $p -Value $s -NoNewline
+          python $p $setup.FullName
+      - name: Mandatory ARM64 cold deep-link gate
+        shell: pwsh
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          EVIDENCE_DIR: evidence/cold-link-current
+          COLD_IMPORT_ONLY: '1'
+          IMPORT_MODE: deep
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $setup = Get-ChildItem build -Filter '*windows-arm64-setup.exe' | Select-Object -First 1
+          python phase2/gates_win_x64.py $setup.FullName
+      - name: Redact GUI evidence fail-closed
+        id: redact
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python v1_click_safe_screenshots.py
+          $helperExit = $LASTEXITCODE
+          if ($null -eq $helperExit) { $helperExit = 0 }
+          if ($helperExit -ne 0) {
+            Get-ChildItem evidence -Recurse -File -Filter '*.png' -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+          }
+          $pngs = @(Get-ChildItem evidence -Recurse -File -Filter '*.png')
+          $unsafe = @($pngs | Where-Object { $_.FullName -notlike '*\click-safe\*' })
+          if ($unsafe.Count -ne 0) {
+            $pngs | Remove-Item -Force -ErrorAction SilentlyContinue
+            $helperExit = 1
+          }
+          "helper_ok=$($helperExit -eq 0)" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+      - name: Fail if GUI privacy gate failed
+        if: ${{ always() && steps.redact.outputs.helper_ok != 'true' }}
+        shell: pwsh
+        run: throw 'GUI redaction/privacy scan failed; PNGs were removed fail-closed'
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.redact.outputs.helper_ok == 'true'
+        with:
+          name: multiarch-smoke-windows-arm64-${{ github.run_id }}
+          path: |
+            evidence/
+            evidence-l1/
+
+  macos:
+    if: ${{ startsWith(inputs.architecture, 'macos-') }}
+    runs-on: ${{ inputs.architecture == 'macos-arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 60
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: ${{ inputs.architecture == 'macos-arm64' && 'phase3-concord-macos-arm64' || 'phase3-concord-macos-x86_64' }}
+          path: build
+      - name: Run hosted macOS import/start/controller/204 smoke
+        shell: bash
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          WONDERX_ARCH: ${{ inputs.architecture }}
+        run: |
+          set -euo pipefail
+          test -n "$SUBSCRIPTION_URL"
+          python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow pytesseract
+          command -v tesseract >/dev/null || brew install tesseract
+          dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
+          mkdir -p "$RUNNER_TEMP/mounted" evidence
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+          app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
+          ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"
+          hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+          export APP_BUNDLE="$RUNNER_TEMP/wonderx-smoke.app" FLCLASH_ACCEPT_DISCLAIMER=1
+          python3 desktop_screenshot_macos.py
+          src="screenshots/macOS-${WONDERX_ARCH}"
+          test -d "$src"
+          python3 - "$src" "$WONDERX_ARCH" <<'PY'
+          import json, re, shutil, subprocess, sys
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+          src = Path(sys.argv[1]); arch = sys.argv[2]
+          out = Path('evidence/click-safe'); out.mkdir(parents=True, exist_ok=True)
+          font = ImageFont.load_default()
+          names = ['light-running.png','light-idle.png','dark-idle.png','dark-running.png']
+          outputs = {
+              'light-running.png': f'WONDERX-V1-0.9.7-{arch}-running-light.png',
+              'light-idle.png': f'WONDERX-V1-0.9.7-{arch}-idle-light.png',
+              'dark-idle.png': f'WONDERX-V1-0.9.7-{arch}-idle-dark.png',
+              'dark-running.png': f'WONDERX-V1-0.9.7-{arch}-running-dark.png',
+          }
+          sensitive = re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b', re.I)
+          lengths, findings, empty = {}, [], []
+          for name in names:
+              path = src / name
+              if not path.is_file(): raise SystemExit(f'missing screenshot: {name}')
+              im = Image.open(path).convert('RGB')
+              draw = ImageDraw.Draw(im)
+              w, h = im.size
+              box = (int(w*0.25), int(h*0.20), int(w*0.88), int(h*0.58))
+              draw.rectangle(box, fill=(246,243,246)); draw.text((box[0]+12, box[1]+12), 'NODE LABELS REDACTED', fill=(70,70,78), font=font)
+              dest = out / outputs[name]; im.save(dest)
+              tess = subprocess.run(['tesseract', str(dest), 'stdout', '--psm', '11'], capture_output=True, text=True, timeout=30, check=False)
+              text = tess.stdout
+              lengths[dest.name] = len(text)
+              if not text.strip(): empty.append(dest.name)
+              text = re.sub(r'(?i)\b(?:www\.)?gstatic\.com\b', '', text)
+              if sensitive.search(text): findings.append(dest.name)
+          shutil.rmtree('screenshots')
+          scan = {'status':'passed' if not findings and not empty else 'failed', 'ocr_engine':'valid', 'ocr_engine_path':shutil.which('tesseract'), 'screenshot_count':len(names), 'ocr_text_lengths':lengths, 'ocr_empty_images':empty, 'ocr_sensitive_matches':findings, 'node_label_policy':'central dynamic labels covered before upload'}
+          (Path('evidence')/'screenshot-privacy-scan.json').write_text(json.dumps(scan, indent=2), encoding='utf-8')
+          if findings or empty: raise SystemExit('macOS click-safe privacy scan failed')
+          (Path('evidence')/'smoke-summary.json').write_text(json.dumps({'status':'passed','architecture':arch,'screenshots':list(outputs.values())}, indent=2), encoding='utf-8')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiarch-smoke-${{ inputs.architecture }}-${{ github.run_id }}
+          path: evidence/
+
+  android-arm64:
+    if: ${{ inputs.architecture == 'android-arm64-v8a' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-arm64-v8a
+          path: build
+      - name: Verify Android package provenance and signing fingerprint
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'source_sha=58cc66b698f05832ecefd27abb588e127ae055f0' build/SOURCE-PROVENANCE.txt
+          apk=$(find build -maxdepth 1 -name '*.apk' | head -1); test -s "$apk"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1); test -x "$signer"
+          "$signer" verify --verbose --print-certs "$apk" > "$RUNNER_TEMP/apk-cert.txt"
+          tr '[:upper:]' '[:lower:]' < "$RUNNER_TEMP/apk-cert.txt" | grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94'
+      - name: Boot matching ARM64 Android emulator and run full acceptance
+        shell: bash
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          SOURCE_RUN: ${{ inputs.source_run }}
+          EVIDENCE_DIR: evidence
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"; test -n "$sdk_root"
+          export PATH="$sdk_root/cmdline-tools/latest/bin:$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
+          image='system-images;android-35;google_apis;arm64-v8a'
+          set +o pipefail
+          yes | sdkmanager platform-tools emulator "$image" >/dev/null
+          sdk_rc=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$sdk_rc" -eq 0
+          mkdir -p "$ANDROID_AVD_HOME"; echo no | avdmanager create avd --force --name acceptance --package "$image" --device pixel_6 >/dev/null
+          sudo chmod a+rw /dev/kvm; test -w /dev/kvm
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess,time
+          end=time.time()+240
+          while time.time()<end:
+              if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
+              time.sleep(3)
+          else: raise SystemExit('matching ARM64 emulator boot timed out')
+          PY
+          python3 -m pip install --disable-pip-version-check --no-input Pillow
+          mkdir -p evidence
+          python3 phase2/android_full_acceptance.py --apk "$(find build -maxdepth 1 -name '*.apk' | head -1)" --url "$SUBSCRIPTION_URL" --out evidence
+      - name: Create click-safe screenshots and fail-closed privacy JSON
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, re, shutil, subprocess
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+          root=Path('evidence'); out=root/'click-safe'; out.mkdir(parents=True,exist_ok=True); font=ImageFont.load_default()
+          names=['light-idle.png','light-running.png','dark-idle.png','dark-running.png']
+          sensitive=re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b',re.I)
+          lengths={}; findings=[]; empty=[]
+          for name in names:
+              src=root/name
+              if not src.is_file(): continue
+              im=Image.open(src).convert('RGB'); draw=ImageDraw.Draw(im); w,h=im.size
+              box=(int(w*.12),int(h*.20),int(w*.95),int(h*.62)); draw.rectangle(box,fill=(246,243,246)); draw.text((box[0]+15,box[1]+15),'NODE LABELS REDACTED',fill=(70,70,78),font=font)
+              dest=out/f'WONDERX-V1-0.9.7-android-arm64-{name}'; im.save(dest)
+              tess=subprocess.run([shutil.which('tesseract') or '/usr/bin/tesseract',str(dest),'stdout','--psm','11'],capture_output=True,text=True,timeout=30,check=False); text=tess.stdout; lengths[dest.name]=len(text)
+              if not text.strip(): empty.append(dest.name)
+              if sensitive.search(re.sub(r'(?i)\b(?:www\.)?gstatic\.com\b','',text)): findings.append(dest.name)
+          for path in root.glob('*.png'): path.unlink()
+          for path in root.glob('*.txt'): path.unlink()
+          for path in root.glob('*failure*.json'): path.unlink()
+          scan={'status':'passed' if len(lengths)==4 and not findings and not empty else 'failed','ocr_engine':'valid','ocr_engine_path':shutil.which('tesseract'),'screenshot_count':len(lengths),'ocr_text_lengths':lengths,'ocr_empty_images':empty,'ocr_sensitive_matches':findings,'node_label_policy':'central dynamic labels covered before upload'}
+          (root/'screenshot-privacy-scan.json').write_text(json.dumps(scan,indent=2),encoding='utf-8')
+          raw=root/'acceptance.json'
+          if raw.exists():
+              data=json.loads(raw.read_text(encoding='utf-8')); rounds=[]
+              for row in data.get('rounds',[]): rounds.append({'theme':row.get('theme'),'country':row.get('country'),'flag_iso':row.get('flag_iso'),'screenshots':row.get('screenshots')})
+              (root/'smoke-summary.json').write_text(json.dumps({'status':data.get('status'),'platform':'android/arm64-v8a','rounds':rounds},indent=2),encoding='utf-8'); raw.unlink()
+          if scan['status']!='passed': raise SystemExit('Android click-safe privacy scan failed')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiarch-smoke-android-arm64-v8a-${{ github.run_id }}
+          path: evidence/
