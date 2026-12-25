@@ -227,8 +227,12 @@ def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
     if not fields: raise RuntimeError("subscription URL field unavailable")
     def field_meta(items):
+        safe_hints = {"url", "name", "profile", "user agent", "subscription",
+                      "链接", "名称", "配置", "订阅链接", "代理"}
         return [{"bounds": list(x["b"]), "nonempty": bool(x["text"].strip()),
-                 "text_length": len(x["text"])} for x in items
+                 "text_length": len(x["text"]),
+                 "safe_hint": x["desc"].strip().lower() if x["desc"].strip().lower() in safe_hints else ""}
+                for x in items
                 if x["class"].endswith("EditText")]
     before = field_meta(rows)
     tap(fields[0]); time.sleep(.2)
