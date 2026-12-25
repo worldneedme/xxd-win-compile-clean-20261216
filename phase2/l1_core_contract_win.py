@@ -8,6 +8,7 @@ import json, os, re, socket, subprocess, sys, tempfile, time, urllib.request
 from pathlib import Path
 
 import psutil
+import pywintypes
 import win32file, win32pipe
 
 URL = os.environ.get("SUBSCRIPTION_URL", "").strip()
@@ -109,7 +110,35 @@ with tempfile.TemporaryDirectory(prefix="wonderx-l1-") as td:
               "requested_external_controller": "127.0.0.1:9090",
               "app_ua": APP_UA}
     try:
-        win32pipe.ConnectNamedPipe(pipe, None)
+        # ARM64 had previously blocked here for hours without telling us
+        # whether the core exited or never attempted the legacy pipe. Use a
+        # bounded non-blocking connect probe and retain only process state.
+        win32pipe.SetNamedPipeHandleState(pipe, win32pipe.PIPE_NOWAIT, None, None)
+        connect_deadline = time.monotonic() + 60
+        connected = False
+        while time.monotonic() < connect_deadline:
+            try:
+                win32pipe.ConnectNamedPipe(pipe, None)
+                connected = True
+                break
+            except pywintypes.error as exc:
+                if getattr(exc, "winerror", None) == 535:  # ERROR_PIPE_CONNECTED
+                    connected = True
+                    break
+                if getattr(exc, "winerror", None) not in (536, 231):
+                    raise
+            if proc.poll() is not None:
+                break
+            time.sleep(0.5)
+        result["pipe_connect"] = {
+            "connected": connected,
+            "wait_seconds": 60,
+            "core_alive": proc.poll() is None,
+            "core_returncode": proc.poll(),
+        }
+        if not connected:
+            raise RuntimeError("core did not connect to legacy pipe within 60 seconds")
+        win32pipe.SetNamedPipeHandleState(pipe, win32pipe.PIPE_WAIT, None, None)
         seq = [0]
         def call(method, args):
             seq[0] += 1
