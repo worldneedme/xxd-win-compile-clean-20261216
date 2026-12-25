@@ -375,3 +375,88 @@ jobs:
         with:
           name: multiarch-static-android-arm64-v8a-${{ github.run_id }}
           path: evidence/
+
+  android-x86_64:
+    # x86_64 is the hosted functional proxy for the delivered ARM64 APK;
+    # ARM64 runtime remains explicitly not verified because the hosted ARM
+    # image has no matching emulator package.
+    if: ${{ inputs.architecture == 'android-x86_64' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-x86_64
+          path: build
+      - name: Boot x86_64 emulator and run full functional proxy
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+          EVIDENCE_DIR: evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$SUBSCRIPTION_URL"
+          mkdir -p "$ANDROID_AVD_HOME" evidence
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          yes | sdkmanager platform-tools emulator "$image" >/dev/null
+          echo no | avdmanager create avd --force --name acceptance --package "$image" --device pixel_6 >/dev/null
+          sudo chmod a+rw /dev/kvm; test -w /dev/kvm
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess,time
+          end=time.time()+180
+          while time.time()<end:
+              if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
+              time.sleep(3)
+          else: raise SystemExit('x86_64 emulator boot timed out')
+          PY
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tesseract-ocr
+          python3 -m pip install --disable-pip-version-check --no-input Pillow
+          python3 phase2/android_full_acceptance.py --apk "$(find build -maxdepth 1 -name '*.apk' | head -1)" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+      - name: Redact screenshots and write fail-closed privacy evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, re, shutil, subprocess
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+          root=Path('evidence'); safe=root/'click-safe'; safe.mkdir(parents=True,exist_ok=True)
+          names=['light-idle.png','light-running.png','dark-idle.png','dark-running.png']
+          sensitive=re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b',re.I)
+          lengths={}; findings=[]; empty=[]; font=ImageFont.load_default()
+          for name in names:
+              src=root/name
+              if not src.is_file(): continue
+              im=Image.open(src).convert('RGB'); draw=ImageDraw.Draw(im); w,h=im.size
+              box=(int(w*.12),int(h*.20),int(w*.95),int(h*.62)); draw.rectangle(box,fill=(246,243,246)); draw.text((box[0]+15,box[1]+15),'NODE LABELS REDACTED',fill=(70,70,78),font=font)
+              dest=safe/f'WONDERX-V1-0.9.7-android-x86_64-{name}'; im.save(dest)
+              tess=subprocess.run(['/usr/bin/tesseract',str(dest),'stdout','--psm','11'],capture_output=True,text=True,timeout=30,check=False)
+              text=tess.stdout; lengths[dest.name]=len(text)
+              if not text.strip(): empty.append(dest.name)
+              if sensitive.search(re.sub(r'(?i)\b(?:www\.)?gstatic\.com\b','',text)): findings.append(dest.name)
+          for path in root.glob('*.png'): path.unlink()
+          raw=root/'acceptance.json'
+          if raw.exists():
+              data=json.loads(raw.read_text(encoding='utf-8'))
+              rounds=[{'theme':row.get('theme'),'country':row.get('country'),'flag_iso':row.get('flag_iso'),'screenshots':row.get('screenshots')} for row in data.get('rounds',[])]
+              (root/'smoke-summary.json').write_text(json.dumps({'status':data.get('status'),'platform':'android/x86_64-functional-proxy','rounds':rounds},indent=2),encoding='utf-8')
+              raw.unlink()
+          scan={'status':'passed' if len(lengths)==4 and not findings and not empty else 'failed','ocr_engine':'valid','ocr_engine_path':'/usr/bin/tesseract','screenshot_count':len(lengths),'ocr_text_lengths':lengths,'ocr_empty_images':empty,'ocr_sensitive_matches':findings,'node_label_policy':'central dynamic labels covered before upload'}
+          (root/'screenshot-privacy-scan.json').write_text(json.dumps(scan,indent=2),encoding='utf-8')
+          if scan['status']!='passed': raise SystemExit('Android x86_64 click-safe privacy scan failed')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiarch-smoke-android-x86_64-${{ github.run_id }}
+          path: evidence/

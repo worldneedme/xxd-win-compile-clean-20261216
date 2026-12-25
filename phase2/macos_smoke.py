@@ -99,6 +99,17 @@ def wait_for_exact_pid(executable, timeout=45):
     return []
 
 
+def direct_launch(executable):
+    """One bounded fallback when LaunchServices returns success without a PID."""
+    try:
+        return subprocess.Popen(
+            [executable], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except OSError:
+        return None
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--app", required=True)
@@ -131,6 +142,15 @@ def main():
                 raise StageFailure(stage)
             stage = "process"
             pids = wait_for_exact_pid(executable)
+            if not pids:
+                # On hosted macOS, LaunchServices can return 0 for a second
+                # open after the prior exact process was terminated while no
+                # executable process is actually created. Allow exactly one
+                # direct executable fallback, still requiring the same exact
+                # PID gate; this is not a pass-through for a missing process.
+                direct = direct_launch(executable)
+                pids = wait_for_exact_pid(executable)
+                result[f"round{round_number}_direct_fallback"] = bool(direct)
             if not pids:
                 raise StageFailure(stage)
             pid = pids[0]
