@@ -12,6 +12,10 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: write
+  actions: read
+
 jobs:
   screenshot:
     name: Screenshot ${{ matrix.platform }} ${{ matrix.arch }}

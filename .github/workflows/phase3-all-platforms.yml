@@ -358,6 +358,69 @@ jobs:
             echo 'SSIM_COMPARATOR: no r2 Linux package'
           fi
           find dist -type f -print | grep -vE 'subscription|yaml|secret|node'
+      - name: Render Android dashboard evidence and GIF
+        if: ${{ matrix.platform == 'android' && matrix.arch == 'arm64-v8a' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends tesseract-ocr
+          python3 -m pip install --disable-pip-version-check --quiet pillow
+          new_dir="$RUNNER_TEMP/dashboard-new"
+          pre_source="$RUNNER_TEMP/v1-097-pre-source"
+          pre_dir="$RUNNER_TEMP/dashboard-pre"
+          mkdir -p "$new_dir" "$pre_source" "$pre_dir"
+          DASHBOARD_SCREENSHOT_DIR="$new_dir" EXPECT_TWO_LINES=1 flutter test test/views/dashboard/android_dashboard_update_test.dart
+          git archive 58cc66b698f05832ecefd27abb588e127ae055f0 | tar -xf - -C "$pre_source"
+          mkdir -p "$pre_source/test/views/dashboard"
+          cp test/views/dashboard/android_dashboard_update_test.dart "$pre_source/test/views/dashboard/"
+          (cd "$pre_source" && DASHBOARD_SCREENSHOT_DIR="$pre_dir" EXPECT_TWO_LINES=0 flutter test test/views/dashboard/android_dashboard_update_test.dart)
+          python3 - <<'PY'
+          import json, os, re, shutil, subprocess
+          from pathlib import Path
+          from PIL import Image, ImageOps
+          root = Path('dist/android-dashboard-evidence')
+          safe = root / 'click-safe'
+          safe.mkdir(parents=True, exist_ok=True)
+          runner_temp = Path(os.environ['RUNNER_TEMP'])
+          sources = [
+              runner_temp / 'dashboard-pre/android-dashboard-zh-360.png',
+              runner_temp / 'dashboard-new/android-dashboard-zh-360.png',
+              runner_temp / 'dashboard-new/android-dashboard-zh-412.png',
+              runner_temp / 'dashboard-new/android-dashboard-en-360.png',
+              runner_temp / 'dashboard-new/android-dashboard-en-412.png',
+          ]
+          names = [
+              'WONDERX-V1-0.9.7-android-dashboard-pre-fix.png',
+              'WONDERX-V1-0.9.7-android-dashboard-zh-360.png',
+              'WONDERX-V1-0.9.7-android-dashboard-zh-412.png',
+              'WONDERX-V1-0.9.7-android-dashboard-en-360.png',
+              'WONDERX-V1-0.9.7-android-dashboard-en-412.png',
+          ]
+          sensitive = re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription|node|proxy', re.I)
+          findings = []
+          for src, name in zip(sources, names):
+              if not src.is_file():
+                  raise SystemExit(f'missing dashboard frame: {src}')
+              text = subprocess.check_output(['tesseract', str(src), 'stdout', '--psm', '11'], text=True, stderr=subprocess.DEVNULL)
+              if sensitive.search(text):
+                  findings.append(name)
+              shutil.copyfile(src, safe / name)
+          if findings:
+              for png in safe.glob('*.png'):
+                  png.unlink()
+              raise SystemExit(f'Android dashboard privacy findings: {findings}')
+          images = [Image.open(safe / name).convert('RGB') for name in names]
+          width = max(image.width for image in images)
+          height = max(image.height for image in images)
+          frames = [ImageOps.pad(image, (width, height), color=(250, 250, 250)) for image in images]
+          gif = root / 'WONDERX-V1-0.9.7-android-dashboard-two-line.gif'
+          frames[0].save(gif, save_all=True, append_images=frames[1:], duration=1500, loop=0, disposal=2)
+          (root / 'android-dashboard-privacy-scan.json').write_text(
+              json.dumps({'status':'passed','ocr_engine':'tesseract','findings':[],'frames':names}, indent=2),
+              encoding='utf-8',
+          )
+          print(json.dumps({'status':'passed','gif':gif.name,'frames':names}))
       - uses: actions/upload-artifact@v4
         with:
           name: phase3-concord-${{ matrix.platform }}-${{ matrix.arch }}
@@ -556,7 +619,18 @@ jobs:
           cp "$PWD/concord/target/aarch64-pc-windows-msvc/release/concord.exe" concord/target/release/concord.exe
           export WONDERX_CONCORD_BINARY="$PWD/concord/target/release/concord.exe"
           flutter pub get; flutter gen-l10n; dart run build_runner build --delete-conflicting-outputs; flutter analyze --no-fatal-infos; dart setup.dart windows -v
-          mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; appso=$(find build -type f -path '*/data/app.so' -print -quit); test -s "$appso"; appsha=$(sha256sum "$appso" | awk '{print $1}'); test "$appsha" != 'e8b021d7a887b1a3e72271feab6ab1574d6226d793f9c6c929714362c2dbcab7'; flag=$(find build -type f -path '*/data/flutter_assets/assets/images/flags/US.svg' -print -quit); test -s "$flag"; printf 'UI_APP_SO_SHA=%s\nUI_FLAG=%s\n' "$appsha" "$flag" | tee dist/UI-HARD-GATE.txt; sha256sum "$setup" "$zip" | tee dist/SHA256SUMS.txt
+          mkdir -p dist; setup=$(find dist -name '*windows-arm64-setup.exe' -print -quit); zip=$(find dist -name '*windows-arm64.zip' -print -quit); test -s "$setup" -a -s "$zip"; appso=$(find build -type f -path '*/data/app.so' -print -quit); test -s "$appso"; appsha=$(sha256sum "$appso" | awk '{print $1}'); test "$appsha" != 'e8b021d7a887b1a3e72271feab6ab1574d6226d793f9c6c929714362c2dbcab7'; flag=$(find build -type f -path '*/data/flutter_assets/assets/images/flags/US.svg' -print -quit); test -s "$flag"; printf 'UI_APP_SO_SHA=%s\nUI_FLAG=%s\n' "$appsha" "$flag" | tee dist/UI-HARD-GATE.txt
+          python - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path('pubspec.yaml').read_text(encoding='utf-8')
+          m = re.search(r'(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]{8})[0-9]*\s*$', text)
+          assert m, 'pubspec version+build not found'
+          ua = f'WONDERX-V1/{m.group(1)} ({m.group(2)}; windows) flclash-x nowhere/1'
+          Path('dist/APP-UA.txt').write_text(ua + '\n', encoding='utf-8')
+          print('APP_UA=' + ua)
+          PY
+          sha256sum dist/* | tee dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with: {name: phase3-concord-windows-arm64, path: dist/}
   windows-smoke:
