@@ -128,6 +128,18 @@ def tap_measured_android(x, y, name):
     # submission.
     adb("shell", "input", "tap", str(x), str(y), timeout=15)
     time.sleep(2)
+    rows = ui()
+    known = ("Dashboard", "Profiles", "Add profile", "Link", "Import", "Submit",
+             "仪表盘", "配置文件", "添加配置", "链接", "导入", "提交")
+    (OUT / f"import-stage-{name}.json").write_text(json.dumps({
+        "stage": name,
+        "known_label_visible": {label: any(x["enabled"] and
+                                             (x["text"] == label or x["desc"] == label)
+                                             for x in rows) for label in known},
+        "edit_text_count": sum(x["class"].endswith("EditText") for x in rows),
+        "clickable_rects": [{"bounds": list(x["b"]), "enabled": x["enabled"]}
+                            for x in rows if x["clickable"] and x["enabled"]],
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
 
 def launch():
     # Do not inject TalkBack/Android Accessibility Suite into the acceptance
