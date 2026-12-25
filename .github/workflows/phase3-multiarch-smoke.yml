@@ -232,6 +232,21 @@ jobs:
           run-id: ${{ inputs.source_run }}
           name: phase3-concord-android-arm64-v8a
           path: build
+      - name: Locate hosted Android SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [[ -z "$sdk_root" || ! -d "$sdk_root/build-tools" ]]; then
+            sdk_root=''
+            while IFS= read -r aapt; do
+              candidate=$(cd "$(dirname "$aapt")/../.." && pwd)
+              if [[ -d "$candidate/build-tools" && -d "$candidate/cmdline-tools" ]]; then sdk_root="$candidate"; break; fi
+            done < <(find /opt /usr/local /home/runner -type f -name aapt -path '*/build-tools/*' -print 2>/dev/null | head -20)
+          fi
+          test -n "$sdk_root"; test -d "$sdk_root/build-tools"; test -d "$sdk_root/cmdline-tools"
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$sdk_root" >> "$GITHUB_ENV"
       - name: Verify Android package provenance and signing fingerprint
         shell: bash
         run: |
