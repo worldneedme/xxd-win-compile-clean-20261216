@@ -405,7 +405,11 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME" evidence
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           image='system-images;android-35;google_apis;x86_64'
+          set +o pipefail
           yes | sdkmanager platform-tools emulator "$image" >/dev/null
+          sdk_rc=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$sdk_rc" -eq 0
           echo no | avdmanager create avd --force --name acceptance --package "$image" --device pixel_6 >/dev/null
           sudo chmod a+rw /dev/kvm; test -w /dev/kvm
           emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -426,6 +430,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python3 -m pip install --disable-pip-version-check --no-input Pillow
           python3 - <<'PY'
           import json, re, shutil, subprocess
           from pathlib import Path
