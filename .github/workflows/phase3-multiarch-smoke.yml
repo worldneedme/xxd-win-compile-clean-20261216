@@ -88,6 +88,9 @@ jobs:
             throw 'ARM64 L1/controller contract exceeded 600 seconds; failed closed'
           }
           if ($proc.ExitCode -ne 0) {
+            if (Test-Path $stderr) {
+              Get-Content $stderr -Tail 100 | ForEach-Object { Write-Error $_ }
+            }
             throw "ARM64 L1/controller contract failed with exit code $($proc.ExitCode)"
           }
       - name: Run full ARM64 A-E smoke harness with rule UI gate
