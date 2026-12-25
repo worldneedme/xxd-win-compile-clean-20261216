@@ -145,7 +145,7 @@ jobs:
           defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
           open "$app_dest"
           sleep 20
-          app_pid=$(pgrep -n -f "$app_dest/Contents/MacOS" || true)
+          app_pid=$(pgrep -n -x 'WONDERX-V1' || pgrep -n -f "$app_dest/Contents/MacOS" || true)
           test -n "$app_pid"
           WONDERX_PID="$app_pid" osascript <<'OSA'
           set targetPid to (system attribute "WONDERX_PID") as integer
