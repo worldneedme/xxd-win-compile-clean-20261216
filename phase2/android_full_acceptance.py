@@ -376,11 +376,14 @@ def theme(dark):
 
 def power_row():
     rows = ui()
-    for x in rows:
-        if x["text"] in {"启动", "停止", "Start", "Stop", "运行中", "未运行"} or x["desc"] in {"启动", "停止", "Start", "Stop"}:
-            return x
+    labels = {"启动", "停止", "Start", "Stop", "运行中", "未运行"}
+    matches = [x for x in rows if x["text"] in labels or x["desc"] in {"启动", "停止", "Start", "Stop"}]
+    clickable = [x for x in matches if x["enabled"] and x["clickable"]]
+    if clickable:
+        return clickable[0]
     # The r2 power control is fixed on the Dashboard in the hosted Pixel
-    # layout; this is only a fallback when Flutter omits semantics nodes.
+    # layout. A matching non-clickable Flutter Text child is not safe to tap;
+    # use the measured parent rectangle instead.
     return {"text": "Start", "desc": "", "b": (765, 480, 1000, 720), "fixed": True}
 
 def power(on):
@@ -400,7 +403,9 @@ def wait_power_running(timeout=30):
         time.sleep(1)
     (OUT / "power-state-failure.json").write_text(
         json.dumps({"stage": "power_state", "expected": ["Stop", "停止", "运行中"],
-                    "observed": "start_or_unknown"}, indent=2), encoding="utf-8")
+                    "observed": "start_or_unknown",
+                    "application_pid_count": len(application_pids()),
+                    "app_logcat": logcat_meta(application_pids())}, indent=2), encoding="utf-8")
     raise RuntimeError("Dashboard power state did not become running")
 
 def dark_check(path, dark):
