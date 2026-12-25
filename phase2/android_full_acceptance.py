@@ -261,6 +261,13 @@ def dashboard():
     labels = ("仪表盘", "首页", "Dashboard", "Home")
     for _ in range(4):
         rows = ui()
+        # A sidebar can expose Dashboard semantics while the visible page is
+        # still the Filters editor. The visible page title wins: unwind it
+        # before accepting any navigation label.
+        if any(x["text"].strip().lower() in {"filters", "filter", "过滤器", "筛选"} for x in rows):
+            adb("shell", "input", "keyevent", "4", timeout=15)
+            time.sleep(1)
+            continue
         if any(x["enabled"] and (x["text"] in labels or x["desc"] in labels) for x in rows):
             try:
                 tap_label(labels, 5)
