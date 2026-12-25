@@ -269,6 +269,11 @@ jobs:
               # Android still enters the Go mobile bridge through libclash.so (go.Seq JNI).
               # Keep that gomobile-generated JNI library intact; the Rust Concord
               # artifact is a separate native payload and must never replace it.
+              # Flutter may leave prebuilt plugin ABIs in the release APK even
+              # when --target-platform selects one architecture. Delivery gates
+              # require a single-ABI package, so remove every non-selected ABI
+              # before injecting the Concord native library.
+              find "$packdir/lib" -mindepth 1 -maxdepth 1 -type d ! -name '${{ matrix.arch }}' -exec rm -rf {} +
               cp "$WONDERX_CONCORD_BINARY" "$packdir/lib/${{ matrix.arch }}/libconcord.so"
               libcxx_triple='${{ matrix.arch == 'arm64-v8a' && 'aarch64-linux-android' || 'x86_64-linux-android' }}'
               libcxx=$(find "$ANDROID_HOME/ndk" -type f -name libc++_shared.so -path "*/$libcxx_triple/*" | sort -V | tail -1)
