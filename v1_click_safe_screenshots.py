@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 
+WINDOW_CAPTURE = __import__("os").environ.get("WONDERX_SCREENSHOT_IS_WINDOW") == "1"
+
 TESSERACT_PATH = (
     Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
     if __import__("os").name == "nt"
@@ -32,7 +34,7 @@ def redact_dashboard(image):
     draw = ImageDraw.Draw(image)
     draw.rectangle((350, 190, 760, 275), fill=(246, 243, 246))
     draw.text((385, 225), "NODE NAME REDACTED", fill=(70, 70, 78), font=FONT)
-    return app_crop(image)
+    return image if WINDOW_CAPTURE else app_crop(image)
 
 
 def redact_proxies(image):
@@ -40,7 +42,7 @@ def redact_proxies(image):
     for box in ((300, 150, 900, 214), (300, 228, 900, 291), (300, 305, 900, 368)):
         draw.rectangle(box, fill=(246, 243, 246))
         draw.text((360, box[1] + 22), "NODE LABELS REDACTED", fill=(70, 70, 78), font=FONT)
-    return app_crop(image)
+    return image if WINDOW_CAPTURE else app_crop(image)
 
 
 def remove_raw_pngs():
