@@ -1,0 +1,105 @@
+name: WONDERX V1 0.9.5 desktop screenshot smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release tag to screenshot
+        required: true
+        type: string
+      source_ref:
+        description: Full client source SHA
+        required: true
+        type: string
+
+jobs:
+  screenshot:
+    name: Screenshot ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: windows
+            os: windows-2022
+            arch: amd64
+          - platform: windows
+            os: windows-11-arm
+            arch: arm64
+          - platform: macos
+            os: macos-15-intel
+            arch: x86_64
+          - platform: macos
+            os: macos-15
+            arch: arm64
+    steps:
+      - name: Download release asset
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            pattern="*windows-${{ matrix.arch }}-setup.exe"
+          else
+            dmg_arch="${{ matrix.arch == 'x86_64' && 'amd64' || 'arm64' }}"
+            pattern="*macos-${dmg_arch}.dmg"
+          fi
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$pattern" --dir ./dist
+          test -s $(find ./dist -type f | head -1)
+
+      - name: Windows launch and screenshot
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path './dist' -Filter '*.exe' | Select-Object -First 1
+          $installRoot = Join-Path $env:RUNNER_TEMP 'wonderx-screenshot-install'
+          Start-Process -FilePath $setup.FullName -Wait -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/DIR=$installRoot"
+          )
+          $appSupportDirectory = Join-Path ([Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)) 'com.follow\WONDERX V1'
+          New-Item -ItemType Directory -Path $appSupportDirectory -Force | Out-Null
+          $preferences = @{ 'config' = '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}' }
+          $preferences | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $appSupportDirectory 'shared_preferences.json') -NoNewline -Encoding utf8
+          $exe = Join-Path $installRoot 'WONDERX-V1.exe'
+          $proc = Start-Process -FilePath $exe -WorkingDirectory $installRoot -PassThru
+          Start-Sleep -Seconds 20
+          Add-Type -AssemblyName System.Windows.Forms
+          Add-Type -AssemblyName System.Drawing
+          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $graphics = [System.Drawing.Graphics]::FromImage($bmp)
+          $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          New-Item -ItemType Directory -Path 'screenshots' -Force | Out-Null
+          $bmp.Save("screenshots/windows-${{ matrix.arch }}-main.png", [System.Drawing.Imaging.ImageFormat]::Png)
+          $graphics.Dispose()
+          $bmp.Dispose()
+          Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
+      - name: macOS launch and screenshot
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dmg=$(find ./dist -type f -name '*.dmg' | head -1)
+          mount="$RUNNER_TEMP/dmg-mount"
+          mkdir -p "$mount" screenshots
+          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
+          app=$(find "$mount" -maxdepth 1 -type d -name '*.app' | head -1)
+          app_dest="$RUNNER_TEMP/WONDERX-V1.app"
+          cp -R "$app" "$app_dest"
+          hdiutil detach "$mount"
+          defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
+          open "$app_dest"
+          sleep 20
+          screencapture -x "screenshots/macos-${{ matrix.arch }}-main.png"
+          pkill -f "WONDERX" || true
+
+      - name: Upload screenshots
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
+          path: screenshots/*
+          retention-days: 7
