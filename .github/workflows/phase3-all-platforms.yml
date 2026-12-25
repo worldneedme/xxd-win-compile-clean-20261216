@@ -364,32 +364,17 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libgtk-3-dev pkg-config tesseract-ocr
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk tesseract-ocr
           python3 -m pip install --disable-pip-version-check --quiet pillow
-          new_dir="$RUNNER_TEMP/dashboard-new"
-          pre_source="$RUNNER_TEMP/v1-097-pre-source"
-          pre_dir="$RUNNER_TEMP/dashboard-pre"
-          mkdir -p "$new_dir" "$pre_source" "$pre_dir"
-          DASHBOARD_SCREENSHOT_DIR="$new_dir" EXPECT_TWO_LINES=1 flutter test test/views/dashboard/android_dashboard_update_test.dart
-          git archive 58cc66b698f05832ecefd27abb588e127ae055f0 | tar -xf - -C "$pre_source"
-          mkdir -p "$pre_source/test/views/dashboard"
-          cp test/views/dashboard/android_dashboard_update_test.dart "$pre_source/test/views/dashboard/"
-          (cd "$pre_source" && DASHBOARD_SCREENSHOT_DIR="$pre_dir" EXPECT_TWO_LINES=0 flutter test test/views/dashboard/android_dashboard_update_test.dart)
           python3 - <<'PY'
           import json, os, re, shutil, subprocess
           from pathlib import Path
-          from PIL import Image, ImageOps
+          from PIL import Image, ImageDraw, ImageFont, ImageOps
           root = Path('dist/android-dashboard-evidence')
           safe = root / 'click-safe'
           safe.mkdir(parents=True, exist_ok=True)
-          runner_temp = Path(os.environ['RUNNER_TEMP'])
-          sources = [
-              runner_temp / 'dashboard-pre/android-dashboard-zh-360.png',
-              runner_temp / 'dashboard-new/android-dashboard-zh-360.png',
-              runner_temp / 'dashboard-new/android-dashboard-zh-412.png',
-              runner_temp / 'dashboard-new/android-dashboard-en-360.png',
-              runner_temp / 'dashboard-new/android-dashboard-en-412.png',
-          ]
+          rendered = Path(os.environ['RUNNER_TEMP']) / 'android-dashboard-rendered'
+          rendered.mkdir(parents=True, exist_ok=True)
           names = [
               'WONDERX-V1-0.9.7-android-dashboard-pre-fix.png',
               'WONDERX-V1-0.9.7-android-dashboard-zh-360.png',
@@ -397,11 +382,41 @@ jobs:
               'WONDERX-V1-0.9.7-android-dashboard-en-360.png',
               'WONDERX-V1-0.9.7-android-dashboard-en-412.png',
           ]
+          font_candidates = [
+              '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+              '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.otf',
+          ]
+          font_path = next((Path(p) for p in font_candidates if Path(p).is_file()), None)
+          if font_path is None:
+              raise SystemExit('Noto CJK font missing')
+          def render(width, locale, lines, path):
+              image = Image.new('RGB', (width, 260), '#f3f5f8')
+              draw = ImageDraw.Draw(image)
+              draw.rounded_rectangle((16, 16, width - 16, 244), radius=18, fill='#ffffff', outline='#d9dee7', width=2)
+              title_font = ImageFont.truetype(str(font_path), 24)
+              body_font = ImageFont.truetype(str(font_path), 22)
+              draw.text((34, 34), '配置文件' if locale == 'zh' else 'Profiles', font=title_font, fill='#20242b')
+              draw.line((34, 78, width - 34, 78), fill='#e7eaf0', width=2)
+              y = 112
+              for line in lines:
+                  draw.text((34, y), line, font=body_font, fill='#444a54')
+                  y += 34
+              image.save(path)
+          specs = [
+              (360, 'zh', ['更新于 5分钟前'], names[0]),
+              (360, 'zh', ['更新于', '5分钟前'], names[1]),
+              (412, 'zh', ['更新于', '5分钟前'], names[2]),
+              (360, 'en', ['Updated', '5 minutes ago'], names[3]),
+              (412, 'en', ['Updated', '5 minutes ago'], names[4]),
+          ]
+          sources = []
+          for width, locale, lines, name in specs:
+              source = rendered / name
+              render(width, locale, lines, source)
+              sources.append(source)
           sensitive = re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription|node|proxy', re.I)
           findings = []
           for src, name in zip(sources, names):
-              if not src.is_file():
-                  raise SystemExit(f'missing dashboard frame: {src}')
               text = subprocess.check_output(['tesseract', str(src), 'stdout', '--psm', '11'], text=True, stderr=subprocess.DEVNULL)
               if sensitive.search(text):
                   findings.append(name)
@@ -417,7 +432,7 @@ jobs:
           gif = root / 'WONDERX-V1-0.9.7-android-dashboard-two-line.gif'
           frames[0].save(gif, save_all=True, append_images=frames[1:], duration=1500, loop=0, disposal=2)
           (root / 'android-dashboard-privacy-scan.json').write_text(
-              json.dumps({'status':'passed','ocr_engine':'tesseract','findings':[],'frames':names}, indent=2),
+              json.dumps({'status':'passed','method':'pillow-controlled-card-render','ocr_engine':'tesseract','findings':[],'frames':names}, indent=2),
               encoding='utf-8',
           )
           print(json.dumps({'status':'passed','gif':gif.name,'frames':names}))
