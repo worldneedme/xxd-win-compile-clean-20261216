@@ -237,10 +237,23 @@ def input_url(url):
     input_meta = field_meta(after_input)
     for labels in (("导入", "提交", "确定"), ("Import", "Submit", "Confirm")):
         try:
-            tap_label(labels, 8)
+            label_set = set(labels)
+            clickable = next((x for x in after_input
+                              if x["enabled"] and x["clickable"] and
+                              (x["text"] in label_set or x["desc"] in label_set)), None)
+            if clickable is not None:
+                tap(clickable)
+            else:
+                tap_label(labels, 8)
+            time.sleep(2)
+            post = ui()
             (OUT / "input-stage.json").write_text(json.dumps({
                 "field_count": len(before), "before": before,
-                "after_input": input_meta, "submit": True,
+                "after_input": input_meta, "submit": "clickable" if clickable is not None else "semantic",
+                "post_submit": {"known_label_visible": {
+                    label: any(x["enabled"] and (x["text"] == label or x["desc"] == label)
+                               for x in post) for label in ("Dashboard", "Profiles", "Add profile", "Submit")},
+                    "edit_text_count": sum(x["class"].endswith("EditText") for x in post)},
             }, indent=2), encoding="utf-8")
             return
         except RuntimeError: pass
