@@ -1,0 +1,72 @@
+name: Android arm64 package static verification
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run:
+        required: true
+        default: '51805548855'
+        type: string
+      expected_cert_sha256:
+        required: true
+        default: '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_RUN: ${{ inputs.source_run }}
+      EXPECTED_CERT: ${{ inputs.expected_cert_sha256 }}
+    steps:
+      - name: Download Android arm64 package artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p package
+          gh run download "$SOURCE_RUN" \
+            --repo worldneedme/xxd-win-compile-clean-20261216 \
+            --name phase3-package-android-arm64-v8a \
+            --dir package
+          apk=$(find package -type f -name '*.apk' -print -quit)
+          test -n "$apk"
+          printf 'APK_PATH=%s\n' "$apk" >> "$GITHUB_ENV"
+
+      - name: Verify certificate and actual APK ABI set
+        shell: bash
+        run: |
+          set -euo pipefail
+          apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner -print -quit)
+          test -x "$apksigner"
+          "$apksigner" verify --verbose --print-certs "$APK_PATH" > cert-output.txt
+          cert=$(awk -F': ' '/Signer #1 certificate SHA-256 digest:/ {print tolower($2); exit}' cert-output.txt)
+          test "$cert" = "${EXPECTED_CERT,,}"
+          unzip -Z1 "$APK_PATH" | awk -F/ '$1 == "lib" && NF >= 3 {print $2}' | sort -u > abi-list.txt
+          test "$(wc -l < abi-list.txt)" -eq 1
+          test "$(cat abi-list.txt)" = 'arm64-v8a'
+          sha256sum "$APK_PATH" | tee APK-SHA256.txt
+          {
+            echo "source_run=$SOURCE_RUN"
+            echo "apk=$(basename "$APK_PATH")"
+            echo "certificate_sha256=$cert"
+            echo 'abi=arm64-v8a'
+            echo 'abi_gate=passed'
+            echo 'certificate_gate=passed'
+          } > android-arm64-static-verification.txt
+          rm -f cert-output.txt
+
+      - name: Upload static verification only
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-static-verification-${{ github.run_id }}
+          path: |
+            APK-SHA256.txt
+            abi-list.txt
+            android-arm64-static-verification.txt
+          retention-days: 14
