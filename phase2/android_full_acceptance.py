@@ -226,8 +226,9 @@ def import_profile(url):
     while time.time() < end:
         rows = ui()
         # The app-owned profile card/name is the observable release-build
-        # database-row result; do not accept the import dialog or nav labels.
-        if any(x["enabled"] and x["text"].strip() and
+        # database-row result; require a clickable row so arbitrary Dashboard
+        # or Filters text can never satisfy the import gate.
+        if any(x["enabled"] and x["clickable"] and x["text"].strip() and
                x["text"].strip() not in excluded and
                (CHINESE.search(x["text"]) or x["text"].strip() not in {"Add", "Start", "Stop"})
                for x in rows):
@@ -250,7 +251,8 @@ def import_profile(url):
     end = time.time() + 45
     while time.time() < end:
         rows = ui()
-        if any(CHINESE.search(x["text"]) and x["text"] not in {"配置文件", "添加配置"}
+        if any(x["enabled"] and x["clickable"] and CHINESE.search(x["text"])
+               and x["text"] not in {"配置文件", "添加配置", "配置", "代理", "仪表盘", "首页"}
                for x in rows):
             return
         time.sleep(1)
