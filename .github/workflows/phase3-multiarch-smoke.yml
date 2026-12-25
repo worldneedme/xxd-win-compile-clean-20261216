@@ -227,6 +227,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Provision hosted Android SDK tools
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools emulator'
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
