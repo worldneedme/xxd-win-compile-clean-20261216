@@ -251,12 +251,15 @@ def input_url(url):
                 tap_label(labels, 8)
             time.sleep(2)
             post = ui()
+            post_labels = ("Dashboard", "Profiles", "Add profile", "Submit", "Error", "Invalid",
+                           "Required", "Failed", "Retry", "Cancel", "OK", "错误", "无效",
+                           "必填", "失败", "重试", "取消", "确定")
             (OUT / "input-stage.json").write_text(json.dumps({
                 "field_count": len(before), "before": before,
                 "after_input": input_meta, "submit": "clickable" if clickable is not None else "semantic",
                 "post_submit": {"known_label_visible": {
                     label: any(x["enabled"] and (x["text"] == label or x["desc"] == label)
-                               for x in post) for label in ("Dashboard", "Profiles", "Add profile", "Submit")},
+                               for x in post) for label in post_labels},
                     "edit_text_count": sum(x["class"].endswith("EditText") for x in post)},
             }, indent=2), encoding="utf-8")
             return
