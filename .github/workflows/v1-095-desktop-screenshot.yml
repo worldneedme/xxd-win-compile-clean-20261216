@@ -88,16 +88,33 @@ jobs:
             (Join-Path $env:ProgramFiles 'fl_clash\WONDERX-V1.exe')
           )
           $exe = $exeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $exe) {
+            $exe = Get-ChildItem -LiteralPath $installRoot -Filter 'WONDERX-V1.exe' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName -First 1
+          }
           if (-not $exe) { throw 'Installed WONDERX-V1.exe not found' }
           $workingDirectory = Split-Path -Parent $exe
           $proc = Start-Process -FilePath $exe -WorkingDirectory $workingDirectory -PassThru
           Start-Sleep -Seconds 20
+          Add-Type @"
+          using System;
+          using System.Runtime.InteropServices;
+          public static class WonderxWindow {
+            [StructLayout(LayoutKind.Sequential)] public struct RECT { public int Left, Top, Right, Bottom; }
+            [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr hWnd, out RECT rect);
+          }
+          "@
+          $proc.Refresh()
+          if ($proc.MainWindowHandle -eq 0) { throw 'WONDERX-V1 window handle missing' }
+          $rect = New-Object WonderxWindow+RECT
+          if (-not [WonderxWindow]::GetWindowRect($proc.MainWindowHandle, [ref]$rect)) { throw 'WONDERX-V1 window bounds unavailable' }
+          $width = $rect.Right - $rect.Left
+          $height = $rect.Bottom - $rect.Top
+          if ($width -lt 200 -or $height -lt 200) { throw 'WONDERX-V1 window bounds invalid' }
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
-          $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-          $bmp = New-Object System.Drawing.Bitmap $bounds.Width, $bounds.Height
+          $bmp = New-Object System.Drawing.Bitmap $width, $height
           $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-          $graphics.CopyFromScreen($bounds.Location, [System.Drawing.Point]::Empty, $bounds.Size)
+          $graphics.CopyFromScreen($rect.Left, $rect.Top, 0, 0, $bmp.Size)
           New-Item -ItemType Directory -Path 'screenshots' -Force | Out-Null
           $bmp.Save("screenshots/windows-${{ matrix.arch }}-main.png", [System.Drawing.Imaging.ImageFormat]::Png)
           $graphics.Dispose()
@@ -120,7 +137,18 @@ jobs:
           defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
           open "$app_dest"
           sleep 20
-          screencapture -x "screenshots/macos-${{ matrix.arch }}-main.png"
+          bounds=$(osascript <<'OSA'
+          tell application "System Events"
+            set p to first application process whose frontmost is true
+            set {px, py} to position of window 1 of p
+            set {pw, ph} to size of window 1 of p
+            return (px as text) & "," & (py as text) & "," & (pw as text) & "," & (ph as text)
+          end tell
+          OSA
+          )
+          test "$(awk -F, 'NF==4 {print $0}' <<<"$bounds")" = "$bounds"
+          IFS=, read -r x y w h <<<"$bounds"
+          screencapture -x -R "$x,$y,$w,$h" "screenshots/macos-${{ matrix.arch }}-main.png"
           pkill -f "WONDERX" || true
 
       - name: Redact screenshots and write fail-closed privacy evidence
