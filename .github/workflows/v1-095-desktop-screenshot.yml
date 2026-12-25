@@ -145,19 +145,15 @@ jobs:
           defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
           open "$app_dest"
           sleep 20
-          app_pid=$(pgrep -n -x 'WONDERX-V1' || pgrep -n -f "$app_dest/Contents/MacOS" || pgrep -n -f 'WONDERX' || true)
-          test -n "$app_pid"
-          WONDERX_PID="$app_pid" osascript <<'OSA'
-          set targetPid to (system attribute "WONDERX_PID") as integer
+          osascript <<'OSA'
           tell application "System Events"
-            set p to first application process whose unix id is targetPid
+            set p to first application process whose name contains "WONDERX"
             set frontmost of p to true
           end tell
           OSA
           bounds=$(osascript <<'OSA'
-          set targetPid to (system attribute "WONDERX_PID") as integer
           tell application "System Events"
-            set p to first application process whose unix id is targetPid
+            set p to first application process whose name contains "WONDERX"
             set {px, py} to position of window 1 of p
             set {pw, ph} to size of window 1 of p
             return (px as text) & "," & (py as text) & "," & (pw as text) & "," & (ph as text)
