@@ -177,10 +177,10 @@ jobs:
           hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           export APP_BUNDLE="$RUNNER_TEMP/wonderx-smoke.app" FLCLASH_ACCEPT_DISCLAIMER=1
           python3 phase2/macos_smoke.py --app "$APP_BUNDLE" --out evidence/macos-functional --arch "$WONDERX_ARCH"
-          open -n "$APP_BUNDLE"; sleep 12
+          open "$APP_BUNDLE"; sleep 12
           mkdir -p evidence/raw
           python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence/raw
-          open -n "$APP_BUNDLE"; sleep 12
+          open "$APP_BUNDLE"; sleep 12
           python3 - "$APP_BUNDLE" "$WONDERX_ARCH" "$dmg_sha" "$source_sha" <<'PY'
           import json, re, subprocess, sys, time
           from pathlib import Path
@@ -219,6 +219,19 @@ jobs:
           (root/'screenshot-privacy-scan.json').write_text(json.dumps(privacy,indent=2),encoding='utf-8'); subprocess.run(['rm','-rf',str(raw)],check=True)
           if privacy['status']!='passed': raise SystemExit('macOS click-safe privacy scan failed')
           PY
+      - name: Remove raw GUI evidence fail-closed
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d evidence || exit 0
+          find evidence -type f -path '*/raw/*.png' -delete
+          unsafe=$(find evidence -type f -name '*.png' ! -path '*/click-safe/*' -print)
+          if [[ -n "$unsafe" ]]; then
+            find evidence -type f -name '*.png' -delete
+            echo "$unsafe" >&2
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

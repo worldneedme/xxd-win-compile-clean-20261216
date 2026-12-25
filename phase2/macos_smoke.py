@@ -45,6 +45,38 @@ def exact_pids(executable):
     return sorted(set(pids))
 
 
+def exact_process_paths(executable):
+    """Return only exact bundle executable paths; never retain GUI output."""
+    target = os.path.realpath(executable)
+    rc, output = command(["ps", "-axo", "pid=,comm="], 15)
+    if rc != 0:
+        return []
+    paths = []
+    for raw in output.decode("utf-8", "replace").splitlines():
+        fields = raw.strip().split(None, 1)
+        if len(fields) == 2 and os.path.realpath(fields[1].strip()) == target:
+            paths.append(target)
+    return sorted(set(paths))
+
+
+def diagnostic_report_names(baseline):
+    """Return new DiagnosticReports filenames only, never report contents."""
+    reports = Path.home() / "Library" / "Logs" / "DiagnosticReports"
+    if not reports.is_dir():
+        return []
+    current = {item.name for item in reports.iterdir() if item.is_file()}
+    return sorted(current - set(baseline))
+
+
+def wait_for_exit(executable, timeout=20):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not exact_pids(executable):
+            return True
+        time.sleep(1)
+    return not exact_pids(executable)
+
+
 def stop_exact(executable, candidates=None):
     """Signal only verified exact-path PIDs and wait for them to exit."""
     pids = exact_pids(executable) if candidates is None else [
@@ -133,10 +165,23 @@ def main():
         result["codesign_returncode"] = rc
         if rc != 0:
             raise StageFailure("codesign")
+        reports_dir = Path.home() / "Library" / "Logs" / "DiagnosticReports"
+        baseline_reports = ({item.name for item in reports_dir.iterdir()
+                             if item.is_file()} if reports_dir.is_dir() else set())
         for round_number in (1, 2, 3):
             stage = "launch"
-            stop_exact(executable)
-            rc, _ = command(["open", "-n", app], 30)
+            if round_number == 2:
+                result["round1_exited"] = wait_for_exit(executable, 20)
+                if not result["round1_exited"]:
+                    raise StageFailure("round1_process_exit")
+                result["leftover_before_reopen"] = exact_process_paths(executable)
+                stop_exact(executable)
+                result["leftover_after_cleanup"] = exact_process_paths(executable)
+                if result["leftover_after_cleanup"]:
+                    raise StageFailure("leftover_process_cleanup")
+            else:
+                stop_exact(executable)
+            rc, _ = command(["open", app], 30)
             result[f"round{round_number}_open_returncode"] = rc
             if rc != 0:
                 raise StageFailure(stage)
@@ -154,7 +199,22 @@ def main():
             if not pids:
                 raise StageFailure(stage)
             pid = pids[0]
-            time.sleep(8)
+            if round_number == 2:
+                snapshots = []
+                started = time.monotonic()
+                for seconds in (5, 15, 30, 45):
+                    remaining = seconds - (time.monotonic() - started)
+                    if remaining > 0:
+                        time.sleep(remaining)
+                    snapshots.append({"seconds": seconds,
+                                      "process_paths": exact_process_paths(executable),
+                                      "pid_alive": pid in exact_pids(executable)})
+                result["reopen_process_snapshots"] = snapshots
+                result["new_diagnostic_reports"] = diagnostic_report_names(baseline_reports)
+                if not all(row["pid_alive"] for row in snapshots):
+                    raise StageFailure("reopen_process_lifetime")
+            else:
+                time.sleep(8)
             if pid not in exact_pids(executable):
                 raise StageFailure("process_lifetime")
             stage = "capture"
