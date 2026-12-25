@@ -2,9 +2,14 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 import json
 import re
+import shutil
 import subprocess
 
-TESSERACT_PATH = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+TESSERACT_PATH = (
+    Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
+    if __import__("os").name == "nt"
+    else Path(shutil.which("tesseract") or "/usr/bin/tesseract")
+)
 
 ROOT = Path("evidence")
 OUT = ROOT / "click-safe"

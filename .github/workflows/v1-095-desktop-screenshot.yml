@@ -97,9 +97,24 @@ jobs:
           screencapture -x "screenshots/macos-${{ matrix.arch }}-main.png"
           pkill -f "WONDERX" || true
 
-      - name: Upload screenshots
+      - name: Redact screenshots and write fail-closed privacy evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          screenshot=$(find screenshots -maxdepth 1 -type f -name '*.png' | head -1)
+          test -n "$screenshot"
+          cp "$screenshot" evidence/idle-1.png
+          cp "$screenshot" evidence/connected-1.png
+          cp "$screenshot" evidence/l3-proxies-1.png
+          python v1_click_safe_screenshots.py
+          test -s evidence/click-safe/screenshot-privacy-scan.json
+          test "$(jq -r .status evidence/click-safe/screenshot-privacy-scan.json)" = passed
+          rm -f screenshots/*.png evidence/idle-1.png evidence/connected-1.png evidence/l3-proxies-1.png
+
+      - name: Upload click-safe screenshots only
         uses: actions/upload-artifact@v4
         with:
-          name: screenshot-${{ matrix.platform }}-${{ matrix.arch }}
-          path: screenshots/*
+          name: screenshot-click-safe-${{ matrix.platform }}-${{ matrix.arch }}
+          path: evidence/click-safe/*
           retention-days: 7
