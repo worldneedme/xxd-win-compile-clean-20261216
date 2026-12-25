@@ -44,6 +44,15 @@ jobs:
           run-id: ${{ inputs.previous_run }}
           name: phase3-concord-windows-arm64
           path: previous
+      - name: Derive ARM64 UA sidecar from checked-out release source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $text = Get-Content pubspec.yaml -Raw
+          if ($text -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]{8})[0-9]*\s*$') { throw 'release version/build date missing' }
+          $ua = "WONDERX-V1/$($Matches[1]) ($($Matches[2]); windows) flclash-x nowhere/1"
+          Set-Content -Path build/APP-UA.txt -Value $ua -NoNewline -Encoding utf8
+          "APP_UA_SHAPE=$($ua -replace '[0-9]{8}', '<date>')" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Install previous and current ARM64 packages
         shell: pwsh
         run: |
