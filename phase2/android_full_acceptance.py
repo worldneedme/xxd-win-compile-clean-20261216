@@ -276,7 +276,7 @@ def import_profile(url):
     # This hosted Flutter layout exposes the bottom navigation and the empty
     # profile flow as icon-only native buttons.  Reuse the repository's
     # measured Android handoff coordinates rather than guessing or sweeping:
-    # Profiles (540,2260), Add profile (540,1378), Link (540,820).
+    # Profiles (540,2260), Add profile (540,1378), Link (498,1378).
     # The scheme attempt can leave QuickActionActivity/deep-link handling in
     # front even when it did not create a profile. Reassert MainActivity before
     # using the app-owned measured flow; otherwise every tap lands on the wrong
@@ -287,7 +287,7 @@ def import_profile(url):
     time.sleep(2)
     tap_measured_android(540, 2260, "profiles")
     tap_measured_android(540, 1378, "add-profile")
-    tap_measured_android(540, 820, "link")
+    tap_measured_android(498, 1378, "link")
     input_url(url)
     end = time.time() + 45
     while time.time() < end:
