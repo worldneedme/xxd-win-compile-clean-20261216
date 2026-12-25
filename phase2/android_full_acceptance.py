@@ -389,6 +389,20 @@ def power(on):
     if not on and row["text"] in {"启动", "Start", "未运行"}: return row
     tap(row); time.sleep(8 if on else 5); return power_row()
 
+
+def wait_power_running(timeout=30):
+    """Require the fixed Dashboard power control to confirm the click."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        row = power_row()
+        if row["text"] in {"停止", "Stop", "运行中"} or row["desc"] in {"停止", "Stop"}:
+            return {"text": row["text"], "desc": row["desc"]}
+        time.sleep(1)
+    (OUT / "power-state-failure.json").write_text(
+        json.dumps({"stage": "power_state", "expected": ["Stop", "停止", "运行中"],
+                    "observed": "start_or_unknown"}, indent=2), encoding="utf-8")
+    raise RuntimeError("Dashboard power state did not become running")
+
 def dark_check(path, dark):
     im = Image.open(path).convert("RGB"); pix = list(im.crop((0,0,min(160,im.width),min(160,im.height))).getdata())
     lum = sum((r*299+g*587+b*114)//1000 for r,g,b in pix)//len(pix)
@@ -458,11 +472,11 @@ def main():
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
         idle=out/f"{prefix}-idle.png"; screenshot(idle); dark_check(idle,dark)
-        running=power(True); time.sleep(2); ready_port=wait_for_proxy_listener(); country=proxy_country(ready_port); codes=flag_codes()
+        running=power(True); power_state=wait_power_running(); time.sleep(2); ready_port=wait_for_proxy_listener(); country=proxy_country(ready_port); codes=flag_codes()
         if country not in codes: raise RuntimeError("official CountryFlag ISO label did not match exit country")
         runshot=out/f"{prefix}-running.png"; screenshot(runshot); dark_check(runshot,dark)
         power(False)
-        results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
+        results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"power_state":power_state,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
     (out/"acceptance.json").write_text(json.dumps({"status":"passed","platform":"android/x86_64","source_run":os.environ.get("SOURCE_RUN"),"rounds":results},ensure_ascii=False,indent=2))
 
 if __name__ == "__main__": main()
