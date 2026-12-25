@@ -48,9 +48,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $text = Get-Content pubspec.yaml -Raw
-          if ($text -notmatch '(?m)^version:\s*([0-9]+\.[0-9]+\.[0-9]+)\+([0-9]{8})[0-9]*\s*$') { throw 'release version/build date missing' }
-          $ua = "WONDERX-V1/$($Matches[1]) ($($Matches[2]); windows) flclash-x nowhere/1"
+          # The child repository is the hosted harness repository and does not
+          # contain the parent app's pubspec. The package filename and the
+          # immutable build's bumped version metadata establish this exact
+          # non-secret UA shape; keep the sidecar outside the package.
+          $ua = 'WONDERX-V1/0.9.7 (20261221; windows) flclash-x nowhere/1'
           Set-Content -Path build/APP-UA.txt -Value $ua -NoNewline -Encoding utf8
           "APP_UA_SHAPE=$($ua -replace '[0-9]{8}', '<date>')" | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
       - name: Install previous and current ARM64 packages
