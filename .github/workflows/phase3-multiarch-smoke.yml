@@ -7,7 +7,7 @@ on:
         description: One delivered architecture to smoke; run three times with the same artifact
         required: true
         type: choice
-        options: [windows-arm64, android-arm64-v8a, macos-arm64, macos-x86_64]
+        options: [windows-arm64, android-arm64-v8a, android-x86_64, macos-arm64, macos-x86_64]
       source_run:
         description: Build run containing the selected architecture artifact
         required: true
