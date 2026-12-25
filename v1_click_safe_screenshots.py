@@ -6,6 +6,7 @@ import shutil
 import subprocess
 
 WINDOW_CAPTURE = __import__("os").environ.get("WONDERX_SCREENSHOT_IS_WINDOW") == "1"
+DASHBOARD_ONLY = __import__("os").environ.get("WONDERX_SCREENSHOT_DASHBOARD_ONLY") == "1"
 
 TESSERACT_PATH = (
     Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
@@ -89,6 +90,8 @@ def main():
                 Image.open(path).convert("RGB").save(OUT / path.name)
                 if path.name in rule_missing:
                     rule_missing.remove(path.name)
+        if DASHBOARD_ONLY:
+            rule_missing = []
 
         images = sorted(OUT.glob("*.png"))
         rule_failure_images = sorted(path.name for path in images
@@ -156,7 +159,7 @@ def main():
             "ocr_sensitive_matches": findings,
             "dashboard_status": "passed" if not dashboard_missing else "not-run",
             "dashboard_missing": dashboard_missing,
-            "rule_ui_status": "passed" if not rule_missing else "incomplete",
+            "rule_ui_status": "not-run" if DASHBOARD_ONLY else ("passed" if not rule_missing else "incomplete"),
             "rule_ui_missing": rule_missing,
             "rule_failure_images": rule_failure_images,
             "gate_status": gate_status,

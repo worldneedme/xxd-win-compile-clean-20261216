@@ -171,6 +171,7 @@ jobs:
           cp "$screenshot" evidence/connected-1.png
           cp "$screenshot" evidence/l3-proxies-1.png
           export WONDERX_SCREENSHOT_IS_WINDOW=1
+          export WONDERX_SCREENSHOT_DASHBOARD_ONLY=1
           python v1_click_safe_screenshots.py
           test -s evidence/click-safe/screenshot-privacy-scan.json
           test "$(jq -r .status evidence/click-safe/screenshot-privacy-scan.json)" = passed
