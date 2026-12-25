@@ -427,6 +427,21 @@ def wait_power_running(timeout=30):
                     "app_logcat": logcat_meta(application_pids())}, indent=2), encoding="utf-8")
     raise RuntimeError("Dashboard power state did not become running")
 
+
+def write_dashboard_state(tag):
+    rows = ui()
+    power_labels = {"启动", "停止", "Start", "Stop", "运行中", "未运行"}
+    visible_power = [
+        {"text": x["text"], "desc": x["desc"], "clickable": x["clickable"], "enabled": x["enabled"]}
+        for x in rows if x["text"] in power_labels or x["desc"] in power_labels
+    ]
+    (OUT / f"dashboard-state-{tag}.json").write_text(json.dumps({
+        "dashboard_label_visible": any(x["text"] in {"仪表盘", "首页", "Dashboard", "Home"} or x["desc"] in {"仪表盘", "首页", "Dashboard", "Home"} for x in rows),
+        "filters_title_visible": any(x["text"].strip().lower() in {"filters", "filter", "过滤器", "筛选"} for x in rows),
+        "visible_power_labels": visible_power,
+        "application_pid_count": len(application_pids()),
+    }, indent=2), encoding="utf-8")
+
 def dark_check(path, dark):
     im = Image.open(path).convert("RGB"); pix = list(im.crop((0,0,min(160,im.width),min(160,im.height))).getdata())
     lum = sum((r*299+g*587+b*114)//1000 for r,g,b in pix)//len(pix)
@@ -496,7 +511,7 @@ def main():
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
         idle=out/f"{prefix}-idle.png"; screenshot(idle); dark_check(idle,dark)
-        running=power(True); power_state=wait_power_running(); time.sleep(2); ready_port=wait_for_proxy_listener(); country=proxy_country(ready_port); codes=flag_codes()
+        write_dashboard_state(prefix); running=power(True); power_state=wait_power_running(); time.sleep(2); ready_port=wait_for_proxy_listener(); country=proxy_country(ready_port); codes=flag_codes()
         if country not in codes: raise RuntimeError("official CountryFlag ISO label did not match exit country")
         runshot=out/f"{prefix}-running.png"; screenshot(runshot); dark_check(runshot,dark)
         power(False)
