@@ -225,6 +225,8 @@ jobs:
     environment: v1-public-encrypted-build
     steps:
       - uses: actions/checkout@v4
+      - name: Provision hosted Android SDK tools
+        uses: android-actions/setup-android@v3
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
