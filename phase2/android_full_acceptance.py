@@ -258,9 +258,21 @@ def import_profile(url):
 
 
 def dashboard():
-    try: tap_label(("仪表盘", "首页", "Dashboard"), 10)
-    except RuntimeError: pass
-    time.sleep(2)
+    labels = ("仪表盘", "首页", "Dashboard", "Home")
+    for _ in range(4):
+        rows = ui()
+        if any(x["enabled"] and (x["text"] in labels or x["desc"] in labels) for x in rows):
+            try:
+                tap_label(labels, 5)
+            except RuntimeError:
+                pass
+            time.sleep(2)
+            return
+        # Close a filter/rule editor or selector before retrying the fixed
+        # Dashboard navigation. Never accept a non-dashboard page silently.
+        adb("shell", "input", "keyevent", "4", timeout=15)
+        time.sleep(1)
+    raise RuntimeError("Dashboard page was not reachable after bounded back navigation")
 
 def select_chinese(which):
     try:
