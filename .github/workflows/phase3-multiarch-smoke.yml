@@ -398,6 +398,8 @@ jobs:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
           ANDROID_AVD_HOME: ${{ runner.temp }}/avd
           EVIDENCE_DIR: evidence
+          AVD_DEVICE: pixel_6
+          AVD_API: '35'
         shell: bash
         run: |
           set -euo pipefail

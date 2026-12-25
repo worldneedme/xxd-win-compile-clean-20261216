@@ -54,6 +54,49 @@ def application_pids():
     values = r.stdout.decode("ascii", "replace").split()
     return [x for x in values if x.isdigit()] if r.returncode == 0 else []
 
+def verify_android_layout():
+    size = adb("shell", "wm", "size", timeout=15).stdout.decode("utf-8", "replace").strip()
+    density = adb("shell", "wm", "density", timeout=15).stdout.decode("utf-8", "replace").strip()
+    api = adb("shell", "getprop", "ro.build.version.sdk", timeout=15).stdout.decode("ascii", "replace").strip()
+    model = adb("shell", "getprop", "ro.product.model", timeout=15).stdout.decode("utf-8", "replace").strip()
+    device = adb("shell", "getprop", "ro.product.device", timeout=15).stdout.decode("utf-8", "replace").strip()
+    avd = os.environ.get("AVD_DEVICE", "")
+    expected_api = os.environ.get("AVD_API", "")
+    state = {"wm_size": size, "wm_density": density, "api": api,
+             "model": model, "device": device, "avd_device": avd,
+             "expected_api": expected_api,
+             "layout_match": "1080x2400" in size and api == "35" and
+                             avd == "pixel_6" and expected_api == "35"}
+    (OUT / "android-layout.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
+    if not state["layout_match"]:
+        raise RuntimeError("Android hosted layout mismatch; fixed coordinates disabled")
+
+def profile_gate_state(rows):
+    excluded = {"Profile", "Profiles", "Add profile", "Proxy group", "Dashboard", "Home"}
+    add_visible = any(x["enabled"] and (x["text"] in {"Add profile", "添加配置", "添加订阅"} or
+                                        x["desc"] in {"Add profile", "添加配置", "添加订阅"}) for x in rows)
+    candidates = [x for x in rows if x["enabled"] and x["clickable"] and
+                  1600 <= x["b"][1] <= 2110 and x["text"].strip() and
+                  x["text"].strip() not in excluded]
+    marker_text = "|".join(sorted(x["text"].strip() for x in candidates))
+    return {"add_profile_visible": add_visible, "card_candidate_count": len(candidates),
+            "marker_hash": hashlib.sha256(marker_text.encode()).hexdigest(),
+            "marker": bool(candidates) and not add_visible}
+
+def wait_profile_import(timeout=45):
+    end = time.time() + timeout
+    last = profile_gate_state(ui())
+    while time.time() < end:
+        last = profile_gate_state(ui())
+        if last["marker"]:
+            last["status"] = "passed"
+            (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
+            return last
+        time.sleep(1)
+    last["status"] = "failed"
+    (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
+    raise RuntimeError("Android positive profile import gate failed")
+
 def installer_ok(result):
     stdout = result.stdout.decode("utf-8", "replace")
     return result.returncode == 0 and bool(re.search(r"(?im)^\s*Success\s*$", stdout))
@@ -225,7 +268,8 @@ def dismiss_startup():
 
 def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
-    if not fields: raise RuntimeError("subscription URL field unavailable")
+    fields = sorted(fields, key=lambda x: (x["b"][1], x["b"][0]))
+    if len(fields) < 2: raise RuntimeError("subscription URL field unavailable")
     def field_meta(items):
         safe_hints = {"url", "name", "profile", "user agent", "subscription",
                       "链接", "名称", "配置", "订阅链接", "代理"}
@@ -235,10 +279,24 @@ def input_url(url):
                 for x in items
                 if x["class"].endswith("EditText")]
     before = field_meta(rows)
-    tap(fields[0]); time.sleep(.2)
-    adb("shell", "input", "text", url.replace("%", "%25").replace(" ", "%s"), timeout=20)
+    url_field = fields[1]
+    tap(url_field); time.sleep(.2)
+    typed = url.replace("%", "%25").replace(" ", "%s")
+    for char in "&;|<>`$'\"\\#()!":
+        typed = typed.replace(char, "\\" + char)
+    adb("shell", "input", "text", typed, timeout=20)
     after_input = ui()
     input_meta = field_meta(after_input)
+    actual = next((x["text"] for x in after_input if x["b"] == url_field["b"]), "")
+    expected_len = len(url); field_len = len(actual)
+    hash_match = hashlib.sha256(url.encode()).hexdigest() == hashlib.sha256(actual.encode()).hexdigest()
+    if not hash_match:
+        (OUT / "input-stage.json").write_text(json.dumps({
+            "field_count": len(before), "field_tops": [x["b"][1] for x in fields],
+            "url_field_top": url_field["b"][1], "expected_len": expected_len,
+            "field_len": field_len, "sha256_match": False,
+        }, indent=2), encoding="utf-8")
+        raise RuntimeError("Android URL input hash mismatch")
     for labels in (("导入", "提交", "确定"), ("Import", "Submit", "Confirm")):
         try:
             label_set = set(labels)
@@ -262,7 +320,9 @@ def input_url(url):
                            "Required", "Failed", "Retry", "Cancel", "OK", "错误", "无效",
                            "必填", "失败", "重试", "取消", "确定")
             (OUT / "input-stage.json").write_text(json.dumps({
-                "field_count": len(before), "before": before,
+                "field_count": len(before), "before": before, "field_tops": [x["b"][1] for x in fields],
+                "url_field_top": url_field["b"][1], "expected_len": expected_len,
+                "field_len": field_len, "sha256_match": hash_match,
                 "after_input": input_meta, "submit_attempts": submit_attempts,
                 "post_submit": {"known_label_visible": {
                     label: any(x["enabled"] and (x["text"] == label or x["desc"] == label)
@@ -276,7 +336,9 @@ def input_url(url):
     # action and let the profile-row gate verify that it actually worked.
     tap_measured_android(900, 1850, "submit")
     (OUT / "input-stage.json").write_text(json.dumps({
-        "field_count": len(before), "before": before,
+        "field_count": len(before), "before": before, "field_tops": [x["b"][1] for x in fields],
+        "url_field_top": url_field["b"][1], "expected_len": expected_len,
+        "field_len": field_len, "sha256_match": hash_match,
         "after_input": input_meta, "submit": "fixed-coordinate",
     }, indent=2), encoding="utf-8")
 
@@ -298,13 +360,11 @@ def import_profile(url):
                 "Rule", "Global", "Direct", "Update", "Run time"}
     while time.time() < end:
         rows = ui()
-        # The app-owned profile card/name is the observable release-build
-        # database-row result; require a clickable row so arbitrary Dashboard
-        # or Filters text can never satisfy the import gate.
-        if any(x["enabled"] and x["clickable"] and x["text"].strip() and
-               x["text"].strip() not in excluded and
-               (CHINESE.search(x["text"]) or x["text"].strip() not in {"Add", "Start", "Stop"})
-               for x in rows):
+        # Deep-link success is accepted only by the positive Profiles-card
+        # gate; arbitrary enabled navigation text is never sufficient.
+        if profile_gate_state(rows)["marker"]:
+            state = profile_gate_state(rows); state["status"] = "passed-scheme"
+            (OUT / "profile-import-gate.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
             return
         # Some Android 35 images resolve clash:// to MainActivity but omit the
         # initial intent from the Flutter plugin until the explicit component
@@ -333,15 +393,7 @@ def import_profile(url):
     tap_measured_android(540, 1378, "add-profile")
     tap_measured_android(498, 1378, "link")
     input_url(url)
-    end = time.time() + 45
-    while time.time() < end:
-        rows = ui()
-        if any(x["enabled"] and x["clickable"] and CHINESE.search(x["text"])
-               and x["text"] not in {"配置文件", "添加配置", "配置", "代理", "仪表盘", "首页"}
-               for x in rows):
-            return
-        time.sleep(1)
-    raise RuntimeError("Android 0.9.6 fixed-link import did not create visible profile row")
+    wait_profile_import()
 
 
 def dashboard():
@@ -597,6 +649,7 @@ def main():
             raise RuntimeError("application process was not retained after launch")
     ensure_foreground()
     time.sleep(2)
+    verify_android_layout()
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
