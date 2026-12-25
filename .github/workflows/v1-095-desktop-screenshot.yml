@@ -145,9 +145,19 @@ jobs:
           defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
           open "$app_dest"
           sleep 20
-          bounds=$(osascript <<'OSA'
+          app_pid=$(pgrep -n -f "$app_dest/Contents/MacOS" || true)
+          test -n "$app_pid"
+          WONDERX_PID="$app_pid" osascript <<'OSA'
+          set targetPid to (system attribute "WONDERX_PID") as integer
           tell application "System Events"
-            set p to first application process whose frontmost is true
+            set p to first application process whose unix id is targetPid
+            set frontmost of p to true
+          end tell
+          OSA
+          bounds=$(osascript <<'OSA'
+          set targetPid to (system attribute "WONDERX_PID") as integer
+          tell application "System Events"
+            set p to first application process whose unix id is targetPid
             set {px, py} to position of window 1 of p
             set {pw, ph} to size of window 1 of p
             return (px as text) & "," & (py as text) & "," & (pw as text) & "," & (ph as text)
@@ -190,7 +200,7 @@ jobs:
           images = sorted(safe.glob('*.png'))
           if not images:
               raise SystemExit('no click-safe screenshots for upper-right OCR')
-          tesseract = Path(shutil.which('tesseract') or '')
+          tesseract = Path(r'C:\Program Files\Tesseract-OCR\tesseract.exe' if __import__('os').name == 'nt' else (shutil.which('tesseract') or ''))
           if not tesseract.is_file():
               raise SystemExit('tesseract missing for upper-right OCR')
           forbidden = re.compile(r'\b(?:PRE|DEV|DEBUG)\b', re.I)
