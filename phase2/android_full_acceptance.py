@@ -301,7 +301,28 @@ def select_chinese(which):
     return {"candidate_count": 2, "selected_index": which,
             "selection_method": "fixed_dashboard_card"}
 
-def proxy_country():
+def wait_for_proxy_listener(timeout=45):
+    """Wait for the selected V1 core to bind before country probing."""
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        for device_port in (7890, 7891, 7892, 7893, 1080):
+            adb("forward", "--remove", "tcp:17890", timeout=15)
+            adb("forward", "tcp:17890", f"tcp:{device_port}", timeout=15)
+            probe = subprocess.run(
+                ["curl", "-4", "-sS", "--connect-timeout", "3", "--max-time", "5",
+                 "--proxy", "http://127.0.0.1:17890", "--noproxy", "",
+                 "-o", "/dev/null", "-w", "%{http_code}",
+                 "http://www.gstatic.com/generate_204"],
+                capture_output=True, timeout=8,
+            )
+            code = probe.stdout.decode("ascii", "replace").strip()
+            if probe.returncode == 0 and code in {"200", "204"}:
+                return device_port
+        time.sleep(2)
+    raise RuntimeError("proxy listener did not become ready")
+
+
+def proxy_country(preferred_port=None):
     # Keep the probe on the app's local mixed-port, but tolerate Android
     # toybox/curl differences and IPv6-first failures.  Record only redacted
     # transport metadata; the country still must come from the proxied body.
@@ -315,7 +336,9 @@ def proxy_country():
     # Hosted Android API-35 images do not ship curl (adb shell returned 127).
     # Forward the app's actual device-local mixed port and use the runner's
     # curl; traffic still traverses the running V1 proxy, never a direct probe.
-    for device_port in (7890, 7891, 7892, 7893, 1080):
+    ports = [preferred_port] if preferred_port else []
+    ports += [p for p in (7890, 7891, 7892, 7893, 1080) if p not in ports]
+    for device_port in ports:
         adb("forward", "--remove", "tcp:17890", timeout=15)
         adb("forward", "tcp:17890", f"tcp:{device_port}", timeout=15)
         for target, country_probe in probes:
@@ -435,11 +458,11 @@ def main():
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
         idle=out/f"{prefix}-idle.png"; screenshot(idle); dark_check(idle,dark)
-        running=power(True); time.sleep(2); country=proxy_country(); codes=flag_codes()
+        running=power(True); time.sleep(2); ready_port=wait_for_proxy_listener(); country=proxy_country(ready_port); codes=flag_codes()
         if country not in codes: raise RuntimeError("official CountryFlag ISO label did not match exit country")
         runshot=out/f"{prefix}-running.png"; screenshot(runshot); dark_check(runshot,dark)
         power(False)
-        results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
+        results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
     (out/"acceptance.json").write_text(json.dumps({"status":"passed","platform":"android/x86_64","source_run":os.environ.get("SOURCE_RUN"),"rounds":results},ensure_ascii=False,indent=2))
 
 if __name__ == "__main__": main()
