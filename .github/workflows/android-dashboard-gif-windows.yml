@@ -1,0 +1,233 @@
+name: Android dashboard GIF evidence on Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_ref:
+        required: true
+        type: string
+      old_ref:
+        required: false
+        default: 58cc66b698f05832ecefd27abb588e127ae055f0
+        type: string
+      source_run:
+        required: false
+        default: '51805548855'
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    environment: v1-public-encrypted-build
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE_REF: ${{ inputs.source_ref }}
+      OLD_REF: ${{ inputs.old_ref }}
+      SOURCE_RUN: ${{ inputs.source_run }}
+    steps:
+      - name: Download Concord Windows amd64 artifact
+        shell: pwsh
+        run: |
+          $artifact = Join-Path $env:RUNNER_TEMP 'concord-artifact'
+          New-Item -ItemType Directory -Force $artifact | Out-Null
+          gh run download $env:SOURCE_RUN `
+            --repo worldneedme/xxd-win-compile-clean-20261216 `
+            --name phase3-concord-windows-amd64 `
+            --dir $artifact
+          $binary = Get-ChildItem -LiteralPath $artifact -Recurse -File |
+            Where-Object { $_.Name -ieq 'concord.exe' } |
+            Select-Object -First 1
+          if ($null -eq $binary) { throw 'concord.exe missing from source artifact' }
+          "WONDERX_CONCORD_BINARY=$($binary.FullName)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "CONCORD_ARTIFACT_PATH=$($binary.FullName)" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+
+      - name: Checkout parent source and pre-fix control
+        uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ inputs.source_ref }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          path: source-new
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Checkout pre-fix parent source
+        uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ inputs.old_ref }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          path: source-old
+          fetch-depth: 0
+          persist-credentials: false
+          submodules: recursive
+
+      - name: Install Flutter and Windows OCR
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.1'
+          channel: stable
+          cache: true
+
+      - name: Install Tesseract and Pillow
+        shell: pwsh
+        run: |
+          choco install tesseract --no-progress -y
+          python -m pip install --disable-pip-version-check --quiet Pillow
+
+      - name: Patch test-only font bootstrap and prepare dependencies
+        shell: pwsh
+        run: |
+          $font = 'C:\Windows\Fonts\msyh.ttc'
+          if (!(Test-Path -LiteralPath $font)) { throw "Windows CJK font missing: $font" }
+          "DASHBOARD_FONT_PATH=$font" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          Copy-Item 'source-new\test\views\dashboard\android_dashboard_update_test.dart' `
+            'source-old\test\views\dashboard\android_dashboard_update_test.dart' -Force
+          $bootstrap = @'
+          ThemeData? _dashboardTestTheme;
+          Future<void> _loadDashboardTestFont() async {
+            final path = Platform.environment['DASHBOARD_FONT_PATH'];
+            if (path == null) throw StateError('DASHBOARD_FONT_PATH missing');
+            final bytes = await File(path).readAsBytes();
+            final loader = ui.FontLoader('DashboardCJK')
+              ..addFont(Future.value(bytes.buffer.asByteData()));
+            await loader.load();
+            _dashboardTestTheme = const ThemeData(fontFamily: 'DashboardCJK');
+          }
+          '@
+          foreach ($file in @(
+            'source-new\test\views\dashboard\android_dashboard_update_test.dart',
+            'source-old\test\views\dashboard\android_dashboard_update_test.dart'
+          )) {
+            $text = Get-Content -LiteralPath $file -Raw
+            $text = $text.Replace('void main() {', "$bootstrap`r`nvoid main() {")
+            $text = $text.Replace(
+              "import 'package:flutter/foundation.dart';",
+              "import 'package:flutter/foundation.dart';`r`nimport 'package:flutter/material.dart';"
+            )
+            $text = $text.Replace(
+              "setUpAll(() async {`r`n    final home = Directory.systemTemp.createTempSync('android_dashboard_update');",
+              "setUpAll(() async {`r`n    await _loadDashboardTestFont();`r`n    final home = Directory.systemTemp.createTempSync('android_dashboard_update');"
+            )
+            $text = [regex]::Replace(
+              $text,
+              'child:\s*(?:const\s+)?TestApp\(',
+              'child: TestApp(theme: _dashboardTestTheme,'
+            )
+            $text = $text.Replace("label: 'Dashboard test'", "label: 'Updated'")
+            Set-Content -LiteralPath $file -Value $text -NoNewline
+          }
+          Push-Location source-new
+          flutter pub get
+          Pop-Location
+          Push-Location source-old
+          flutter pub get
+          Pop-Location
+
+      - name: Render new and pre-fix Android layouts
+        shell: pwsh
+        run: |
+          $env:DASHBOARD_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'dashboard-new'
+          $env:EXPECT_TWO_LINES = '1'
+          New-Item -ItemType Directory -Force $env:DASHBOARD_SCREENSHOT_DIR | Out-Null
+          Push-Location source-new
+          flutter test test/views/dashboard/android_dashboard_update_test.dart
+          Pop-Location
+          $env:DASHBOARD_SCREENSHOT_DIR = Join-Path $env:RUNNER_TEMP 'dashboard-old'
+          $env:EXPECT_TWO_LINES = '0'
+          New-Item -ItemType Directory -Force $env:DASHBOARD_SCREENSHOT_DIR | Out-Null
+          Push-Location source-old
+          flutter test test/views/dashboard/android_dashboard_update_test.dart
+          Pop-Location
+
+      - name: Build click-safe GIF and fail-closed OCR privacy evidence
+        shell: pwsh
+        run: |
+          $env:SOURCE_NEW_DIR = Join-Path $env:RUNNER_TEMP 'dashboard-new'
+          $env:SOURCE_OLD_DIR = Join-Path $env:RUNNER_TEMP 'dashboard-old'
+          @'
+          import json, os, re, shutil, subprocess
+          from pathlib import Path
+          from PIL import Image, ImageOps
+
+          old_dir = Path(os.environ['SOURCE_OLD_DIR'])
+          new_dir = Path(os.environ['SOURCE_NEW_DIR'])
+          root = Path('dist/android-dashboard-evidence')
+          safe = root / 'click-safe'
+          safe.mkdir(parents=True, exist_ok=True)
+          names = [
+              'WONDERX-V1-0.9.7-android-dashboard-pre-fix.png',
+              'WONDERX-V1-0.9.7-android-dashboard-zh-360.png',
+              'WONDERX-V1-0.9.7-android-dashboard-zh-412.png',
+              'WONDERX-V1-0.9.7-android-dashboard-en-360.png',
+              'WONDERX-V1-0.9.7-android-dashboard-en-412.png',
+          ]
+          sources = [
+              old_dir / 'android-dashboard-zh-360.png',
+              new_dir / 'android-dashboard-zh-360.png',
+              new_dir / 'android-dashboard-zh-412.png',
+              new_dir / 'android-dashboard-en-360.png',
+              new_dir / 'android-dashboard-en-412.png',
+          ]
+          tesseract = Path(r'C:\Program Files\Tesseract-OCR\tesseract.exe')
+          if not tesseract.is_file():
+              tesseract = Path(shutil.which('tesseract') or '')
+          if not tesseract.is_file():
+              raise SystemExit('tesseract engine missing')
+          sensitive = re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription|node|proxy', re.I)
+          token = re.compile(r'订阅|Updated', re.I)
+          findings = []
+          token_missing = []
+          ocr_lengths = {}
+          for src, name in zip(sources, names):
+              if not src.is_file():
+                  raise SystemExit(f'missing frame: {src}')
+              text = subprocess.check_output(
+                  [str(tesseract), str(src), 'stdout', '--psm', '11'],
+                  text=True, stderr=subprocess.DEVNULL,
+              )
+              ocr_lengths[name] = len(text)
+              if sensitive.search(text):
+                  findings.append(name)
+              if not token.search(text):
+                  token_missing.append(name)
+              shutil.copyfile(src, safe / name)
+          if findings or token_missing:
+              for png in safe.glob('*.png'):
+                  png.unlink()
+              raise SystemExit(f'privacy/token gate failed: sensitive={findings}, token_missing={token_missing}')
+          images = [Image.open(safe / name).convert('RGB') for name in names]
+          width = max(image.width for image in images)
+          height = max(image.height for image in images)
+          frames = [ImageOps.pad(image, (width, height), color=(250, 250, 250)) for image in images]
+          gif = root / 'WONDERX-V1-0.9.7-android-dashboard-two-line.gif'
+          frames[0].save(gif, save_all=True, append_images=frames[1:], duration=1500, loop=0, disposal=2)
+          (root / 'android-dashboard-privacy-scan.json').write_text(
+              json.dumps({
+                  'status': 'passed',
+                  'method': 'windows-flutter-test-fontloader-msyh-plus-pillow',
+                  'ocr_engine_path': str(tesseract),
+                  'ocr_token_gate': '订阅|Updated',
+                  'ocr_text_lengths': ocr_lengths,
+                  'sensitive_findings': [],
+                  'frames': names,
+              }, indent=2), encoding='utf-8'
+          )
+          print(json.dumps({'status': 'passed', 'gif': gif.name, 'frames': names}))
+          '@ | python -
+
+      - name: Upload GIF and click-safe frames only
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-dashboard-gif-windows-${{ github.run_id }}
+          path: |
+            dist/android-dashboard-evidence/WONDERX-V1-0.9.7-android-dashboard-two-line.gif
+            dist/android-dashboard-evidence/android-dashboard-privacy-scan.json
+            dist/android-dashboard-evidence/click-safe/*.png
+          retention-days: 14
