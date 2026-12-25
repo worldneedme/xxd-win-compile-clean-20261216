@@ -56,6 +56,16 @@ jobs:
             test -s "$(find ./dist -type f -name "*macos-${{ matrix.arch }}.dmg" | head -1)"
           fi
 
+      - name: Install Tesseract on Windows
+        if: matrix.platform == 'windows'
+        shell: pwsh
+        run: choco install tesseract --yes --no-progress
+
+      - name: Install Tesseract on macOS
+        if: matrix.platform == 'macos'
+        shell: bash
+        run: brew list tesseract >/dev/null 2>&1 || brew install tesseract
+
       - name: Windows launch and screenshot
         if: matrix.platform == 'windows'
         shell: pwsh
@@ -69,8 +79,14 @@ jobs:
           New-Item -ItemType Directory -Path $appSupportDirectory -Force | Out-Null
           $preferences = @{ 'config' = '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}' }
           $preferences | ConvertTo-Json -Compress | Set-Content -LiteralPath (Join-Path $appSupportDirectory 'shared_preferences.json') -NoNewline -Encoding utf8
-          $exe = Join-Path $installRoot 'WONDERX-V1.exe'
-          $proc = Start-Process -FilePath $exe -WorkingDirectory $installRoot -PassThru
+          $exeCandidates = @(
+            (Join-Path $installRoot 'WONDERX-V1.exe'),
+            (Join-Path $env:ProgramFiles 'fl_clash\WONDERX-V1.exe')
+          )
+          $exe = $exeCandidates | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $exe) { throw 'Installed WONDERX-V1.exe not found' }
+          $workingDirectory = Split-Path -Parent $exe
+          $proc = Start-Process -FilePath $exe -WorkingDirectory $workingDirectory -PassThru
           Start-Sleep -Seconds 20
           Add-Type -AssemblyName System.Windows.Forms
           Add-Type -AssemblyName System.Drawing
