@@ -166,51 +166,58 @@ jobs:
           python3 -m pip install --disable-pip-version-check --break-system-packages pyautogui pillow pytesseract
           command -v tesseract >/dev/null || brew install tesseract
           dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
+          dmg_sha=$(shasum -a 256 "$dmg" | awk '{print $1}')
+          if [[ "$WONDERX_ARCH" == 'macos-arm64' ]]; then expected_dmg_sha='612dbf0197c180c22f902b1ba53463ab7accaa334a09bb6d461c983f2922625b'; else expected_dmg_sha='29c0c06266cfc120ecb7a4c94547e6eda0b40bdc559bb290ab16fb689ac6134c'; fi
+          test "$dmg_sha" = "$expected_dmg_sha"
+          source_sha=$(sed -n 's/^source_sha=//p' build/SOURCE-PROVENANCE.txt); test "$source_sha" = '58cc66b698f05832ecefd27abb588e127ae055f0'
           mkdir -p "$RUNNER_TEMP/mounted" evidence
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
           app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
           ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"
           hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           export APP_BUNDLE="$RUNNER_TEMP/wonderx-smoke.app" FLCLASH_ACCEPT_DISCLAIMER=1
-          python3 desktop_screenshot_macos.py
-          src="screenshots/macOS-${WONDERX_ARCH}"
-          test -d "$src"
-          python3 - "$src" "$WONDERX_ARCH" <<'PY'
-          import json, re, shutil, subprocess, sys
+          python3 phase2/macos_smoke.py --app "$APP_BUNDLE" --out evidence/macos-functional --arch "$WONDERX_ARCH"
+          open -n "$APP_BUNDLE"; sleep 12
+          mkdir -p evidence/raw
+          python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence/raw
+          open -n "$APP_BUNDLE"; sleep 12
+          python3 - "$APP_BUNDLE" "$WONDERX_ARCH" "$dmg_sha" "$source_sha" <<'PY'
+          import json, re, subprocess, sys, time
           from pathlib import Path
+          import pyautogui
           from PIL import Image, ImageDraw, ImageFont
-          src = Path(sys.argv[1]); arch = sys.argv[2]
-          out = Path('evidence/click-safe'); out.mkdir(parents=True, exist_ok=True)
-          font = ImageFont.load_default()
-          names = ['light-running.png','light-idle.png','dark-idle.png','dark-running.png']
-          outputs = {
-              'light-running.png': f'WONDERX-V1-0.9.7-{arch}-running-light.png',
-              'light-idle.png': f'WONDERX-V1-0.9.7-{arch}-idle-light.png',
-              'dark-idle.png': f'WONDERX-V1-0.9.7-{arch}-idle-dark.png',
-              'dark-running.png': f'WONDERX-V1-0.9.7-{arch}-running-dark.png',
-          }
-          sensitive = re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b', re.I)
-          lengths, findings, empty = {}, [], []
+          app, arch, dmg_sha, source_sha = sys.argv[1:]
+          root=Path('evidence'); raw=root/'raw'; safe=root/'click-safe'; safe.mkdir(parents=True,exist_ok=True)
+          w,h=pyautogui.size(); pyautogui.click(int(w*.78),int(h*.48)); time.sleep(12)
+          def curl_code(url, proxy=True):
+              cmd=['curl','-sS','--max-time','25','-o','/dev/null','-w','%{http_code}']
+              if proxy: cmd += ['-x','http://127.0.0.1:7890']
+              cmd += [url]
+              p=subprocess.run(cmd,capture_output=True,text=True,check=False); return p.stdout.strip()
+          proxy_204=curl_code('http://www.gstatic.com/generate_204')
+          controller=curl_code('http://127.0.0.1:9090/version',proxy=False)
+          trace=subprocess.run(['curl','-sS','--max-time','25','-x','http://127.0.0.1:7890','https://www.cloudflare.com/cdn-cgi/trace'],capture_output=True,text=True,check=False).stdout
+          country=next((line.split('=',1)[1].upper() for line in trace.splitlines() if line.startswith('loc=')),'UNKNOWN')
+          names=['light-idle.png','light-running.png','dark-idle.png','dark-running.png']
+          for dark in (False,True):
+              subprocess.run(['osascript','-e',f'tell application "System Events" to tell appearance preferences to set dark mode to {str(dark).lower()}'],check=False); time.sleep(3)
+              tag='dark' if dark else 'light'; subprocess.run(['screencapture','-x',str(raw/f'{tag}-running.png')],check=True)
+              pyautogui.click(int(w*.78),int(h*.48)); time.sleep(3); subprocess.run(['screencapture','-x',str(raw/f'{tag}-idle.png')],check=True); pyautogui.click(int(w*.78),int(h*.48)); time.sleep(3)
+          ocr={}; running_ok=True
+          for name in ('light-running.png','dark-running.png'):
+              text=subprocess.run(['tesseract',str(raw/name),'stdout','--psm','11'],capture_output=True,text=True,timeout=30,check=False).stdout
+              ocr[name]={'length':len(text),'running_ok':not re.search(r'disconnected|not running',text,re.I)}; running_ok &= ocr[name]['running_ok']
+          functional={'status':'passed' if proxy_204=='204' and controller=='200' and country!='UNKNOWN' and running_ok else 'failed','architecture':arch,'dmg_sha256':dmg_sha,'source_sha':source_sha,'controller_http_code':controller,'proxy_generate_204_http_code':proxy_204,'exit_country':country,'running_ocr':ocr,'running_ocr_ok':running_ok,'protocol_matrix':'not_verified'}
+          (root/'smoke-summary.json').write_text(json.dumps(functional,indent=2),encoding='utf-8')
+          if functional['status']!='passed': raise SystemExit('macOS functional gate failed')
+          font=ImageFont.load_default(); sensitive=re.compile(r'https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b',re.I); lengths={}; findings=[]; empty=[]
+          outputs={n:f'WONDERX-V1-0.9.7-{arch}-{n}' for n in names}
           for name in names:
-              path = src / name
-              if not path.is_file(): raise SystemExit(f'missing screenshot: {name}')
-              im = Image.open(path).convert('RGB')
-              draw = ImageDraw.Draw(im)
-              w, h = im.size
-              box = (int(w*0.25), int(h*0.20), int(w*0.88), int(h*0.58))
-              draw.rectangle(box, fill=(246,243,246)); draw.text((box[0]+12, box[1]+12), 'NODE LABELS REDACTED', fill=(70,70,78), font=font)
-              dest = out / outputs[name]; im.save(dest)
-              tess = subprocess.run(['tesseract', str(dest), 'stdout', '--psm', '11'], capture_output=True, text=True, timeout=30, check=False)
-              text = tess.stdout
-              lengths[dest.name] = len(text)
-              if not text.strip(): empty.append(dest.name)
-              text = re.sub(r'(?i)\b(?:www\.)?gstatic\.com\b', '', text)
-              if sensitive.search(text): findings.append(dest.name)
-          shutil.rmtree('screenshots')
-          scan = {'status':'passed' if not findings and not empty else 'failed', 'ocr_engine':'valid', 'ocr_engine_path':shutil.which('tesseract'), 'screenshot_count':len(names), 'ocr_text_lengths':lengths, 'ocr_empty_images':empty, 'ocr_sensitive_matches':findings, 'node_label_policy':'central dynamic labels covered before upload'}
-          (Path('evidence')/'screenshot-privacy-scan.json').write_text(json.dumps(scan, indent=2), encoding='utf-8')
-          if findings or empty: raise SystemExit('macOS click-safe privacy scan failed')
-          (Path('evidence')/'smoke-summary.json').write_text(json.dumps({'status':'passed','architecture':arch,'screenshots':list(outputs.values())}, indent=2), encoding='utf-8')
+              im=Image.open(raw/name).convert('RGB'); draw=ImageDraw.Draw(im); ww,hh=im.size; box=(int(ww*.25),int(hh*.20),int(ww*.88),int(hh*.58)); draw.rectangle(box,fill=(246,243,246)); draw.text((box[0]+12,box[1]+12),'NODE LABELS REDACTED',fill=(70,70,78),font=font); dest=safe/outputs[name]; im.save(dest)
+              text=subprocess.run(['tesseract',str(dest),'stdout','--psm','11'],capture_output=True,text=True,timeout=30,check=False).stdout; lengths[dest.name]=len(text); empty += [dest.name] if not text.strip() else []; findings += [dest.name] if sensitive.search(re.sub(r'(?i)\b(?:www\.)?gstatic\.com\b','',text)) else []
+          privacy={'status':'passed' if not findings and not empty else 'failed','ocr_engine':'valid','ocr_engine_path':subprocess.check_output(['which','tesseract'],text=True).strip(),'screenshot_count':len(names),'ocr_text_lengths':lengths,'ocr_empty_images':empty,'ocr_sensitive_matches':findings,'node_label_policy':'central dynamic labels covered before upload'}
+          (root/'screenshot-privacy-scan.json').write_text(json.dumps(privacy,indent=2),encoding='utf-8'); subprocess.run(['rm','-rf',str(raw)],check=True)
+          if privacy['status']!='passed': raise SystemExit('macOS click-safe privacy scan failed')
           PY
       - uses: actions/upload-artifact@v4
         if: always()
@@ -219,7 +226,9 @@ jobs:
           path: evidence/
 
   android-arm64:
-    if: ${{ inputs.architecture == 'android-arm64-v8a' }}
+    # Runtime arm64 emulator is blocked on the hosted image; delivery uses the
+    # static job below and Android x86_64 as the functional proxy.
+    if: ${{ false }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 90
     environment: v1-public-encrypted-build
@@ -329,4 +338,40 @@ jobs:
         if: always()
         with:
           name: multiarch-smoke-android-arm64-v8a-${{ github.run_id }}
+          path: evidence/
+
+  android-static:
+    if: ${{ inputs.architecture == 'android-arm64-v8a' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-arm64-v8a
+          path: build
+      - name: Verify Android ARM64 package statically
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fx 'source_sha=58cc66b698f05832ecefd27abb588e127ae055f0' build/SOURCE-PROVENANCE.txt
+          apk=$(find build -maxdepth 1 -name '*.apk' | head -1); test -s "$apk"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort | tail -1); test -x "$signer"
+          cert=$($signer verify --verbose --print-certs "$apk" 2>&1 | tr '[:upper:]' '[:lower:]'); echo "$cert" | grep -F '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94'
+          abis=$(unzip -Z1 "$apk" | awk -F/ '$1=="lib" && NF>=3 {print $2}' | sort -u); test "$abis" = 'arm64-v8a'
+          apk_sha=$(sha256sum "$apk" | awk '{print $1}')
+          mkdir -p evidence
+          python3 - "$apk_sha" <<'PY'
+          import json,sys
+          from pathlib import Path
+          Path('evidence/android-arm64-static-summary.json').write_text(json.dumps({'status':'passed','architecture':'android/arm64-v8a','source_sha':'58cc66b698f05832ecefd27abb588e127ae055f0','certificate_sha256':'440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94','apk_sha256':sys.argv[1],'abi_classes':['arm64-v8a'],'runtime':'not-verified-hosted-arm-emulator-blocked'},indent=2),encoding='utf-8')
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: multiarch-static-android-arm64-v8a-${{ github.run_id }}
           path: evidence/
