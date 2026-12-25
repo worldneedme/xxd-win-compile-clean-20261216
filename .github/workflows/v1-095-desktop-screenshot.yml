@@ -49,8 +49,12 @@ jobs:
           else
             pattern="*macos-${{ matrix.arch }}.dmg"
           fi
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$pattern" --dir ./dist
-          test -s $(find ./dist -type f | head -1)
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --dir ./dist
+          if [ "${{ matrix.platform }}" = "windows" ]; then
+            test -s "$(find ./dist -type f -name "*windows-${{ matrix.arch }}-setup.exe" | head -1)"
+          else
+            test -s "$(find ./dist -type f -name "*macos-${{ matrix.arch }}.dmg" | head -1)"
+          fi
 
       - name: Windows launch and screenshot
         if: matrix.platform == 'windows'
@@ -103,6 +107,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          python -m pip install --disable-pip-version-check --quiet pillow
           mkdir -p evidence
           screenshot=$(find screenshots -maxdepth 1 -type f -name '*.png' | head -1)
           test -n "$screenshot"
