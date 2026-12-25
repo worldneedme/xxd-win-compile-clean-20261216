@@ -226,15 +226,32 @@ def dismiss_startup():
 def input_url(url):
     rows = ui(); fields = [x for x in rows if x["class"].endswith("EditText")]
     if not fields: raise RuntimeError("subscription URL field unavailable")
+    def field_meta(items):
+        return [{"bounds": list(x["b"]), "nonempty": bool(x["text"].strip()),
+                 "text_length": len(x["text"])} for x in items
+                if x["class"].endswith("EditText")]
+    before = field_meta(rows)
     tap(fields[0]); time.sleep(.2)
     adb("shell", "input", "text", url.replace("%", "%25").replace(" ", "%s"), timeout=20)
+    after_input = ui()
+    input_meta = field_meta(after_input)
     for labels in (("导入", "提交", "确定"), ("Import", "Submit", "Confirm")):
-        try: tap_label(labels, 8); return
+        try:
+            tap_label(labels, 8)
+            (OUT / "input-stage.json").write_text(json.dumps({
+                "field_count": len(before), "before": before,
+                "after_input": input_meta, "submit": True,
+            }, indent=2), encoding="utf-8")
+            return
         except RuntimeError: pass
     # The same documented hosted Android form exposes its submit icon without
     # text; use the existing measured handoff coordinate as the final bounded
     # action and let the profile-row gate verify that it actually worked.
     tap_measured_android(900, 1850, "submit")
+    (OUT / "input-stage.json").write_text(json.dumps({
+        "field_count": len(before), "before": before,
+        "after_input": input_meta, "submit": "fixed-coordinate",
+    }, indent=2), encoding="utf-8")
 
 def import_profile(url):
     """Use the app's Android LinkManager through ACTION_VIEW deep link."""
