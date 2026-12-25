@@ -251,12 +251,19 @@ def input_url(url):
                 tap_label(labels, 8)
             time.sleep(2)
             post = ui()
+            submit_attempts = ["clickable" if clickable is not None else "semantic"]
+            if any(x["enabled"] and (x["text"] == "Submit" or x["desc"] == "Submit")
+                   for x in post):
+                adb("shell", "input", "keyevent", "66", timeout=15)
+                time.sleep(2)
+                post = ui()
+                submit_attempts.append("enter")
             post_labels = ("Dashboard", "Profiles", "Add profile", "Submit", "Error", "Invalid",
                            "Required", "Failed", "Retry", "Cancel", "OK", "错误", "无效",
                            "必填", "失败", "重试", "取消", "确定")
             (OUT / "input-stage.json").write_text(json.dumps({
                 "field_count": len(before), "before": before,
-                "after_input": input_meta, "submit": "clickable" if clickable is not None else "semantic",
+                "after_input": input_meta, "submit_attempts": submit_attempts,
                 "post_submit": {"known_label_visible": {
                     label: any(x["enabled"] and (x["text"] == label or x["desc"] == label)
                                for x in post) for label in post_labels},
