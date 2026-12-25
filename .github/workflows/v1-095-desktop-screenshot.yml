@@ -139,6 +139,44 @@ jobs:
           test "$(jq -r .status evidence/click-safe/screenshot-privacy-scan.json)" = passed
           rm -f screenshots/*.png evidence/idle-1.png evidence/connected-1.png evidence/l3-proxies-1.png
 
+      - name: Reject PRE DEV DEBUG in upper-right OCR
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, re, shutil, subprocess
+          from pathlib import Path
+          from PIL import Image
+
+          safe = Path('evidence/click-safe')
+          images = sorted(safe.glob('*.png'))
+          if not images:
+              raise SystemExit('no click-safe screenshots for upper-right OCR')
+          tesseract = Path(shutil.which('tesseract') or '')
+          if not tesseract.is_file():
+              raise SystemExit('tesseract missing for upper-right OCR')
+          forbidden = re.compile(r'\b(?:PRE|DEV|DEBUG)\b', re.I)
+          findings = {}
+          for image_path in images:
+              with Image.open(image_path).convert('RGB') as image:
+                  width, height = image.size
+                  crop = image.crop((int(width * 0.55), 0, width, int(height * 0.30)))
+                  crop_path = Path('evidence') / f'{image_path.stem}-upper-right.png'
+                  crop.save(crop_path)
+              text = subprocess.check_output(
+                  [str(tesseract), str(crop_path), 'stdout', '--psm', '11'],
+                  text=True, stderr=subprocess.DEVNULL,
+              )
+              if forbidden.search(text):
+                  findings[image_path.name] = text
+              crop_path.unlink()
+          report = {'status': 'passed' if not findings else 'failed', 'forbidden': ['PRE', 'DEV', 'DEBUG'], 'findings': sorted(findings)}
+          Path('evidence/click-safe/upper-right-ocr-scan.json').write_text(json.dumps(report, indent=2), encoding='utf-8')
+          if findings:
+              for png in safe.glob('*.png'):
+                  png.unlink()
+              raise SystemExit(f'forbidden upper-right OCR text: {sorted(findings)}')
+
       - name: Upload click-safe screenshots only
         uses: actions/upload-artifact@v4
         with:
