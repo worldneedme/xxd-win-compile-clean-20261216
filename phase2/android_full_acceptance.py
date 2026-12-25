@@ -439,6 +439,10 @@ def write_dashboard_state(tag):
         "dashboard_label_visible": any(x["text"] in {"仪表盘", "首页", "Dashboard", "Home"} or x["desc"] in {"仪表盘", "首页", "Dashboard", "Home"} for x in rows),
         "filters_title_visible": any(x["text"].strip().lower() in {"filters", "filter", "过滤器", "筛选"} for x in rows),
         "visible_power_labels": visible_power,
+        "clickable_rects": [
+            {"bounds": x["b"], "class": x["class"], "enabled": x["enabled"]}
+            for x in rows if x["clickable"] and x["enabled"]
+        ][:80],
         "application_pid_count": len(application_pids()),
     }, indent=2), encoding="utf-8")
 
