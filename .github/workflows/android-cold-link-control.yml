@@ -151,6 +151,46 @@ jobs:
           python3 -m pip install --disable-pip-version-check --no-input Pillow
           python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
 
+      - name: Click one measured diagnostic confirmation
+        if: ${{ always() && inputs.diagnostic_only == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          python3 - <<'PY'
+          import re, subprocess
+          import xml.etree.ElementTree as ET
+
+          raw = subprocess.run(
+              ['adb', 'exec-out', 'uiautomator', 'dump', '/dev/tty'],
+              stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+          ).stdout.decode('utf-8', 'replace')
+          start, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
+          candidate = None
+          if start >= 0 and end >= start:
+              root = ET.fromstring(raw[start:end + len('</hierarchy>')])
+              labels = {'ok', 'yes', 'confirm', 'create', '确定', '确认', '创建'}
+              for node in root.iter():
+                  text = (node.attrib.get('text') or node.attrib.get('content-desc') or '').strip()
+                  bounds = node.attrib.get('bounds', '')
+                  if (node.attrib.get('clickable') == 'true' and
+                      node.attrib.get('enabled', 'true') == 'true' and
+                      text.lower() in labels):
+                      match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', bounds)
+                      if match:
+                          candidate = tuple(map(int, match.groups()))
+                          break
+          if candidate is None:
+              print('diagnostic_confirm_clicked=false')
+          else:
+              left, top, right, bottom = candidate
+              subprocess.run([
+                  'adb', 'shell', 'input', 'tap', str((left + right) // 2),
+                  str((top + bottom) // 2),
+              ], check=False)
+              print('diagnostic_confirm_clicked=true')
+          PY
+
       - name: Collect diagnostic WONDERX_DIAG log lines
         if: ${{ always() && inputs.diagnostic_only == true }}
         shell: bash
