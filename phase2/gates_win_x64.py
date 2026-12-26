@@ -658,27 +658,38 @@ def accept_link_confirmation():
         except Exception:
             return False
 
-def click_anonymous_link_confirmation():
-    """Fallback for a Flutter modal whose buttons are anonymous on hosted ARM."""
-    try:
-        windows = owned_windows()
-        if not windows:
-            return False
-        rect = windows[0].rectangle()
-        # This is only the app-owned URL confirmation action area. It is not
-        # the Import form; profile/database checks remain mandatory afterward.
-        pyautogui.click(rect.left + int(rect.width() * .72),
-                        rect.top + int(rect.height() * .73))
-        time.sleep(.7)
-        return True
-    except Exception:
-        return False
+def click_rendered_link_confirmation():
+    """Locate the actual Flutter dialog when UIA omits its actions."""
+    for win in owned_windows():
+        try:
+            win.set_focus()
+            rect = win.rectangle()
+            if rect.width() <= 0 or rect.height() <= 0:
+                continue
+            image = win.capture_as_image()
+            data = pytesseract.image_to_data(image.resize((image.width * 2, image.height * 2)),
+                                             config="--psm 11", output_type=pytesseract.Output.DICT)
+            words = [word.strip().lower() for word in data["text"]]
+            matches = [i for i, word in enumerate(words) if word == "confirm"]
+            if not {"add", "profile", "cancel"}.issubset(words) or len(matches) != 1:
+                continue
+            i = matches[0]
+            x = (data["left"][i] + data["width"][i] / 2) / 2
+            y = (data["top"][i] + data["height"][i] / 2) / 2
+            if 0 < x < rect.width() and 0 < y < rect.height():
+                win.click_input(coords=(round(x), round(y)))
+                harness_ts("confirmed_from_rendered_dialog")
+                return True
+        except Exception:
+            continue
+    return False
 
 def deep_link_import_subscription(n, exe=None):
     """Use the app's registered clash://install-config URL path, never UI clicks."""
     def stage(value):
         (OUT / f"deep-link-stage-{n}.json").write_text(json.dumps({"stage": value}), encoding="utf-8")
 
+    existing = imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA))
     registered = [row["scheme"] for row in scheme_check() if row.get("registered") and row.get("has_url_protocol")]
     if not registered:
         raise RuntimeError("no registered profile URL scheme")
@@ -727,12 +738,8 @@ def deep_link_import_subscription(n, exe=None):
     for scheme in schemes:
         deep_link = f"{scheme}://install-config?{query}"
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
-        harness_ts("deep_link_dispatch", transport="exe_argv_then_shell_execute", scheme=scheme)
+        harness_ts("deep_link_dispatch", transport="exe_argv" if exe else "registered_scheme", scheme=scheme)
         try:
-            # On a cold Windows Flutter start, ShellExecute can win the
-            # single-instance race before app_links is attached. Start the
-            # installed client with the identical URI argv first, then use the
-            # registered scheme as the normal external-delivery retry.
             if exe is not None:
                 subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -748,19 +755,19 @@ def deep_link_import_subscription(n, exe=None):
         harness_ts("wait_for_confirmation", target="owned_profile_confirmation", timeout_seconds=60)
         while time.monotonic() < deadline:
             time.sleep(2)
-            if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+            if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)) - existing:
                 break
-            if accept_link_confirmation() or dismiss_owned_ok_dialog():
+            if accept_link_confirmation() or click_rendered_link_confirmation() or dismiss_owned_ok_dialog():
                 confirmed = True
                 break
         row["app_confirmation"] = confirmed
         row["confirmation_attempts"] = int(confirmed)
         harness_ts("confirmation_result", clicked=int(confirmed), scheme=scheme)
         stage("wait-for-profile")
-        deadline = time.time() + 120
-        harness_ts("wait_for_profile", target="app_owned_profile_file", timeout_seconds=120)
+        deadline = time.time() + (60 if confirmed else 5)
+        harness_ts("wait_for_profile", target="app_owned_profile_file", timeout_seconds=60 if confirmed else 5)
         while time.time() < deadline:
-            if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+            if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)) - existing:
                 row["status"] = "profile-file-observed"
                 (OUT / f"deep-link-{n}.json").write_text(json.dumps({
                     "schemes": attempts, "url_dispatched": True, "cold_start": True,
@@ -769,32 +776,6 @@ def deep_link_import_subscription(n, exe=None):
             time.sleep(.5)
         kill_app_shells()
         time.sleep(2)
-        # Some hosted Windows images hand the first cold-start URI to the
-        # registration but terminate the Flutter shell before app_links has
-        # attached.  Retry through the same executable, then dispatch the
-        # exact same client-owned scheme while its shell is alive.  This is
-        # still the real URL import path; no form/coordinate import fallback.
-        if exe is not None:
-            try:
-                subprocess.Popen([str(exe)], cwd=str(Path(exe).parent),
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                time.sleep(8)
-                dismiss_external_ok_dialog()
-                os.startfile(deep_link)
-                harness_ts("wait_for_profile", target="app_owned_profile_file", method="running_shell_retry", timeout_seconds=60)
-                for _ in range(30):
-                    time.sleep(2)
-                    dismiss_external_ok_dialog()
-                    dismiss_owned_ok_dialog()
-                    if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                        row["status"] = "profile-file-observed-after-running-shell-retry"
-                        (OUT / f"deep-link-{n}.json").write_text(json.dumps({
-                            "schemes": attempts, "url_dispatched": True,
-                            "running_shell_retry": True,
-                        }, indent=2), encoding="utf-8")
-                        return
-            except Exception:
-                pass
     (OUT / f"deep-link-{n}.json").write_text(json.dumps({
         "schemes": attempts, "url_dispatched": bool(attempts),
     }, indent=2), encoding="utf-8")

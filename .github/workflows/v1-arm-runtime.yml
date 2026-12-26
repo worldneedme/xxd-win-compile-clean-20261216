@@ -1,0 +1,70 @@
+name: Android 15 ARM64 native container startup
+on:
+  workflow_dispatch:
+    inputs:
+      source_run: {type: string, required: true}
+      source_sha: {type: string, required: true}
+permissions:
+  actions: read
+  contents: read
+jobs:
+  startup:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 18
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-android-arm64-v8a
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50681074795
+          name: phase3-concord-android-arm64-v8a
+          path: previous
+      - name: Boot Android 15 with native Binder on ARM64
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb >/dev/null
+          docker run --name android -d --privileged --pull always -p 127.0.0.1:5555:5555 \
+            redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1080 androidboot.redroid_height=2400 androidboot.redroid_dpi=420
+          for n in {1..60}; do
+            adb connect 127.0.0.1:5555 >/dev/null || true
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null)" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed)" = 1
+          test "$(adb shell getprop ro.product.cpu.abi)" = arm64-v8a
+          test "$(adb shell getprop ro.build.version.sdk)" = 35
+          adb shell wm size
+      - name: Upgrade installed release and require a foreground activity
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          grep -Fx "source_sha=$SOURCE_SHA" candidate/SOURCE-PROVENANCE.txt
+          sha256sum candidate/*.apk
+          adb install -r previous/*.apk | grep -F Success
+          adb shell dumpsys package com.follow.clash | grep -F 'versionName=0.9.6'
+          adb install -r candidate/*.apk | grep -F Success
+          adb shell dumpsys package com.follow.clash | grep -F 'versionName=0.9.7'
+          adb shell am start -W -n com.follow.clash/com.follow.clash.MainActivity
+          sleep 20
+          adb shell pidof com.follow.clash
+          adb shell dumpsys activity activities | grep -E '(mResumedActivity|topResumedActivity).*com.follow.clash'
+          adb exec-out screencap -p > startup.png
+          test -s startup.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-arm64-startup-${{ github.run_id }}
+          path: startup.png
+      - name: Stop the runner-local device
+        if: always()
+        run: docker rm -f android || true

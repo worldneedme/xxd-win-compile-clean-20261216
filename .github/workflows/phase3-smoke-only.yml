@@ -119,6 +119,7 @@ jobs:
           $old = Get-ChildItem previous -Filter '${{ matrix.glob }}' | Select-Object -First 1
           $new = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
           if (-not $old -or -not $new) { throw 'setup artifact missing' }
+          if ($old.Name -notlike '*0.9.6-*' -or $new.Name -notlike '*0.9.7-*') { throw 'wrong upgrade versions' }
           Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           Start-Process $new.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           $links = @((Join-Path ([Environment]::GetFolderPath('Desktop')) 'WONDERX V1.lnk'), (Join-Path ([Environment]::GetFolderPath('CommonDesktopDirectory')) 'WONDERX V1.lnk'))
@@ -160,6 +161,7 @@ jobs:
           $old = Get-ChildItem previous -Filter '${{ matrix.glob }}' | Select-Object -First 1
           $new = Get-ChildItem build -Filter '${{ matrix.glob }}' | Select-Object -First 1
           if (-not $old -or -not $new) { throw 'setup artifact missing' }
+          if ($old.Name -notlike '*0.9.6-*' -or $new.Name -notlike '*0.9.7-*') { throw 'wrong upgrade versions' }
           Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           Start-Process $new.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Run full Windows smoke harness
