@@ -567,7 +567,7 @@ def select_chinese(which):
         if not opened and not candidates:
             headers = [x for x in rows if x["package"] == PKG and x["clickable"] and x["enabled"]
                        and 850 < x["b"][2] - x["b"][0] < 1030 and 90 < x["b"][3] - x["b"][1] < 170
-                       and 310 <= x["b"][1] < 450 and CHINESE.search(x["text"] or x["desc"])]
+                       and 255 <= x["b"][1] < 450 and CHINESE.search(x["text"] or x["desc"])]
             tiles = [x for x in rows if 350 <= x["b"][2]-x["b"][0] <= 500
                      and CHINESE.search(x["text"] or x["desc"])]
             if len(headers) == 1 and not tiles:
@@ -581,7 +581,7 @@ def select_chinese(which):
             label = (x["text"] or x["desc"]).strip()
             if (x["package"] == PKG and x["clickable"] and x["enabled"]
                     and 350 <= r-l <= 500 and 165 <= b-t <= 280
-                    and t >= 490 and b <= 2180 and CHINESE.search(label)):
+                    and t >= 425 and b <= 2180 and CHINESE.search(label)):
                 candidates[label] = x
                 if len(candidates) == which+1:
                     tap(x)
@@ -599,6 +599,7 @@ def select_chinese(which):
 def wait_for_proxy_listener(timeout=45):
     """Wait for the selected V1 core to bind before country probing."""
     deadline = time.time() + timeout
+    observed = set()
     while time.time() < deadline:
         for device_port in (7890, 7891, 7892, 7893, 1080):
             adb("forward", "--remove", "tcp:17890", timeout=15)
@@ -611,9 +612,11 @@ def wait_for_proxy_listener(timeout=45):
                 capture_output=True, timeout=8,
             )
             code = probe.stdout.decode("ascii", "replace").strip()
+            observed.add((device_port,probe.returncode,code if code.isdigit() else "-"))
             if probe.returncode == 0 and code in {"200", "204"}:
                 return device_port
         time.sleep(2)
+    print("listener status", sorted(observed), flush=True)
     raise RuntimeError("proxy listener did not become ready")
 
 
@@ -661,7 +664,7 @@ def require_exit_flag(country, prefix):
     attempts = []
     for step in range(14):
         rows = [x for x in ui() if x["package"] == PKG and
-                45 <= x["b"][0] < 185 and 360 < x["b"][1] < 740 and
+                45 <= x["b"][0] < 185 and 310 < x["b"][1] < 740 and
                 x["b"][2] < 235 and x["b"][3] < 810]
         codes = sorted({v for x in rows for v in (x["text"], x["desc"])
                         if ISO.fullmatch(v)})
@@ -837,7 +840,7 @@ def main():
         # fall back to the in-app URL form or run downstream proxy gates.
         return
     results=[]
-    for dark, prefix, node_index in ((False,"light",3),(True,"dark",10)):
+    for dark, prefix, node_index in ((False,"light",0),(True,"dark",10)):
         progress(prefix + "-imported")
         theme(dark)
         progress(prefix + "-theme")
