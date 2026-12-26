@@ -3,8 +3,8 @@ name: WONDERX V1 0.9.7 Android all-green smoke
 on:
   workflow_dispatch:
     inputs:
-      source_tag:
-        description: Draft child release containing SHA-verified Android APK assets
+      source_release_id:
+        description: Draft child release ID containing SHA-verified Android APK assets
         required: true
         type: string
 
@@ -31,13 +31,16 @@ jobs:
       - name: Download SHA-verified APK from temporary draft
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.source_tag }}
+          RELEASE_ID: ${{ inputs.source_release_id }}
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p build
-          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "WONDERX-V1-0.9.7-android-${{ matrix.abi }}.apk" --dir build
-          test -s "build/WONDERX-V1-0.9.7-android-${{ matrix.abi }}.apk"
+          asset_name="WONDERX-V1-0.9.7-android-${{ matrix.abi }}.apk"
+          asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq ".[] | select(.name == \"$asset_name\") | .id")
+          test -n "$asset_id"
+          gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "build/$asset_name"
+          test -s "build/$asset_name"
 
       - name: Boot x86_64 API 35 emulator
         env:
@@ -70,7 +73,7 @@ jobs:
           AVD_DEVICE: pixel_6
           AVD_API: '35'
           EVIDENCE_DIR: evidence
-          SOURCE_TAG: ${{ inputs.source_tag }}
+          SOURCE_RELEASE_ID: ${{ inputs.source_release_id }}
         shell: bash
         run: |
           set -euo pipefail
