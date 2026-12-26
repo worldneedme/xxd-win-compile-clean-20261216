@@ -97,6 +97,47 @@ jobs:
           JSON
           fi
 
+      - name: Diagnose arm64 translation launch failure
+        if: ${{ always() && matrix.abi == 'arm64-v8a' }}
+        shell: bash
+        run: |
+          set +e
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          python3 - <<'PY'
+          import json, re, subprocess
+          from pathlib import Path
+          def adb(*args):
+              return subprocess.run(['adb', *args], capture_output=True, text=True, timeout=30)
+          props = {}
+          for key in ('ro.build.version.sdk','ro.product.cpu.abi','ro.product.cpu.abilist','ro.dalvik.vm.native.bridge','ro.product.device'):
+              value = adb('shell','getprop',key).stdout.strip()
+              props[key] = value[:80]
+          pid_text = adb('shell','pidof','com.follow.clash').stdout.strip()
+          crash = adb('logcat','-d','-b','crash','-v','brief').stdout
+          all_log = adb('logcat','-d','-b','all','-v','brief').stdout
+          text = crash + '\n' + all_log
+          signals = sorted(set(re.findall(r'(?i)SIG(?:ILL|SEGV|ABRT|BUS|FPE)', text)))
+          so_names = sorted(set(re.findall(r'(?i)lib[A-Za-z0-9_.-]+\.so', text)))
+          rows = {
+              'stage': 'arm64_translation_launch',
+              'pid_after_failure': [x for x in pid_text.split() if x.isdigit()],
+              'simulator': props,
+              'signals': signals,
+              'so_names': so_names[:30],
+              'unsatisfied_link_error': 'UnsatisfiedLinkError' in text,
+              'native_bridge_lines': bool(re.search(r'(?i)native bridge|ndk[_ -]?translation|libndk_translation', text)),
+              'crash_buffer_nonempty': bool(crash.strip()),
+          }
+          Path('evidence/arm64-translation-diagnostic.json').write_text(json.dumps(rows, indent=2))
+          print('arm64_diag_signals=' + ','.join(signals))
+          print('arm64_diag_so_count=' + str(len(so_names)))
+          print('arm64_diag_unsatisfied_link=' + str(rows['unsatisfied_link_error']))
+          print('arm64_diag_native_bridge=' + str(rows['native_bridge_lines']))
+          print('arm64_diag_crash_buffer=' + str(rows['crash_buffer_nonempty']))
+          print('arm64_diag_api=' + props.get('ro.build.version.sdk',''))
+          print('arm64_diag_abi=' + props.get('ro.product.cpu.abi',''))
+          PY
+
       - name: Verify subscription-update two-line UI and redact screenshots
         shell: bash
         run: |
