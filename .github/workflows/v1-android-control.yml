@@ -1,0 +1,179 @@
+name: V1 Android 0.9.6 visual control
+on:
+  workflow_dispatch:
+permissions: {actions: read, contents: read}
+jobs:
+  android-control:
+    name: Android 0.9.6 ${{ matrix.arch }} control
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x86_64, runner: ubuntu-24.04, image: x86_64}
+          - {arch: arm64-v8a, runner: ubuntu-24.04-arm, image: arm64-v8a}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50681074795
+          name: phase3-concord-android-${{ matrix.arch }}
+          path: previous
+      - name: Boot matching architecture emulator
+        if: matrix.arch == 'x86_64'
+        shell: bash
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        run: |
+          set -euo pipefail
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          sdkmanager_path=''
+          if [ -n "$sdk_root" ]; then sdkmanager_path=$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -perm -111 2>/dev/null | sort -V | tail -1 || true); fi
+          if [ -z "$sdkmanager_path" ]; then
+            sdkmanager_path=$(find /usr/local/lib/android /home/runner/.android/sdk /opt/hostedtoolcache "$RUNNER_TOOL_CACHE" -type f -name sdkmanager -perm -111 2>/dev/null | sort -V | tail -1 || true)
+            test -n "$sdkmanager_path"
+            sdk_root=$(cd "$(dirname "$sdkmanager_path")/../../.." && pwd)
+          fi
+          export ANDROID_HOME="$sdk_root" ANDROID_SDK_ROOT="$sdk_root"
+          sdk_bin=$(dirname "$sdkmanager_path")
+          export PATH="$sdk_bin:$sdk_root/platform-tools:$sdk_root/emulator:$PATH"
+          echo "$sdk_bin" >> "$GITHUB_PATH"
+          echo "$sdk_root/platform-tools" >> "$GITHUB_PATH"
+          echo "$sdk_root/emulator" >> "$GITHUB_PATH"
+          set +o pipefail
+          yes | sdkmanager 'platform-tools' 'emulator' 'system-images;android-35;google_apis;${{ matrix.image }}' >/dev/null
+          sdk_rc=${PIPESTATUS[1]}
+          set -o pipefail
+          test "$sdk_rc" -eq 0
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | avdmanager create avd --force --name acceptance --package 'system-images;android-35;google_apis;${{ matrix.image }}' --device pixel_6
+          if [ -e /dev/kvm ]; then
+            sudo chmod a+rw /dev/kvm
+            accel_args=(-accel on)
+          else
+            echo 'No /dev/kvm on this hosted runner; use the emulator software backend.'
+            accel_args=(-accel off)
+          fi
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 "${accel_args[@]}" >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess,time
+          end=time.time()+240
+          while time.time()<end:
+              if subprocess.run(['adb','shell','getprop','sys.boot_completed'],capture_output=True).stdout.strip()==b'1': break
+              time.sleep(3)
+          else: raise SystemExit('matching emulator boot timed out')
+          time.sleep(10)
+          PY
+      - name: Boot Android 15 with native Binder on ARM64
+        if: matrix.arch == 'arm64-v8a'
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = aarch64
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          export ANDROID_SERIAL=127.0.0.1:15555
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends adb >/dev/null
+          docker run --name android -d --privileged --pull always -p 127.0.0.1:15555:5555 \
+            redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 \
+            androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
+            androidboot.redroid_width=1080 androidboot.redroid_height=2400 androidboot.redroid_dpi=420
+          for n in {1..60}; do
+            adb connect 127.0.0.1:15555 >/dev/null || true
+            if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null)" == 1 ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed)" = 1
+          test "$(adb shell getprop ro.product.cpu.abi)" = arm64-v8a
+          test "$(adb shell getprop ro.build.version.sdk)" = 35
+          adb shell wm size
+          test -c /dev/net/tun
+          docker exec android sh -ec '
+            if ! test -c /dev/tun; then
+              if test -c /dev/net/tun; then
+                ln -s /dev/net/tun /dev/tun
+              else
+                mknod /dev/tun c 10 200
+              fi
+            fi
+            test -c /dev/tun
+            chown system:vpn /dev/tun
+            chmod 0660 /dev/tun
+          '
+      - name: Install Android smoke Python dependencies
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/android-smoke-venv"
+          "$RUNNER_TEMP/android-smoke-venv/bin/pip" install --disable-pip-version-check --no-input Pillow
+          echo "$RUNNER_TEMP/android-smoke-venv/bin" >> "$GITHUB_PATH"
+      - name: Run Android install/import/start/proxy/flag screenshot gate
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          SOURCE_RUN: '50681074795'
+          EVIDENCE_DIR: evidence
+          COLD_LINK_FULL: '1'
+          AVD_API: '35'
+          AVD_DEVICE: ${{ matrix.arch == 'x86_64' && 'pixel_6' || 'native_arm_container' }}
+          APK_ABI: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          test -n "$SUBSCRIPTION_URL"
+          sha256sum previous/*0.9.6-*.apk
+          python3 phase2/android_visual_control.py --apk "$(find previous -maxdepth 1 -name '*.apk' | head -1)" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: phase3-android-smoke-control-${{ matrix.arch }}-${{ github.run_id }}
+          path: |
+            evidence/visual-control.json
+            evidence/profile-import-gate.json
+            evidence/progress-*.json
+            evidence/android-layout.json
+            evidence/power-state-failure.json
+      - name: Encrypt screen diagnostics
+        if: always()
+        run: |
+          cat >"$RUNNER_TEMP/cert" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEEzCCAnugAwIBAgIURRZlPp/vTWcwTaluXvQMVUAZP7swDQYJKoZIhvcNAQEL
+          BQAwGTEXMBUGA1UEAwwOQ0ktZGlhZ25vc3RpY3MwHhcNMjYxMjI2MTY0OTAwWhcN
+          MjYxMjI4MTY0OTAwWjAZMRcwFQYDVQQDDA5DSS1kaWFnbm9zdGljczCCAaIwDQYJ
+          KoZIhvcNAQEBBQADggGPADCCAYoCggGBAMVYF22WYki3KOmxKlTjRsqIYWKzEHp9
+          wxtpVrgOaO+wS5tN06r24Z10OTf1iEUWdd+wTIK+tSSBO483bNgetK2alrNLBYYB
+          Ja51yRaX9yPztIkMGif5LjceTo26zNcclgcXuXteVBI97129SgNlDdxNEbBQduua
+          6R3onhDFxlukJvelg1iOLkTbURNUH3skX+/MiRDHuGcPJ03nS6WXBv32kqRSqdoK
+          myqwfvfXz5ulzJq7Ql8CF0LeskNc7UXwJvDx8CLTEISu3bHaagATGRduMmR1LjOV
+          DZOsmgrsIqiVhvaoMMzL3SSCCJvgu2HQxglxS5Ippsrn5AHb7K5XilibHEDcudau
+          SJ8nob3wCx9Jyy1VGB9figredcpO0v5KHxfJHXLFnWfJcUsbzQLGYTQNIBQoulWo
+          iBIY1bBqzeUCiLe9Q8kMRgNImRaEbEH5xKQRStPzD6LVBYCILvWzVT+g23i7WnSr
+          H52a6sE+BnnIBkYcPD8C/44D5r3lU1S4QQIDAQABo1MwUTAdBgNVHQ4EFgQU47jd
+          FakWUbH12R8EcnsCyCMiFm8wHwYDVR0jBBgwFoAU47jdFakWUbH12R8EcnsCyCMi
+          Fm8wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAo1zloNyeKDBb
+          JB69YLukmogjTjKMwzO39+K9hOM3M09q2AddVLrKaj9a0Ec5V/fwNYs1pDSetbq/
+          2GjE+by23YrrcVzd/53JXWDXt718x6vxzDWCCnpEYbo2qec30A4OCGhoOZqsnNvv
+          ze2g7Fzn1/eYXffVpORsTzrDGoXbm+WEZXQLOchuFmryBGARwz0iIhlX6ajNMjen
+          8faP6lBX05uaSwk5zlQroFjCwrpgPdKdAYzXi58MH3Rp0OwsuAHYPIG8/cdIBvpe
+          yy/ngjWfHTpyJpx7MyLRPm9tqRjRa2fHQpOygmrsQdh9WsHfY/8fQ6qYbOBk93mR
+          xj2EQ2eFusaeAw3GSDb2jLwnB/Je/ThKONfPr12Wh9zPaosdEMDhGB57QlVrJqRE
+          9A0k8OMNvs9MHSMQPdWvzvEvWL1g230+NlplqKOtpPS4bdCU9opkOCVoYBazUdfV
+          GDbuikCtvzzd2uxXdVDxqPTovhAmoBhE/sz5A3E4rrri76e4VO32
+          -----END CERTIFICATE-----
+          CERT
+          mkdir -p evidence/verified
+          for image in evidence/{light,dark}-{idle,running}.png evidence/power-{failed,active}.png; do
+            if test -s "$image"; then
+              openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$image" -out "evidence/verified/$(basename "$image").cms" "$RUNNER_TEMP/cert"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screens-${{ matrix.arch }}-${{ github.run_id }}
+          path: evidence/verified/
+          retention-days: 1
+      - name: Stop ARM device
+        if: always() && matrix.arch == 'arm64-v8a'
+        run: docker rm -f android || true

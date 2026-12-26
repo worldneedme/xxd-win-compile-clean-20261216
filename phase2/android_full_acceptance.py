@@ -790,7 +790,7 @@ def dark_check(path, dark):
     if dark and lum > 145: raise RuntimeError("dark theme gate failed")
     if not dark and lum < 100: raise RuntimeError("light theme gate failed")
 
-def main():
+def main(*, visual_control=False):
     ap=argparse.ArgumentParser(); ap.add_argument("--apk",required=True); ap.add_argument("--url",required=True); ap.add_argument("--out",required=True); args=ap.parse_args()
     global OUT
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True); OUT = out
@@ -817,7 +817,8 @@ def main():
     # Cold-start the just-installed app after clearing any crash-recovery or
     # stale profile state left by a previous hosted attempt.
     if os.environ.get("COLD_LINK_FULL") == "1":
-        if b"versionName=0.9.7" not in adb("shell", "dumpsys", "package", PKG).stdout:
+        expected = b"versionName=0.9.6" if visual_control else b"versionName=0.9.7"
+        if expected not in adb("shell", "dumpsys", "package", PKG).stdout:
             raise RuntimeError("overwrite install did not update the version")
         if PKG.encode() not in adb("shell", "cmd", "package", "resolve-activity", "--brief",
                 "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PKG).stdout:
@@ -884,14 +885,14 @@ def main():
         progress(prefix + "-theme")
         dashboard()
         progress(prefix + "-select")
-        if dark:
+        if dark and not visual_control:
             tap_label(("Global", "全局"), 8)
             time.sleep(2)
-        selected = select_chinese(results[0]["country"] if dark else None)
+        selected = select_chinese(results[0]["country"] if dark and not visual_control else None)
         print("Selection method", selected,flush=True)
         progress(prefix + "-selected")
         dashboard()
-        if dark:
+        if dark and not visual_control:
             current = [region(x["text"] or x["desc"]) for x in ui() if x["package"] == PKG
                        and 180 <= x["b"][0] <= 240 and 350 < x["b"][1] < 580]
             print("Dashboard region codes",current,flush=True)
@@ -932,6 +933,10 @@ def main():
         if logs.returncode or re.search(rb"Legacy request failed|startup failed|FATAL EXCEPTION|Unhandled Exception", logs.stdout, re.I):
             raise RuntimeError("client log gate failed")
         results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"power_state":power_state,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
+    if visual_control:
+        (out/"visual-control.json").write_text(json.dumps(dict(
+            version="0.9.6", visual_control=True, rounds=results)))
+        return
     if len({r["country"] for r in results}) < 2:
         raise RuntimeError("two distinct exit regions required")
     (out/"acceptance.json").write_text(json.dumps({"status":"passed","platform":"android/" + os.environ.get("APK_ABI","x86_64"),"device":os.environ.get("AVD_DEVICE"),"source_run":os.environ.get("SOURCE_RUN"),"rounds":results},ensure_ascii=False,indent=2))
