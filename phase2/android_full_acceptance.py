@@ -355,6 +355,12 @@ def import_profile(url):
                    "android.intent.action.VIEW", "-d", deep_link, "-n", ACT, timeout=30)
     if launched.returncode != 0:
         raise RuntimeError("deep-link am start failed")
+    # Re-deliver once after the cold-start Flutter listener has had time to
+    # attach. This is still the same user deep link; it avoids losing the
+    # initial Android intent during plugin/bootstrap startup.
+    time.sleep(5)
+    adb("shell", "am", "start", "-W", "-a", "android.intent.action.VIEW",
+        "-d", deep_link, "-n", ACT, timeout=30)
     end = time.time() + 12
     excluded = {"仪表盘", "首页", "代理", "配置", "配置文件", "设置",
                 "Dashboard", "Home", "Proxies", "Profiles", "Settings",
