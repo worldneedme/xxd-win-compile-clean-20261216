@@ -129,16 +129,17 @@ def main():
     if result.returncode:
         raise RuntimeError('macOS URL dispatch failed')
     clicked = False
-    for n in range(9):
+    for n in range(20):
         time.sleep(4)
         if stored():
             break
         words, r = snapshot('confirm')
         target = confirmation(words, r)
-        if not clicked and target:
+        if target:
             pyautogui.click(*target)
-            clicked = True
-            print("Clicked V1 import confirmation once",flush=True)
+            if not clicked:
+                clicked = True
+                print("Clicked V1 import confirmation",flush=True)
     db = stored()
     if not db:
         raise RuntimeError('application did not commit the imported profile')
