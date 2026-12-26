@@ -34,6 +34,8 @@ jobs:
           sed -i '0,/build_assets: true/s//build_assets: false/' pubspec.yaml
           flutter pub get >"$RUNNER_TEMP/pub.log" 2>&1
           flutter gen-l10n >"$RUNNER_TEMP/l10n.log" 2>&1
+          cargo --version
+          rustc --version
           dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/generate.log" 2>&1
       - name: Analyze candidate
         run: |
@@ -66,6 +68,7 @@ jobs:
           DASHBOARD_SCREENSHOT_DIR: ${{ runner.temp }}/cards
         run: |
           set -euo pipefail
+          export CARGO_NET_RETRY=6
           if ! flutter test --no-pub --concurrency=1 --reporter expanded test/application_link_startup_test.dart test/views/dashboard/android_dashboard_update_test.dart >"$RUNNER_TEMP/check.log" 2>&1; then
             python3 "$RUNNER_TEMP/summary.py" "$RUNNER_TEMP/check.log"
             exit 1
@@ -85,3 +88,45 @@ jobs:
             exit 1
           fi
           grep -F 'All tests passed' "$RUNNER_TEMP/widgets.log"
+      - name: Encrypt failure details on the hosted runner
+        if: failure()
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          cat >diagnostics.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEEzCCAnugAwIBAgIURRZlPp/vTWcwTaluXvQMVUAZP7swDQYJKoZIhvcNAQEL
+          BQAwGTEXMBUGA1UEAwwOQ0ktZGlhZ25vc3RpY3MwHhcNMjYxMjI2MTY0OTAwWhcN
+          MjYxMjI4MTY0OTAwWjAZMRcwFQYDVQQDDA5DSS1kaWFnbm9zdGljczCCAaIwDQYJ
+          KoZIhvcNAQEBBQADggGPADCCAYoCggGBAMVYF22WYki3KOmxKlTjRsqIYWKzEHp9
+          wxtpVrgOaO+wS5tN06r24Z10OTf1iEUWdd+wTIK+tSSBO483bNgetK2alrNLBYYB
+          Ja51yRaX9yPztIkMGif5LjceTo26zNcclgcXuXteVBI97129SgNlDdxNEbBQduua
+          6R3onhDFxlukJvelg1iOLkTbURNUH3skX+/MiRDHuGcPJ03nS6WXBv32kqRSqdoK
+          myqwfvfXz5ulzJq7Ql8CF0LeskNc7UXwJvDx8CLTEISu3bHaagATGRduMmR1LjOV
+          DZOsmgrsIqiVhvaoMMzL3SSCCJvgu2HQxglxS5Ippsrn5AHb7K5XilibHEDcudau
+          SJ8nob3wCx9Jyy1VGB9figredcpO0v5KHxfJHXLFnWfJcUsbzQLGYTQNIBQoulWo
+          iBIY1bBqzeUCiLe9Q8kMRgNImRaEbEH5xKQRStPzD6LVBYCILvWzVT+g23i7WnSr
+          H52a6sE+BnnIBkYcPD8C/44D5r3lU1S4QQIDAQABo1MwUTAdBgNVHQ4EFgQU47jd
+          FakWUbH12R8EcnsCyCMiFm8wHwYDVR0jBBgwFoAU47jdFakWUbH12R8EcnsCyCMi
+          Fm8wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAo1zloNyeKDBb
+          JB69YLukmogjTjKMwzO39+K9hOM3M09q2AddVLrKaj9a0Ec5V/fwNYs1pDSetbq/
+          2GjE+by23YrrcVzd/53JXWDXt718x6vxzDWCCnpEYbo2qec30A4OCGhoOZqsnNvv
+          ze2g7Fzn1/eYXffVpORsTzrDGoXbm+WEZXQLOchuFmryBGARwz0iIhlX6ajNMjen
+          8faP6lBX05uaSwk5zlQroFjCwrpgPdKdAYzXi58MH3Rp0OwsuAHYPIG8/cdIBvpe
+          yy/ngjWfHTpyJpx7MyLRPm9tqRjRa2fHQpOygmrsQdh9WsHfY/8fQ6qYbOBk93mR
+          xj2EQ2eFusaeAw3GSDb2jLwnB/Je/ThKONfPr12Wh9zPaosdEMDhGB57QlVrJqRE
+          9A0k8OMNvs9MHSMQPdWvzvEvWL1g230+NlplqKOtpPS4bdCU9opkOCVoYBazUdfV
+          GDbuikCtvzzd2uxXdVDxqPTovhAmoBhE/sz5A3E4rrri76e4VO32
+          -----END CERTIFICATE-----
+          CERT
+          for file in check.log widgets.log; do
+            if [ -s "$file" ]; then
+              openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$file" -out "$file.cms" diagnostics.pem
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: regressions-encrypted-${{ github.run_id }}
+          path: ${{ runner.temp }}/*.log.cms
+          retention-days: 1
