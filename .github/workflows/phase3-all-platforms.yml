@@ -500,7 +500,8 @@ jobs:
           Path('dist/APP-UA.txt').write_text(ua + '\n', encoding='utf-8')
           print('APP_UA=' + ua)
           PY
-          sha256sum dist/* | tee dist/SHA256SUMS.txt
+          (cd dist && sha256sum *) > "$RUNNER_TEMP/manifest"
+          mv "$RUNNER_TEMP/manifest" dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: phase3-concord-windows-amd64
@@ -605,7 +606,8 @@ jobs:
           Path('dist/APP-UA.txt').write_text(ua + '\n', encoding='utf-8')
           print('APP_UA=' + ua)
           PY
-          sha256sum dist/* | tee dist/SHA256SUMS.txt
+          (cd dist && sha256sum *) > "$RUNNER_TEMP/manifest"
+          mv "$RUNNER_TEMP/manifest" dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with: {name: phase3-concord-windows-arm64, path: dist/}
   windows-smoke:
@@ -703,9 +705,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {arch: arm64, runner: macos-15}
-          - {arch: x86_64, runner: macos-15-intel}
+        include: ${{ fromJSON(inputs.platforms == 'macos/arm64' && '[{"arch":"arm64","runner":"macos-15"}]' || inputs.platforms == 'macos/x86_64' && '[{"arch":"x86_64","runner":"macos-15-intel"}]' || '[{"arch":"arm64","runner":"macos-15"},{"arch":"x86_64","runner":"macos-15-intel"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 90
     environment: v1-public-encrypted-build
@@ -715,48 +715,85 @@ jobs:
         with:
           name: phase3-concord-macos-${{ matrix.arch }}
           path: build
-      - name: Run macOS import/start/proxy/screenshots gate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: phase3-concord-macos-${{ matrix.arch }}
+          run-id: 50681074795
+          path: previous
+      - name: Check provenance and install 0.9.6 then 0.9.7
+        env:
+          SOURCE_SHA: ${{ inputs.source_ref }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          grep -Fx "source_sha=$SOURCE_SHA" build/SOURCE-PROVENANCE.txt
+          (cd build && shasum -a 256 -c SHA256SUMS.txt)
+          test "$(uname -m)" = "$ARCH"
+          mkdir -p "$RUNNER_TEMP/mounted" "$HOME/Applications" evidence/verified
+          app="$HOME/Applications/WONDERX-V1.app"
+          for version in 0.9.6 0.9.7; do
+            dmg=$(find previous build -name "*$version-*.dmg" -print -quit)
+            test -s "$dmg"
+            hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+            bundle=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -name '*.app' -print -quit)
+            test -d "$bundle"
+            ditto "$bundle" "$app"
+            hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" | grep -F "$version"
+          done
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$binary" -verify_arch "$ARCH"
+          echo "APP_BUNDLE=$app" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/mac"
+          "$RUNNER_TEMP/mac/bin/pip" install --quiet pyautogui pillow pyobjc-framework-ApplicationServices pyobjc-framework-Quartz
+          command -v tesseract || HOMEBREW_NO_AUTO_UPDATE=1 brew install tesseract
+          open -n "$app"
+      - name: Require saved profile and live proxy before stopping
         env:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: |
-          set -euo pipefail
-          test -n "$SUBSCRIPTION_URL"
-          python3 -m venv "$RUNNER_TEMP/smoke-venv"
-          "$RUNNER_TEMP/smoke-venv/bin/python" -m pip install --disable-pip-version-check pyautogui pillow
-          python3 - <<'PY'
-          from pathlib import Path
-          p = Path('phase2/macos_simplified.py')
-          s = p.read_text()
-          old = 'pyautogui.write(args.url, interval=0.001); click(int(w*.72), int(h*.70)); time.sleep(20)'
-          new = "subprocess.run(['pbcopy'], input=args.url, text=True, check=True); pyautogui.hotkey('command', 'v'); click(int(w*.72), int(h*.70)); time.sleep(20)"
-          if old not in s: raise SystemExit('macOS URL input hook not found')
-          p.write_text(s.replace(old, new, 1))
-          PY
-          dmg=$(find build -maxdepth 1 -name '*.dmg' | head -1); test -s "$dmg"
-          mkdir -p "$RUNNER_TEMP/mounted" evidence
-          hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
-          app=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -type d -name '*.app' | head -1); test -n "$app"
-          ditto "$app" "$RUNNER_TEMP/wonderx-smoke.app"
-          hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
-          open -n "$RUNNER_TEMP/wonderx-smoke.app"
-          "$RUNNER_TEMP/smoke-venv/bin/python" phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence &
-          smoke_pid=$!
-          (sleep 2100; kill "$smoke_pid" 2>/dev/null || true) &
-          watchdog_pid=$!
-          set +e
-          wait "$smoke_pid"
-          smoke_rc=$?
-          set -e
-          kill "$watchdog_pid" 2>/dev/null || true
-          wait "$watchdog_pid" 2>/dev/null || true
-          test "$smoke_rc" -eq 0
-          test -s evidence/light-idle.png -a -s evidence/light-running.png -a -s evidence/dark-idle.png -a -s evidence/dark-running.png
-          if grep -Eirqs --include='*.log' 'Legacy request failed|startup failed|red toast' "$HOME/Library/Application Support/"*WONDERX* "$HOME/Library/Logs/"*WONDERX*; then exit 1; fi
+          "$RUNNER_TEMP/mac/bin/python" -u phase2/mac_import.py
+      - name: Encrypt screen diagnostics
+        if: always()
+        run: |
+          cat >"$RUNNER_TEMP/cert" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEEzCCAnugAwIBAgIURRZlPp/vTWcwTaluXvQMVUAZP7swDQYJKoZIhvcNAQEL
+          BQAwGTEXMBUGA1UEAwwOQ0ktZGlhZ25vc3RpY3MwHhcNMjYxMjI2MTY0OTAwWhcN
+          MjYxMjI4MTY0OTAwWjAZMRcwFQYDVQQDDA5DSS1kaWFnbm9zdGljczCCAaIwDQYJ
+          KoZIhvcNAQEBBQADggGPADCCAYoCggGBAMVYF22WYki3KOmxKlTjRsqIYWKzEHp9
+          wxtpVrgOaO+wS5tN06r24Z10OTf1iEUWdd+wTIK+tSSBO483bNgetK2alrNLBYYB
+          Ja51yRaX9yPztIkMGif5LjceTo26zNcclgcXuXteVBI97129SgNlDdxNEbBQduua
+          6R3onhDFxlukJvelg1iOLkTbURNUH3skX+/MiRDHuGcPJ03nS6WXBv32kqRSqdoK
+          myqwfvfXz5ulzJq7Ql8CF0LeskNc7UXwJvDx8CLTEISu3bHaagATGRduMmR1LjOV
+          DZOsmgrsIqiVhvaoMMzL3SSCCJvgu2HQxglxS5Ippsrn5AHb7K5XilibHEDcudau
+          SJ8nob3wCx9Jyy1VGB9figredcpO0v5KHxfJHXLFnWfJcUsbzQLGYTQNIBQoulWo
+          iBIY1bBqzeUCiLe9Q8kMRgNImRaEbEH5xKQRStPzD6LVBYCILvWzVT+g23i7WnSr
+          H52a6sE+BnnIBkYcPD8C/44D5r3lU1S4QQIDAQABo1MwUTAdBgNVHQ4EFgQU47jd
+          FakWUbH12R8EcnsCyCMiFm8wHwYDVR0jBBgwFoAU47jdFakWUbH12R8EcnsCyCMi
+          Fm8wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAo1zloNyeKDBb
+          JB69YLukmogjTjKMwzO39+K9hOM3M09q2AddVLrKaj9a0Ec5V/fwNYs1pDSetbq/
+          2GjE+by23YrrcVzd/53JXWDXt718x6vxzDWCCnpEYbo2qec30A4OCGhoOZqsnNvv
+          ze2g7Fzn1/eYXffVpORsTzrDGoXbm+WEZXQLOchuFmryBGARwz0iIhlX6ajNMjen
+          8faP6lBX05uaSwk5zlQroFjCwrpgPdKdAYzXi58MH3Rp0OwsuAHYPIG8/cdIBvpe
+          yy/ngjWfHTpyJpx7MyLRPm9tqRjRa2fHQpOygmrsQdh9WsHfY/8fQ6qYbOBk93mR
+          xj2EQ2eFusaeAw3GSDb2jLwnB/Je/ThKONfPr12Wh9zPaosdEMDhGB57QlVrJqRE
+          9A0k8OMNvs9MHSMQPdWvzvEvWL1g230+NlplqKOtpPS4bdCU9opkOCVoYBazUdfV
+          GDbuikCtvzzd2uxXdVDxqPTovhAmoBhE/sz5A3E4rrri76e4VO32
+          -----END CERTIFICATE-----
+          CERT
+          for image in evidence/*.png; do
+            if test -s "$image"; then
+              openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$image" -out "evidence/verified/$(basename "$image").cms" "$RUNNER_TEMP/cert"
+            fi
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: phase3-macos-smoke-${{ matrix.arch }}-${{ github.run_id }}
-          path: evidence/*-country.json
+          name: smoke-mac-${{ matrix.arch }}-${{ github.run_id }}
+          path: evidence/verified/
+          retention-days: 1
 
   android-smoke:
     name: Android ${{ matrix.arch }} smoke
