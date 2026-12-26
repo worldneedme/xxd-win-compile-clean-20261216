@@ -191,6 +191,56 @@ jobs:
               print('diagnostic_confirm_clicked=true')
           PY
 
+      - name: Wait for diagnostic profile or five-minute bound
+        if: ${{ always() && inputs.diagnostic_only == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          python3 - <<'PY'
+          import re, subprocess, time
+          import xml.etree.ElementTree as ET
+
+          excluded = {
+              'Profile', 'Profiles', 'Dashboard', 'Home', 'Proxies',
+              'Settings', 'Status', 'Add profile', 'Proxy group',
+          }
+
+          def profile_visible():
+              raw = subprocess.run(
+                  ['adb', 'exec-out', 'uiautomator', 'dump', '/dev/tty'],
+                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False,
+              ).stdout.decode('utf-8', 'replace')
+              start, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
+              if start < 0 or end < start:
+                  return False
+              try:
+                  root = ET.fromstring(raw[start:end + len('</hierarchy>')])
+              except ET.ParseError:
+                  return False
+              for node in root.iter():
+                  bounds = node.attrib.get('bounds', '')
+                  match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', bounds)
+                  label = (node.attrib.get('text') or node.attrib.get('content-desc') or '').strip()
+                  if (match and node.attrib.get('clickable') == 'true' and
+                      node.attrib.get('enabled', 'true') == 'true' and
+                      1600 <= int(match.group(2)) <= 2110 and label and
+                      label not in excluded):
+                      return True
+              return False
+
+          deadline = time.monotonic() + 300
+          elapsed = 0
+          while time.monotonic() <= deadline:
+              if profile_visible():
+                  print(f'diagnostic_profile_detected=true elapsed_seconds={elapsed}')
+                  break
+              time.sleep(10)
+              elapsed += 10
+          else:
+              print('diagnostic_profile_detected=false elapsed_seconds=300')
+          PY
+
       - name: Collect diagnostic WONDERX_DIAG log lines
         if: ${{ always() && inputs.diagnostic_only == true }}
         shell: bash
