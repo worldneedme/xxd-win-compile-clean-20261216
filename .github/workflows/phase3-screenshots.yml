@@ -12,6 +12,11 @@ on:
         required: false
         default: 'true'
         type: boolean
+      mac_only:
+        description: Run only the two macOS screenshot legs
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -19,6 +24,7 @@ permissions:
 
 jobs:
   windows:
+    if: ${{ !inputs.mac_only }}
     strategy:
       fail-fast: false
       matrix:
@@ -253,7 +259,7 @@ jobs:
           retention-days: 14
 
   android-x86_64:
-    if: ${{ inputs.include_android == 'true' }}
+    if: ${{ !inputs.mac_only && inputs.include_android == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
