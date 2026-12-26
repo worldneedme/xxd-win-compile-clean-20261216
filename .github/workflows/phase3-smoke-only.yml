@@ -191,6 +191,11 @@ jobs:
           New-Item -ItemType Directory -Force $env:EVIDENCE_DIR | Out-Null
           $tsLog = Join-Path $env:EVIDENCE_DIR 'harness-ts.log'
           New-Item -ItemType File -Force $tsLog | Out-Null
+          @{
+            smoke_harness = 'launch_ui: direct executable or runas restricted; deep-link: cold executable argv then ShellExecute/rundll32 retries'
+            screenshot_workflow = 'install setup, Start-Process installed executable, pywinauto window discovery; no deep-link gate'
+            distinction = 'smoke uses phase2/gates_win_x64.py functional gates; screenshots use phase3-screenshots.yml capture script'
+          } | ConvertTo-Json | Set-Content -Path (Join-Path $env:EVIDENCE_DIR 'harness-launch-method.json') -Encoding utf8
           $heartbeatScript = Join-Path $env:RUNNER_TEMP 'wonderx-harness-heartbeat.ps1'
           @'
           param([string]$Path)

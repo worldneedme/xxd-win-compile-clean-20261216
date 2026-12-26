@@ -78,13 +78,23 @@ _tesseract = Path(r"C:\Program Files\Tesseract-OCR\tesseract.exe")
 if _tesseract.exists(): pytesseract.pytesseract.tesseract_cmd = str(_tesseract)
 results = {"setup": str(SETUP.name), "rounds": []}
 
+def harness_ts(stage, **fields):
+    """Emit a flushed, non-sensitive phase marker for stalled-run diagnosis."""
+    safe = " ".join(f"{key}={str(value).replace(' ', '_')}" for key, value in fields.items())
+    print(f"HARNESS_TS stage={stage} {safe}".rstrip(), flush=True)
+
+harness_ts("harness_entry", import_mode=os.environ.get("IMPORT_MODE", "ui"),
+           cold_import_only=os.environ.get("COLD_IMPORT_ONLY", "0"))
+
 def launch_admin_interactive(exe):
     """Launch directly on the runner's existing administrator desktop."""
+    harness_ts("app_launch", method="direct_exe", transport="subprocess")
     p = subprocess.Popen([str(exe)], cwd=str(exe.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     return psutil.Process(p.pid)
 
 def launch_restricted_interactive(exe):
     """Use the same user's interactive desktop with a restricted token."""
+    harness_ts("app_launch", method="runas_restricted", transport="runas")
     # A previous round can leave the single-instance UI alive for a short
     # period after terminate().  Reuse that same interactive process instead
     # of treating the single-instance launcher's successful no-op as failure.
@@ -94,6 +104,7 @@ def launch_restricted_interactive(exe):
     before = {p.pid for p in psutil.process_iter(["pid", "name"])}
     subprocess.Popen(["runas", "/trustlevel:0x20000", str(exe)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 20
+    harness_ts("wait_for_process", target="WONDERX-V1", method="runas_restricted", timeout_seconds=20)
     while time.time() < deadline:
         for proc in psutil.process_iter(["pid", "name", "cmdline"]):
             if proc.pid in before or (proc.info.get("name") or "").lower() != "wonderx-v1.exe":
@@ -108,6 +119,7 @@ def launch_restricted_interactive(exe):
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     )
     deadline = time.time() + 20
+    harness_ts("wait_for_process", target="WONDERX-V1", method="runas_cmd_start", timeout_seconds=20)
     while time.time() < deadline:
         for proc in psutil.process_iter(["pid", "name", "cmdline"]):
             if proc.pid in before or (proc.info.get("name") or "").lower() != "wonderx-v1.exe":
@@ -126,6 +138,7 @@ def launch_restricted_interactive(exe):
     before = {p.pid for p in psutil.process_iter(["pid", "name"])}
     p = subprocess.Popen([str(exe)], cwd=str(exe.parent), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + 20
+    harness_ts("wait_for_process", target="WONDERX-V1", method="direct_fallback", timeout_seconds=20)
     while time.time() < deadline:
         for proc in psutil.process_iter(["pid", "name", "cmdline"]):
             if proc.pid in before or (proc.info.get("name") or "").lower() != "wonderx-v1.exe":
@@ -680,6 +693,7 @@ def deep_link_import_subscription(n, exe=None):
     def wait_for_app_shells(timeout=30):
         deadline = time.time() + timeout
         names = {"wonderx-v1.exe", "flclash.exe", "fl_clash.exe"}
+        harness_ts("wait_for_process", target="app_shells_exit", timeout_seconds=timeout)
         while time.time() < deadline:
             alive = []
             for proc in psutil.process_iter(["name"]):
@@ -713,6 +727,7 @@ def deep_link_import_subscription(n, exe=None):
     for scheme in schemes:
         deep_link = f"{scheme}://install-config?{query}"
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
+        harness_ts("deep_link_dispatch", transport="exe_argv_then_shell_execute", scheme=scheme)
         try:
             # On a cold Windows Flutter start, ShellExecute can win the
             # single-instance race before app_links is attached. Start the
@@ -737,6 +752,7 @@ def deep_link_import_subscription(n, exe=None):
         # the process is visible, so traverse the app-owned dialog briefly until
         # the profile appears. This is keyboard-only; never click the form.
         confirmation_attempts = 0
+        harness_ts("wait_for_confirmation", target="owned_profile_confirmation", timeout_seconds=60)
         for confirmation_attempt in range(10):
             time.sleep(6 if confirmation_attempt == 0 else 2)
             try:
@@ -802,6 +818,7 @@ def deep_link_import_subscription(n, exe=None):
         row["confirmation_attempts"] = confirmation_attempts
         stage("wait-for-profile")
         deadline = time.time() + 120
+        harness_ts("wait_for_profile", target="app_owned_profile_file", timeout_seconds=120)
         while time.time() < deadline:
             if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
                 row["status"] = "profile-file-observed"
@@ -824,6 +841,7 @@ def deep_link_import_subscription(n, exe=None):
                 time.sleep(8)
                 dismiss_external_ok_dialog()
                 os.startfile(deep_link)
+                harness_ts("wait_for_profile", target="app_owned_profile_file", method="running_shell_retry", timeout_seconds=60)
                 for _ in range(30):
                     time.sleep(2)
                     dismiss_external_ok_dialog()
@@ -1042,6 +1060,7 @@ def in_app_import_subscription(n):
 def wait_for_scheme(timeout=45):
     end = time.time() + timeout
     last = scheme_check()
+    harness_ts("wait_for_scheme", target="registered_profile_scheme", timeout_seconds=timeout)
     while time.time() < end:
         last = scheme_check()
         if any(x["registered"] for x in last):
@@ -1403,6 +1422,7 @@ def ocr():
 def click_text(*patterns, timeout=20):
     end = time.time() + timeout
     pats = [re.compile(x, re.I) for x in patterns]
+    harness_ts("wait_for_window", target="ocr_text", timeout_seconds=timeout)
     while time.time() < end:
         for s,x,y,w,h in ocr():
             # The hosted runner leaves a terminal behind the app. Restrict
@@ -1605,6 +1625,7 @@ def click_accessible(label, timeout=10):
     labelled bounds so the parent receives the same physical press as a user.
     """
     end = time.time() + timeout
+    harness_ts("wait_for_window", target="accessible_label", timeout_seconds=timeout)
     while time.time() < end:
         candidates = []
         for win in owned_windows():
@@ -1652,6 +1673,7 @@ def owned_windows():
 def wait_for_content_page(label, timeout=12):
     """Distinguish the content header from the similarly named side navigation."""
     deadline = time.time() + timeout
+    harness_ts("wait_for_window", target="content_page", label=label, timeout_seconds=timeout)
     while time.time() < deadline:
         for win in owned_windows():
             try:
@@ -1876,6 +1898,7 @@ def send_unicode_text(text):
 
 def wait_for_edit_text(edit, expected, timeout=5):
     deadline = time.time() + timeout
+    harness_ts("wait_for_ui", target="edit_text_commit", timeout_seconds=timeout)
     while time.time() < deadline:
         try:
             value = owned_edit_value(edit)
@@ -3332,6 +3355,7 @@ def verify_flag_country(n, expected):
     refresh_controls = []
     deadline = time.time() + 60
     last_refresh = 0.0
+    harness_ts("wait_for_window", target="country_flag", timeout_seconds=60)
     while time.time() < deadline:
         try:
             codes = accessible_flag_codes()
@@ -3446,6 +3470,7 @@ def one_round(n):
         database_after = []
         database_created = False
         profile = None
+        harness_ts("wait_for_profile", target="profile_and_database_commit", timeout_seconds=30)
         while time.time() < import_deadline:
             new_profiles = imported_profile_paths(roots) - profiles_before
             database_after = profile_database_state(roots)
