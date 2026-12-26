@@ -32,6 +32,11 @@ on:
         required: false
         type: string
         default: 'false'
+      network_diagnostic:
+        description: Compare post-confirmation Android import/network state on 0.9.6 and 0.9.7
+        required: false
+        type: string
+        default: 'false'
 
 permissions:
   contents: read
@@ -332,6 +337,195 @@ jobs:
           payload['dialog_probe'] = probe
           evidence.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
           print(json.dumps({'dialog_probe': probe}, ensure_ascii=False, sort_keys=True))
+          PY
+
+      - name: Diagnose post-confirmation Android import and network state
+        if: ${{ always() && inputs.network_diagnostic == 'true' && (matrix.version == '0.9.6' || matrix.version == '0.9.7') }}
+        shell: bash
+        env:
+          SOURCE_VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          python3 - <<'PY'
+          import json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          PKG = 'com.follow.clash'
+          ADB = str(Path(os.environ.get('ANDROID_HOME', '')) / 'platform-tools' / 'adb')
+          if not Path(ADB).is_file():
+              ADB = shutil.which('adb') or 'adb'
+
+          def adb(*args, timeout=30):
+              return subprocess.run([ADB, *args], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=timeout,
+                                    check=False)
+
+          def sanitize(value):
+              text = value or ''
+              text = re.sub(r'(?i)\b(?:https?|clash|ss|vmess|trojan|socks5?)://\S+', '[redacted-url]', text)
+              text = re.sub(r'(?i)\b[0-9a-f]{8}-[0-9a-f-]{27,}\b', '[redacted-uuid]', text)
+              text = re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', '[redacted-ip]', text)
+              text = re.sub(r'\b(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b', '[redacted-host]', text)
+              text = re.sub(r'\b\d{5,}\b', '[redacted-number]', text)
+              return re.sub(r'\s+', ' ', text).strip()[:60]
+
+          def snapshot():
+              raw = adb('exec-out', 'uiautomator', 'dump', '/dev/tty', timeout=30).stdout.decode('utf-8', 'replace')
+              start, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
+              if start < 0 or end < start:
+                  return []
+              try:
+                  root = ET.fromstring(raw[start:end + len('</hierarchy>')])
+              except Exception:
+                  return []
+              rows = []
+              for node in root.iter():
+                  bounds = node.attrib.get('bounds', '')
+                  match = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', bounds)
+                  if not match:
+                      continue
+                  rows.append({
+                      'text': node.attrib.get('text', '').strip(),
+                      'desc': node.attrib.get('content-desc', '').strip(),
+                      'class': node.attrib.get('class', ''),
+                      'clickable': node.attrib.get('clickable') == 'true',
+                      'enabled': node.attrib.get('enabled', 'true') == 'true',
+                      'b': tuple(map(int, match.groups())),
+                  })
+              return rows
+
+          def label(row):
+              return row['text'] or row['desc']
+
+          positive_rx = re.compile(r'(?i)^(ok|yes|confirm|create|add|确定|确认|创建|添加)$')
+          dialog_rx = re.compile(r'(?i)(dialog|create a profile|add profile|profile from|loading|please wait|加载|等待|配置|订阅)')
+          excluded = {'Profile', 'Profiles', 'Dashboard', 'Home', 'Proxies', 'Settings', 'Status'}
+
+          def ui_state(rows):
+              dialogs = []
+              for row in rows:
+                  value = label(row)
+                  if dialog_rx.search(row['class']) or dialog_rx.search(value):
+                      dialogs.append({
+                          'class_name': row['class'][:100],
+                          'text': sanitize(value),
+                      })
+              dedup = []
+              seen = set()
+              for row in dialogs:
+                  key = (row['class_name'], row['text'])
+                  if key not in seen and (row['class_name'] or row['text']):
+                      seen.add(key); dedup.append(row)
+              buttons = [row for row in rows if row['clickable'] and row['enabled']
+                         and positive_rx.fullmatch(label(row) or '')]
+              cards = [row for row in rows if row['clickable'] and row['enabled']
+                       and 1600 <= row['b'][1] <= 2110 and label(row)
+                       and label(row) not in excluded]
+              progress = any(re.search(r'(?i)(progress|spinner|loading|wait|加载|等待)',
+                                       row['class'] + ' ' + label(row)) for row in rows)
+              return {
+                  'dialog_count': len(dedup),
+                  'dialogs': dedup[:8],
+                  'progress_indicator': bool(progress),
+                  'profile_card_visible': bool(cards),
+              }, buttons
+
+          def app_uid():
+              text = adb('shell', 'dumpsys', 'package', PKG, timeout=30).stdout.decode('utf-8', 'replace')
+              match = re.search(r'\buserId=(\d+)\b', text)
+              if match:
+                  return match.group(1)
+              fallback = adb('shell', 'run-as', PKG, 'id', '-u', timeout=20).stdout.decode('ascii', 'replace')
+              match = re.search(r'\b\d+\b', fallback)
+              return match.group(0) if match else ''
+
+          def tcp_state(uid, path):
+              result = adb('shell', 'cat', path, timeout=20)
+              states = {'SYN_SENT': 0, 'ESTABLISHED': 0}
+              ports = set()
+              if not uid:
+                  return {'SYN_SENT': 0, 'ESTABLISHED': 0, 'remote_ports': []}
+              for line in result.stdout.decode('ascii', 'replace').splitlines():
+                  fields = line.split()
+                  if len(fields) < 8 or not fields[0].rstrip(':').isdigit():
+                      continue
+                  if fields[7] != uid or fields[3] not in {'01', '02'}:
+                      continue
+                  state = 'ESTABLISHED' if fields[3] == '01' else 'SYN_SENT'
+                  states[state] += 1
+                  try:
+                      ports.add(int(fields[2].rsplit(':', 1)[1], 16))
+                  except (ValueError, IndexError):
+                      pass
+              states['remote_ports'] = sorted(ports)
+              return states
+
+          def process_state():
+              pids = [x for x in adb('shell', 'pidof', PKG, timeout=10).stdout.decode('ascii', 'replace').split() if x.isdigit()]
+              concord = False
+              clash = False
+              for pid in pids:
+                  maps = adb('shell', 'cat', f'/proc/{pid}/maps', timeout=20).stdout.decode('utf-8', 'replace')
+                  concord = concord or bool(re.search(r'(?i)(?:^|/)libconcord\.so(?:\s|$)', maps))
+                  clash = clash or bool(re.search(r'(?i)(?:^|/)libclash\.so(?:\s|$)', maps))
+              ps = adb('shell', 'ps', '-A', timeout=20).stdout.decode('utf-8', 'replace')
+              vpn_names = set()
+              for line in ps.splitlines()[1:]:
+                  fields = line.split()
+                  name = fields[0] if fields else ''
+                  if re.search(r'(?i)(vpn|tun|clash|follow)', name):
+                      vpn_names.add(name[:100])
+              return {
+                  'app_pid_present': bool(pids),
+                  'libconcord_loaded': bool(concord),
+                  'libclash_loaded': bool(clash),
+                  'vpn_process_names': sorted(vpn_names),
+              }
+
+          result = {'source_version': os.environ.get('SOURCE_VERSION', ''),
+                    'confirm_click': None, 'samples': [], 'sample_interval_seconds': 10,
+                    'sample_duration_seconds': 120}
+          rows = snapshot()
+          state, buttons = ui_state(rows)
+          if buttons:
+              row = buttons[0]
+              left, top, right, bottom = row['b']
+              adb('shell', 'input', 'tap', str((left + right) // 2),
+                  str((top + bottom) // 2), timeout=15)
+              result['confirm_click'] = {
+                  'label': label(row)[:40], 'bounds': list(row['b']), 'clicked': True,
+              }
+          else:
+              result['confirm_click'] = {'clicked': False}
+
+          uid = app_uid()
+          for elapsed in range(0, 121, 10):
+              rows = snapshot()
+              state, _ = ui_state(rows)
+              result['samples'].append({
+                  'elapsed_seconds': elapsed,
+                  'ui': state,
+                  'tcp': {
+                      'tcp': tcp_state(uid, '/proc/net/tcp'),
+                      'tcp6': tcp_state(uid, '/proc/net/tcp6'),
+                  },
+                  'process': process_state(),
+              })
+              if elapsed < 120:
+                  time.sleep(10)
+
+          Path('evidence/android-post-confirmation-network-diagnostic.json').write_text(
+              json.dumps(result, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+          print(json.dumps({
+              'source_version': result['source_version'],
+              'confirm_click': result['confirm_click'],
+              'sample_count': len(result['samples']),
+              'sample_duration_seconds': 120,
+              'sanitized': True,
+          }, sort_keys=True))
           PY
 
       - name: Record control provenance
