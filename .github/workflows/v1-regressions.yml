@@ -41,26 +41,47 @@ jobs:
             grep -Ei '(error|warning) .+ ( • | - )' "$RUNNER_TEMP/analyze.log" | awk '{print $NF}' | sort | uniq -c | tail -12 || true
             exit 1
           fi
+      - name: Prepare sanitized failure summaries
+        run: |
+          cat >"$RUNNER_TEMP/summary.py" <<'PY'
+          import re, sys, pathlib
+          data = pathlib.Path(sys.argv[1]).read_text(errors='replace')
+          groups = re.split(r'(?m)^\d+:\d+ [^\n]*?\[E\]\s*$', data)
+          print("log size", len(data), "failure count", len(groups)-1)
+          for key in ('No space left','timeout','Exception','SIG','failed to build','Timed out','unhandled','compilation failed','Unable to load asset','SocketException','FileSystemException','Test failed','Bad state','Expected:', 'Actual:', 'overflowed by', 'unavailable','No element', 'Could not resolve','Error:','No such file','Unexpected error','was not found'):
+              count=data.lower().count(key.lower())
+              if count: print(key,count)
+          for i,row in enumerate(groups[:16]):
+              frames = re.findall(r'([a-zA-Z0-9_]+_test\.dart):(\d+):\d+', row)
+              print('failure context',i,list(dict.fromkeys(frames))[-7:])
+          for line in data.splitlines():
+              m = re.search(r'([a-z0-9_]+_test\.dart): (.+?) \[E\]',line)
+              if m:
+                  import hashlib
+                  print('failed',m[1],hashlib.sha256(m[2].encode()).hexdigest()[:12])
+          PY
       - name: Test startup deduplication and narrow Android card rendering
         env:
           EXPECT_TWO_LINES: '1'
           DASHBOARD_SCREENSHOT_DIR: ${{ runner.temp }}/cards
         run: |
           set -euo pipefail
-          if ! flutter test --no-pub --reporter expanded test/application_link_startup_test.dart test/views/dashboard/android_dashboard_update_test.dart >"$RUNNER_TEMP/check.log" 2>&1; then
-            grep -Ei 'Expected:|Actual:|\[E\]|should be two lines|All tests passed|Some tests failed|[0-9]+ passed|compilation failed|Exception caught|failed to build' "$RUNNER_TEMP/check.log" | cut -c1-180 | tail -24 || true
+          if ! flutter test --no-pub --concurrency=1 --reporter expanded test/application_link_startup_test.dart test/views/dashboard/android_dashboard_update_test.dart >"$RUNNER_TEMP/check.log" 2>&1; then
+            python3 "$RUNNER_TEMP/summary.py" "$RUNNER_TEMP/check.log"
             exit 1
           fi
           grep -F 'All tests passed' "$RUNNER_TEMP/check.log"
+          df -h "$RUNNER_TEMP"
           for l in zh en; do for w in 360 412; do test -s "$DASHBOARD_SCREENSHOT_DIR/android-dashboard-$l-$w.png"; done; done
       - uses: actions/upload-artifact@v4
         with:
           name: dashboard-widget-${{ github.run_id }}
           path: ${{ runner.temp }}/cards/android-dashboard-*.png
       - name: Run widget suite
+        if: ${{ !cancelled() }}
         run: |
           if ! flutter test --no-pub --reporter expanded test/widgets/ >"$RUNNER_TEMP/widgets.log" 2>&1; then
-            grep -E '\[E\]|Some tests failed' "$RUNNER_TEMP/widgets.log" | cut -c1-125 | tail -12 || true
+            python3 "$RUNNER_TEMP/summary.py" "$RUNNER_TEMP/widgets.log"
             exit 1
           fi
           grep -F 'All tests passed' "$RUNNER_TEMP/widgets.log"
