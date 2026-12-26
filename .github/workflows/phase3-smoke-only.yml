@@ -81,7 +81,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.windows_x64_only && '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]}' || '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}') }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    # ARM64 is diagnostic-bounded; x64 retains the existing 120-minute budget.
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 20 || 120 }}
     environment: v1-public-encrypted-build
     steps:
       - uses: actions/checkout@v4
