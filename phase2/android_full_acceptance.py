@@ -556,7 +556,17 @@ def dashboard():
         time.sleep(1)
     raise RuntimeError("Dashboard page was not reachable after bounded back navigation")
 
-def select_chinese(which):
+def region(label):
+    for code, words in (("SG","新加坡|狮城|🇸🇬"), ("JP","日本|东京|大阪|🇯🇵"), ("AU","澳大利亚|澳洲|悉尼|🇦🇺"),
+            ("US","美国|洛杉矶|纽约|西雅图|🇺🇸"), ("HK","香港|🇭🇰"), ("TW","台湾|台北|🇹🇼"),
+            ("DE","德国|法兰克福|🇩🇪"), ("CA","加拿大|🇨🇦"), ("GB","英国|伦敦|🇬🇧"),
+            ("KR","韩国|首尔|🇰🇷"), ("NL","荷兰|🇳🇱")):
+        if re.search(words, label):
+            return code
+    return None
+
+
+def select_chinese(previous):
     tap_label(("代理组", "Proxy group", "代理", "Proxies"), 10)
     end = time.time() + 38
     candidates = {}
@@ -576,21 +586,29 @@ def select_chinese(which):
                 time.sleep(2)
                 progress("proxy-group-expanded")
                 continue
+        visible = {}
         for x in rows:
             l, t, r, b = x["b"]
             label = (x["text"] or x["desc"]).strip()
             if (x["package"] == PKG and x["clickable"] and x["enabled"]
                     and 350 <= r-l <= 500 and 165 <= b-t <= 280
-                    and t >= 425 and b <= 2180 and CHINESE.search(label)):
+                    and t >= 420 and b <= 2180 and CHINESE.search(label)):
                 candidates[label] = x
-                if which is None:
-                    return {"candidate_count": len(candidates), "selection_method": "imported_default",
-                            "page": page}
-                if len(candidates) == which+1:
-                    tap(x)
-                    time.sleep(2)
-                    return {"candidate_count": len(candidates), "selected_index": which,
-                            "selection_method": "visible_proxy_tile", "page": page}
+                code = region(label)
+                if code:
+                    visible.setdefault(code, x)
+        if candidates and previous is None:
+            return {"candidate_count": len(candidates), "selection_method": "imported_default",
+                    "page": page}
+        if visible:
+            print("Visible region codes", sorted(visible), flush=True)
+            for code in ("SG","AU","JP","TW","DE","HK","US","CA","GB","KR","NL"):
+                if code == previous or code not in visible:
+                    continue
+                tap(visible[code])
+                time.sleep(2)
+                return {"candidate_count": len(candidates), "target_region":code,
+                        "selection_method":"visible_proxy_tile", "page":page}
         if len(candidates) and page < 4:
             adb("shell", "input", "swipe", "510", "1940", "510", "960", "600")
             page += 1
@@ -860,15 +878,25 @@ def main():
         # fall back to the in-app URL form or run downstream proxy gates.
         return
     results=[]
-    for dark, prefix, node_index in ((False,"light",None),(True,"dark",10)):
+    for dark, prefix in ((False,"light"),(True,"dark")):
         progress(prefix + "-imported")
         theme(dark)
         progress(prefix + "-theme")
         dashboard()
         progress(prefix + "-select")
-        selected = select_chinese(node_index)
+        if dark:
+            tap_label(("Global", "全局"), 8)
+            time.sleep(2)
+        selected = select_chinese(results[0]["country"] if dark else None)
+        print("Selection method", selected,flush=True)
         progress(prefix + "-selected")
         dashboard()
+        if dark:
+            current = [region(x["text"] or x["desc"]) for x in ui() if x["package"] == PKG
+                       and 180 <= x["b"][0] <= 240 and 350 < x["b"][1] < 580]
+            print("Dashboard region codes",current,flush=True)
+            if selected["target_region"] not in current:
+                raise RuntimeError("chosen proxy not reflected on the dashboard")
         idle=out/f"{prefix}-idle.png"; screenshot(idle); dark_check(idle,dark)
         write_dashboard_state(prefix)
         running = power(True)
