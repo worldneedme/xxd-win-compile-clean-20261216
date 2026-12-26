@@ -624,7 +624,7 @@ def open_profiles_page(method, stage_name):
 
 def accept_link_confirmation():
     """Accept only V1's confirmation for an already-dispatched URL scheme."""
-    labels = {"ok", "确定", "confirm", "确认", "yes", "是", "add", "添加"}
+    labels = {"ok", "确定", "confirm", "确认", "yes", "是", "create", "创建", "add", "添加"}
     try:
         app_pids = {w.process_id() for w in owned_windows()}
         windows = Desktop(backend="uia").windows()
@@ -642,18 +642,18 @@ def accept_link_confirmation():
                 rect = control.rectangle()
                 if rect.width() <= 0 or rect.height() <= 0:
                     continue
-                if str(control.element_info.control_type) == "Button":
+                if str(control.element_info.control_type) in {"Button", "Text", "Hyperlink"}:
                     candidates.append(control)
         except Exception:
             continue
     if len(candidates) != 1:
         return False
     try:
-        candidates[0].invoke()
+        candidates[0].click_input()
         return True
     except Exception:
         try:
-            candidates[0].click_input()
+            candidates[0].invoke()
             return True
         except Exception:
             return False
@@ -736,86 +736,26 @@ def deep_link_import_subscription(n, exe=None):
             if exe is not None:
                 subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                # Let the Flutter bootstrap reach initAppLinksListen before
-                # the registered ShellExecute retry; hosted runners often
-                # need more than one frame before the cold-start listener is
-                # attached.
-                time.sleep(20)
-            os.startfile(deep_link)
+            else:
+                os.startfile(deep_link)
         except Exception as exc:
             row["status"] = type(exc).__name__
             attempts.append(row)
             continue
         attempts.append(row)
-        # The supported client path intentionally asks for confirmation after
-        # app_links receives the URI. Flutter may finish its first frame after
-        # the process is visible, so traverse the app-owned dialog briefly until
-        # the profile appears. This is keyboard-only; never click the form.
-        confirmation_attempts = 0
+        deadline = time.monotonic() + 60
+        confirmed = False
         harness_ts("wait_for_confirmation", target="owned_profile_confirmation", timeout_seconds=60)
-        for confirmation_attempt in range(10):
-            time.sleep(6 if confirmation_attempt == 0 else 2)
-            try:
-                dismiss_external_ok_dialog()
-                # This is the app's confirmation for the already-dispatched
-                # URL scheme. Invoke only a unique OK control owned by V1;
-                # never navigate or fill the Import form by coordinates.
-                confirmed = dismiss_owned_ok_dialog() or accept_link_confirmation()
-                owned = owned_windows()
-                if owned:
-                    owned[0].set_focus()
-                if not confirmed:
-                    # Flutter's ARM64 hosted UI sometimes exposes the modal
-                    # as an anonymous surface, so UIA cannot name its
-                    # buttons. Traverse the app-owned confirmation focus ring
-                    # with a few deterministic patterns; never touch the
-                    # import form or navigate by coordinates.
-                    for presses in (2, 3, 4):
-                        pyautogui.press("tab", presses=presses, interval=0.15)
-                        pyautogui.press("enter")
-                        time.sleep(.4)
-                        if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                            break
-                    if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                        click_anonymous_link_confirmation()
-                if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                    # Re-forward the exact URL through the installed client's
-                    # argv transport on every confirmation round. A cold
-                    # Flutter shell can be visible before its link listener is
-                    # attached; one early argv is otherwise lost.
-                    if exe is not None:
-                        subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                    time.sleep(2)
-                if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                    # ARM hosted images can return from os.startfile before
-                    # the registered app_links handler receives the URI.
-                    # Re-dispatch the identical client-owned scheme through
-                    # PowerShell ShellExecute, still using URL import.
-                    shell_env = dict(os.environ)
-                    shell_env["WONDERX_SMOKE_LINK"] = deep_link
-                    subprocess.run(
-                        ["powershell", "-NoProfile", "-Command",
-                         "Start-Process -FilePath $env:WONDERX_SMOKE_LINK"],
-                        env=shell_env, capture_output=True, timeout=30, check=False)
-                    time.sleep(4)
-                    dismiss_owned_ok_dialog()
-                    if not imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                        # Last resort within the same registered URL scheme:
-                        # Windows' native FileProtocolHandler. This does not
-                        # open or fill the Import form.
-                        subprocess.Popen(
-                            ["rundll32.exe", "url.dll,FileProtocolHandler", deep_link],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-                        time.sleep(4)
-                        dismiss_owned_ok_dialog()
-                confirmation_attempts += 1
-                if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
-                    break
-            except Exception:
-                pass
-        row["app_confirmation"] = "focused-tab-tab-enter"
-        row["confirmation_attempts"] = confirmation_attempts
+        while time.monotonic() < deadline:
+            time.sleep(2)
+            if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)):
+                break
+            if accept_link_confirmation() or dismiss_owned_ok_dialog():
+                confirmed = True
+                break
+        row["app_confirmation"] = confirmed
+        row["confirmation_attempts"] = int(confirmed)
+        harness_ts("confirmation_result", clicked=int(confirmed), scheme=scheme)
         stage("wait-for-profile")
         deadline = time.time() + 120
         harness_ts("wait_for_profile", target="app_owned_profile_file", timeout_seconds=120)
@@ -3680,7 +3620,6 @@ def one_round(n):
         print(f"round {n} passed: theme={'dark' if n >= 3 else 'light'}, exit_country={country['country_code']}")
     except Exception as exc:
         process_snapshot(f"round-{n}-failure")
-        capture_raw_client_logs((install_dir, USER_APPDATA, USER_LOCALAPPDATA), f"round-{n}-failure")
         withheld = 0
         for prefix in ("idle", "connected"):
             for image_path in OUT.glob(f"{prefix}-{n}*.png"):

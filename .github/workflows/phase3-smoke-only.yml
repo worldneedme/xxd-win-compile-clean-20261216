@@ -273,7 +273,13 @@ jobs:
         if: ${{ always() }}
         with:
           name: smoke-only-windows-${{ matrix.arch }}-${{ github.run_id }}
-          path: evidence/
+          path: |
+            evidence/click-safe/
+            evidence/harness-ts.log
+            evidence/failure-*.json
+            evidence/deep-link-*.json
+            evidence/import-popup-*.json
+            evidence/summary.json
 
   macos:
     if: ${{ !inputs.windows_x64_only && !inputs.windows_arm64_only }}
