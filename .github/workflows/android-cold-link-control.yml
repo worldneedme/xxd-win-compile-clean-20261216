@@ -235,6 +235,105 @@ jobs:
           print(json.dumps(out, ensure_ascii=False, sort_keys=True))
           PY
 
+          python3 - <<'PY'
+          import json, os, re, shutil, subprocess, time
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          ADB = str(Path(os.environ.get('ANDROID_HOME', '')) / 'platform-tools' / 'adb')
+          if not Path(ADB).is_file():
+              ADB = shutil.which('adb') or 'adb'
+
+          def adb(*args, timeout=30):
+              return subprocess.run([ADB, *args], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=timeout,
+                                    check=False)
+
+          def snapshot():
+              raw = adb('exec-out', 'uiautomator', 'dump', '/dev/tty', timeout=30).stdout.decode('utf-8', 'replace')
+              start, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
+              if start < 0 or end < start:
+                  return []
+              try:
+                  root = ET.fromstring(raw[start:end + len('</hierarchy>')])
+              except Exception:
+                  return []
+              rows = []
+              for node in root.iter():
+                  bounds = node.attrib.get('bounds', '')
+                  match = re.match(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', bounds)
+                  if not match:
+                      continue
+                  rows.append({
+                      'text': node.attrib.get('text', '').strip(),
+                      'desc': node.attrib.get('content-desc', '').strip(),
+                      'class': node.attrib.get('class', ''),
+                      'clickable': node.attrib.get('clickable') == 'true',
+                      'enabled': node.attrib.get('enabled', 'true') == 'true',
+                      'b': tuple(map(int, match.groups())),
+                  })
+              return rows
+
+          dialog_rx = re.compile(r'(?i)(create a profile|add profile|profile from)')
+          create_rx = re.compile(r'(?i)(create a profile|profile from)')
+          positive_rx = re.compile(r'(?i)^(ok|yes|confirm|create|add|确定|确认|创建|添加)$')
+          excluded = {'Profile', 'Profiles', 'Dashboard', 'Home', 'Proxies', 'Settings', 'Status'}
+
+          def label(row):
+              return row['text'] or row['desc']
+
+          def dialog_info(rows):
+              dialogs = [row for row in rows if dialog_rx.search(label(row))]
+              creates = [row for row in rows if create_rx.search(label(row))]
+              buttons = [row for row in rows if row['clickable'] and row['enabled']
+                         and positive_rx.fullmatch(label(row) or '')]
+              cards = [row for row in rows if row['clickable'] and row['enabled']
+                       and 1600 <= row['b'][1] <= 2110 and label(row)
+                       and label(row) not in excluded]
+              return {
+                  'dialog_node_count': len(dialogs),
+                  'create_profile_node_count': len(creates),
+                  'button_labels_bounds': [
+                      {'label': label(row)[:40], 'bounds': list(row['b'])} for row in buttons[:8]
+                  ],
+                  'profile_card_visible': bool(cards),
+                  'profile_card_count': len(cards),
+              }, buttons
+
+          probe = {'before': {}, 'clicks': [], 'dialog_cleared': False,
+                   'import_succeeded_after_clicks': False}
+          rows = snapshot()
+          info, buttons = dialog_info(rows)
+          probe['before'] = info
+          for attempt in range(1, 5):
+              if not buttons:
+                  break
+              row = buttons[0]
+              left, top, right, bottom = row['b']
+              adb('shell', 'input', 'tap', str((left + right) // 2),
+                  str((top + bottom) // 2), timeout=15)
+              time.sleep(1.5)
+              rows = snapshot()
+              after, buttons = dialog_info(rows)
+              probe['clicks'].append({
+                  'attempt': attempt,
+                  'clicked_label': label(row)[:40],
+                  'clicked_bounds': list(row['b']),
+                  'after': after,
+              })
+              if after['dialog_node_count'] == 0:
+                  probe['dialog_cleared'] = True
+                  probe['import_succeeded_after_clicks'] = after['profile_card_visible']
+                  break
+          if not probe['import_succeeded_after_clicks']:
+              probe['import_succeeded_after_clicks'] = bool(dialog_info(snapshot())[0]['profile_card_visible'])
+          evidence = Path('evidence/android-first-intent-diagnostic.json')
+          payload = json.loads(evidence.read_text(encoding='utf-8')) if evidence.is_file() else {}
+          payload['dialog_probe'] = probe
+          evidence.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+          print(json.dumps({'dialog_probe': probe}, ensure_ascii=False, sort_keys=True))
+          PY
+
       - name: Record control provenance
         if: always()
         shell: bash
