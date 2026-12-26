@@ -574,6 +574,11 @@ jobs:
           python tools/phase3/protocols/apply_protocols.py concord
           bash tools/concord-v1/apply-v1-manual-delay.sh concord
           bash tools/concord-v1/legacy/native.sh concord
+          python tools/phase3/install_legacy_win.py
+          # 0.9.7 exposes ControlService as a trait; invoke its methods on
+          # Control instead of using the removed trait-associated syntax.
+          perl -0pi -e 's/ControlService::\$method\(c,from_value\(\$args\)/c.\$method(from_value(\$args)/g' concord/bins/desktop/src/legacy/mod.rs
+          python tools/phase3/rpc_audit.py
           python tools/phase3/patch_concord.py
           echo WINARM_AFTER_PATCH
           printf '\nset(CMAKE_SYSTEM_PROCESSOR ARM64)\nset(OPENSSL_NO_ASM ON CACHE BOOL "" FORCE)\n' >> concord/cmake/boring-arm64-windows.cmake
@@ -613,13 +618,16 @@ jobs:
   windows-smoke:
     name: Windows ${{ matrix.arch }} overwrite/import/run smoke
     needs: [windows-reuse, windows-arm64]
+    if: >-
+      ${{ !cancelled() &&
+      ((inputs.platforms == 'windows/arm64' && needs.windows-arm64.result == 'success') ||
+       (inputs.platforms == 'windows/amd64' && needs.windows-reuse.result == 'success') ||
+       (needs.windows-reuse.result == 'success' && needs.windows-arm64.result == 'success')) }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {arch: x64, runner: windows-latest, artifact: phase3-concord-windows-amd64, previous_artifact: phase3-concord-windows-amd64, setup_glob: '*windows-amd64-setup.exe'}
-          - {arch: arm64, runner: windows-11-arm, artifact: phase3-concord-windows-arm64, previous_artifact: phase3-concord-windows-arm64, setup_glob: '*windows-arm64-setup.exe'}
-    runs-on: ${{ matrix.runner }}
+        arch: ${{ fromJSON(inputs.platforms == 'windows/arm64' && '["arm64"]' || inputs.platforms == 'windows/amd64' && '["x64"]' || '["x64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'windows-11-arm' || 'windows-latest' }}
     timeout-minutes: 180
     environment: v1-public-encrypted-build
     steps:
@@ -627,21 +635,40 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          name: ${{ matrix.artifact }}
+          name: ${{ matrix.arch == 'arm64' && 'phase3-concord-windows-arm64' || 'phase3-concord-windows-amd64' }}
           path: build
+      - name: Check installed architecture inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd build
+          grep -Fx "source_sha=$SOURCE_REF" SOURCE-PROVENANCE.txt
+          sha256sum -c SHA256SUMS.txt
+          python - *.zip '${{ matrix.arch }}' <<'PY'
+          import struct, sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              for base in ("wonderx-v1.exe","flclashcore.exe"):
+                  names = [n for n in z.namelist() if n.split("/")[-1].lower() == base]
+                  assert len(names) == 1
+                  with z.open(names[0]) as f:
+                      h=f.read(4096)
+                  off=struct.unpack_from("<I",h,60)[0]
+                  assert h[:2]==b"MZ" and h[off:off+4]==b"PE\0\0"
+                  assert struct.unpack_from("<H",h,off+4)[0]=={"arm64":0xaa64, "x64":0x8664}[sys.argv[2]]
+          PY
       - name: Download previous release before overwrite
         uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
           repository: worldneedme/xxd-win-compile-clean-20261216
           run-id: 50681074795
-          name: ${{ matrix.previous_artifact }}
+          name: ${{ matrix.arch == 'arm64' && 'phase3-concord-windows-arm64' || 'phase3-concord-windows-amd64' }}
           path: previous
       - name: Install previous package before overwrite
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $old = Get-ChildItem previous -Filter '${{ matrix.setup_glob }}' | Select-Object -First 1
+          $old = Get-ChildItem previous -Filter '${{ matrix.arch == 'arm64' && '*windows-arm64-setup.exe' || '*windows-amd64-setup.exe' }}' | Select-Object -First 1
           if (-not $old -or $old.Name -notlike '*0.9.6-*') { throw 'previous 0.9.6 setup missing' }
           Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Install Windows smoke tooling
@@ -654,7 +681,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $setup = Get-ChildItem build -Filter '${{ matrix.setup_glob }}' | Select-Object -First 1
+          $setup = Get-ChildItem build -Filter '${{ matrix.arch == 'arm64' && '*windows-arm64-setup.exe' || '*windows-amd64-setup.exe' }}' | Select-Object -First 1
           if (-not $setup) { throw 'new setup.exe missing' }
           Start-Process $setup.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           $desktopCandidates = @(
@@ -678,7 +705,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:SUBSCRIPTION_URL)) { throw 'subscription secret missing' }
-          $setup = Get-ChildItem build -Filter '${{ matrix.setup_glob }}' | Select-Object -First 1
+          $setup = Get-ChildItem build -Filter '${{ matrix.arch == 'arm64' && '*windows-arm64-setup.exe' || '*windows-amd64-setup.exe' }}' | Select-Object -First 1
           # The hosted Flutter text field is a real edit controller.  Paste the
           # secret from the clipboard so URL punctuation is not transformed by
           # pyautogui keyboard layout handling; keep the UI/database checks.
@@ -691,12 +718,16 @@ jobs:
       - name: Require private screenshot data to be masked before upload
         run: python v1_click_safe_screenshots.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: phase3-windows-smoke-${{ matrix.arch }}-${{ github.run_id }}
           path: |
             evidence/click-safe/
             evidence/exit-region-summary.json
             evidence/profile-import-state-*.json
+            evidence/deep-link-stage-*.json
+            evidence/flag-country-*.json
+            evidence/deep-link-retries-*.json
 
   macos-smoke:
     name: macOS ${{ matrix.arch }} smoke
