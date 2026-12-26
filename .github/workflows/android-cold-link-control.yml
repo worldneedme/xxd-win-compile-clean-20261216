@@ -5,7 +5,7 @@ on:
     inputs:
       source_release_id:
         description: Temporary draft release containing the 0.9.7 APK
-        required: true
+        required: false
         type: string
       baseline_artifact_id:
         description: 0.9.6 x86_64 APK artifact ID (not the baseline smoke evidence artifact)
@@ -37,6 +37,16 @@ on:
         required: false
         type: string
         default: 'false'
+      diagnostic_only:
+        description: Run one non-gate control directly from a diagnostic build artifact
+        required: false
+        type: boolean
+        default: false
+      diagnostic_artifact_id:
+        description: Actions artifact ID containing the diagnostic Android x86_64 APK
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -52,20 +62,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - version: '0.9.6'
-            apk_source: baseline-artifact
-            apk_name: fl_clash-0.9.6-android-x86_64.apk
-          - version: '0.9.6-concord-1219'
-            apk_source: legacy-artifact
-            apk_name: fl_clash-0.9.6-android-x86_64.apk
-          - version: '58cc66b'
-            apk_source: source-artifact
-            apk_name: fl_clash-0.9.7-android-x86_64.apk
-          - version: '0.9.7'
-            apk_source: formal-draft
-            apk_name: WONDERX-V1-0.9.7-android-x86_64.apk
+      matrix: ${{ fromJSON(inputs.diagnostic_only && '{"include":[{"version":"DIAG-NOT-FOR-RELEASE","apk_source":"diagnostic-artifact","apk_name":"fl_clash-0.9.7-android-x86_64.apk"}]}' || '{"include":[{"version":"0.9.6","apk_source":"baseline-artifact","apk_name":"fl_clash-0.9.6-android-x86_64.apk"},{"version":"0.9.6-concord-1219","apk_source":"legacy-artifact","apk_name":"fl_clash-0.9.6-android-x86_64.apk"},{"version":"58cc66b","apk_source":"source-artifact","apk_name":"fl_clash-0.9.7-android-x86_64.apk"},{"version":"0.9.7","apk_source":"formal-draft","apk_name":"WONDERX-V1-0.9.7-android-x86_64.apk"}]}') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -76,6 +73,7 @@ jobs:
           BASELINE_ARTIFACT_ID: ${{ inputs.baseline_artifact_id }}
           MIDDLE_ARTIFACT_ID: ${{ inputs.middle_artifact_id }}
           LEGACY_ARTIFACT_ID: ${{ inputs.legacy_artifact_id }}
+          DIAGNOSTIC_ARTIFACT_ID: ${{ inputs.diagnostic_artifact_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -94,6 +92,12 @@ jobs:
             tmp=$(mktemp --suffix=.zip)
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$LEGACY_ARTIFACT_ID/zip" > "$tmp"
             unzip -p "$tmp" 'fl_clash-0.9.6-android-x86_64.apk' > "build/${{ matrix.apk_name }}"
+            rm -f "$tmp"
+          elif [ '${{ matrix.apk_source }}' = diagnostic-artifact ]; then
+            test -n "$DIAGNOSTIC_ARTIFACT_ID"
+            tmp=$(mktemp --suffix=.zip)
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$DIAGNOSTIC_ARTIFACT_ID/zip" > "$tmp"
+            unzip -p "$tmp" 'fl_clash-0.9.7-android-x86_64.apk' > "build/${{ matrix.apk_name }}"
             rm -f "$tmp"
           else
             asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq '.[] | select(.name == "WONDERX-V1-0.9.7-android-x86_64.apk") | .id')
@@ -146,6 +150,17 @@ jobs:
           apk="build/${{ matrix.apk_name }}"
           python3 -m pip install --disable-pip-version-check --no-input Pillow
           python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+
+      - name: Collect diagnostic WONDERX_DIAG log lines
+        if: ${{ always() && inputs.diagnostic_only == true }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          adb logcat -d -v brief | grep 'WONDERX_DIAG' > evidence/WONDERX-DIAG.log || true
+          count=$(wc -l < evidence/WONDERX-DIAG.log)
+          printf 'WONDERX_DIAG_line_count=%s\n' "$count"
+          sed -n '1,200p' evidence/WONDERX-DIAG.log
 
       - name: Diagnose 0.9.7 first-intent failure (sanitized)
         if: ${{ always() && inputs.diagnostic_mode == 'true' && matrix.version == '0.9.7' }}
