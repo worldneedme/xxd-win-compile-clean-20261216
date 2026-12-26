@@ -158,6 +158,7 @@ jobs:
               'database_file_count': row.get('storage',{}).get('database_file_count'),
               'run_as_returncode': row.get('storage',{}).get('run_as_returncode'),
               'logcat': row.get('logcat',{}),
+              'ui': row.get('ui',{}),
           }
           Path('evidence/cold-link-control-summary.json').write_text(json.dumps(row, indent=2))
           print(json.dumps(row, sort_keys=True))

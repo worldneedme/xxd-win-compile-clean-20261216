@@ -104,13 +104,25 @@ def control_logcat_meta():
         return sum(bool(rx.search(line)) for line in lines)
     failure_categories = []
     for name, pattern in (
-        ("exception", r"exception|fatal exception"),
-        ("error", r"\berror\b|\bfailed\b|\bfailure\b"),
+        ("parse", r"parse|yaml|json|decode|deserialize|validate|validation"),
+        ("save", r"save|persist|database|sqlite|write.*profile|profile.*write"),
         ("timeout", r"timeout|timed out"),
-        ("invalid_or_missing", r"invalid|cannot|unable|not found|missing"),
     ):
         if count(pattern):
             failure_categories.append(name)
+    if count(r"\bexception\b|\berror\b|\bfailed\b|\bfailure\b"):
+        failure_categories.append("generic_error")
+    failure_classes = []
+    for line in lines:
+        if re.search(r"(?i)(?:subscription\s+)?import\s+(?:failed|failure)", line):
+            for token in re.findall(r"\b[A-Za-z][A-Za-z0-9_.-]*(?:Exception|Error|Failure)?\b", line):
+                if token.lower() not in {"subscription", "import", "failed", "failure"}:
+                    failure_classes.append(token)
+                    break
+    kernel_codes = sorted(set(re.findall(
+        r"(?i)(?:concord|kernel|core)[^\n]{0,80}?(?:error|code|status)[=: ]+([A-Z][A-Z0-9_.-]+|\d+)",
+        "\n".join(lines),
+    )))
     return {
         "returncode": int(result.returncode),
         "line_count": len(lines),
@@ -118,7 +130,25 @@ def control_logcat_meta():
         "scheme_clash_seen": bool(count(r"clash(?::|[^a-z].*scheme)")),
         "dart_link_processing_count": count(r"app[_ -]?links|linkstream|initiallink|linkplugin|deep.?link|uri[_ -]?link"),
         "import_call_started_count": count(r"install-config|import.*profile|profile.*(import|create|save|add)"),
+        "install_link_received_count": count(r"(?:link|uri|intent).{0,30}received|received.{0,30}(?:link|uri|intent)"),
+        "queue_consumed_count": count(r"(?:queue|pending).{0,40}(?:consum|replay|process)|(?:consum|replay).{0,40}(?:queue|pending)"),
+        "import_failure_classes": sorted(set(failure_classes))[:8],
+        "kernel_error_codes": kernel_codes[:8],
         "failure_categories": failure_categories,
+    }
+
+def control_ui_meta():
+    """Report only whether the Add profile label is in a dialog-like UI."""
+    rows = ui()
+    add = [x for x in rows if x["enabled"] and
+           (x["text"].strip() == "Add profile" or x["desc"].strip() == "Add profile")]
+    actions = [x for x in rows if x["enabled"] and
+               (x["text"].strip() in {"OK", "Cancel", "Retry", "Confirm", "确定", "取消", "重试"} or
+                x["desc"].strip() in {"OK", "Cancel", "Retry", "Confirm", "确定", "取消", "重试"})]
+    return {
+        "add_profile_label_visible": bool(add),
+        "add_profile_dialog_visible": bool(add and actions),
+        "action_control_count": len(actions),
     }
 
 def wait_profile_import(timeout=45):
@@ -405,7 +435,8 @@ def import_profile(url):
                              "confirmation_attempts": 1,
                              "launch_to_intent_ms": launch_to_intent_ms,
                              "storage": control_storage_meta(),
-                             "logcat": control_logcat_meta()})
+                             "logcat": control_logcat_meta(),
+                             "ui": control_ui_meta()})
                 (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
                 return
             time.sleep(1)
@@ -413,7 +444,8 @@ def import_profile(url):
                      "confirmation_attempts": 1,
                      "launch_to_intent_ms": launch_to_intent_ms,
                      "storage": control_storage_meta(),
-                     "logcat": control_logcat_meta()})
+                     "logcat": control_logcat_meta(),
+                     "ui": control_ui_meta()})
         (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
         raise RuntimeError("Android first deep-link control did not create an app-owned profile")
     # Re-deliver once after the cold-start Flutter listener has had time to
