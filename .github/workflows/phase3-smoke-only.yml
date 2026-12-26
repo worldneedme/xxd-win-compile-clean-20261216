@@ -197,6 +197,11 @@ jobs:
         id: redact_gui
         if: always()
         shell: pwsh
+        env:
+          # COLD_IMPORT_ONLY is a functional gate and does not create rule-page PNGs.
+          # Keep the privacy gate fail-closed while allowing smoke runs with the
+          # separate RULE_UI_GATE disabled to scan dashboard evidence only.
+          WONDERX_SCREENSHOT_DASHBOARD_ONLY: ${{ inputs.rule_ui_gate && '0' || '1' }}
         run: |
           $ErrorActionPreference = 'Stop'
           python v1_click_safe_screenshots.py
