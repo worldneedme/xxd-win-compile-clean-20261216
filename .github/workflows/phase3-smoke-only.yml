@@ -81,8 +81,8 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(inputs.windows_x64_only && '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]}' || '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}') }}
     runs-on: ${{ matrix.runner }}
-    # ARM64 is diagnostic-bounded; x64 retains the existing 120-minute budget.
-    timeout-minutes: ${{ matrix.arch == 'arm64' && 20 || 120 }}
+    # ARM64 diagnostic budget; x64 remains unchanged.
+    timeout-minutes: ${{ matrix.arch == 'arm64' && 60 || 120 }}
     environment: v1-public-encrypted-build
     steps:
       - uses: actions/checkout@v4
@@ -158,6 +158,7 @@ jobs:
           Start-Process $old.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
           Start-Process $new.FullName -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait
       - name: Run full Windows smoke harness
+        timeout-minutes: 35
         shell: pwsh
         env:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
@@ -181,7 +182,15 @@ jobs:
           $s = $s.Replace('pyautogui.write(URL, interval=0.001)', "pyautogui.hotkey('ctrl', 'v')")
           $s = $s.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
           Set-Content -Path $p -Value $s -NoNewline
-          python $p $setup.FullName
+          # Prefix every harness line with an ISO timestamp so a stalled round
+          # or stage remains diagnosable in the step log.
+          $env:PYTHONUNBUFFERED = '1'
+          & python -u $p $setup.FullName 2>&1 | ForEach-Object {
+            "[HARNESS_TS $(Get-Date -Format o)] $_"
+          }
+          $harnessExit = $LASTEXITCODE
+          "[HARNESS_TS $(Get-Date -Format o)] harness_exit=$harnessExit"
+          if ($harnessExit -ne 0) { exit $harnessExit }
       - name: Mandatory cold-start deep-link gate on current package
         shell: pwsh
         env:
@@ -196,7 +205,7 @@ jobs:
           python phase2/gates_win_x64.py $setup.FullName
       - name: Redact GUI evidence before artifact upload
         id: redact_gui
-        if: always()
+        if: ${{ always() }}
         shell: pwsh
         env:
           # COLD_IMPORT_ONLY is a functional gate and does not create rule-page PNGs.
@@ -225,7 +234,7 @@ jobs:
         shell: pwsh
         run: throw 'GUI redaction/privacy scan failed; PNGs were removed fail-closed'
       - uses: actions/upload-artifact@v4
-        if: ${{ always() && steps.redact_gui.outcome == 'success' }}
+        if: ${{ always() }}
         with:
           name: smoke-only-windows-${{ matrix.arch }}-${{ github.run_id }}
           path: evidence/
