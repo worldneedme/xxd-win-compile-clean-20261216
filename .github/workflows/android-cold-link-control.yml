@@ -17,6 +17,11 @@ on:
         required: true
         type: string
         default: '17669490979'
+      middle_artifact_id:
+        description: 0.9.7 pre-formal x86_64 APK artifact built from 58cc66b
+        required: true
+        type: string
+        default: '17838644956'
 
 permissions:
   contents: read
@@ -37,6 +42,9 @@ jobs:
           - version: '0.9.6'
             apk_source: baseline-artifact
             apk_name: fl_clash-0.9.6-android-x86_64.apk
+          - version: '58cc66b'
+            apk_source: source-artifact
+            apk_name: fl_clash-0.9.7-android-x86_64.apk
           - version: '0.9.7'
             apk_source: formal-draft
             apk_name: WONDERX-V1-0.9.7-android-x86_64.apk
@@ -48,6 +56,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ inputs.source_release_id }}
           BASELINE_ARTIFACT_ID: ${{ inputs.baseline_artifact_id }}
+          MIDDLE_ARTIFACT_ID: ${{ inputs.middle_artifact_id }}
         shell: bash
         run: |
           set -euo pipefail
@@ -56,6 +65,11 @@ jobs:
             tmp=$(mktemp --suffix=.zip)
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$BASELINE_ARTIFACT_ID/zip" > "$tmp"
             unzip -p "$tmp" 'fl_clash-0.9.6-android-x86_64.apk' > "build/${{ matrix.apk_name }}"
+            rm -f "$tmp"
+          elif [ '${{ matrix.apk_source }}' = source-artifact ]; then
+            tmp=$(mktemp --suffix=.zip)
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$MIDDLE_ARTIFACT_ID/zip" > "$tmp"
+            unzip -p "$tmp" 'fl_clash-0.9.7-android-x86_64.apk' > "build/${{ matrix.apk_name }}"
             rm -f "$tmp"
           else
             asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq '.[] | select(.name == "WONDERX-V1-0.9.7-android-x86_64.apk") | .id')
@@ -129,6 +143,7 @@ jobs:
               'profile_file_count': row.get('storage',{}).get('profile_file_count'),
               'database_file_count': row.get('storage',{}).get('database_file_count'),
               'run_as_returncode': row.get('storage',{}).get('run_as_returncode'),
+              'logcat': row.get('logcat',{}),
           }
           Path('evidence/cold-link-control-summary.json').write_text(json.dumps(row, indent=2))
           print(json.dumps(row, sort_keys=True))

@@ -95,6 +95,32 @@ def control_storage_meta():
         "database_file_count": len(database_files),
     }
 
+def control_logcat_meta():
+    """Classify first-intent logcat without retaining text, URLs, or config."""
+    result = adb("logcat", "-d", "-v", "brief", timeout=30)
+    lines = result.stdout.decode("utf-8", "replace").splitlines()
+    def count(pattern):
+        rx = re.compile(pattern, re.I)
+        return sum(bool(rx.search(line)) for line in lines)
+    failure_categories = []
+    for name, pattern in (
+        ("exception", r"exception|fatal exception"),
+        ("error", r"\berror\b|\bfailed\b|\bfailure\b"),
+        ("timeout", r"timeout|timed out"),
+        ("invalid_or_missing", r"invalid|cannot|unable|not found|missing"),
+    ):
+        if count(pattern):
+            failure_categories.append(name)
+    return {
+        "returncode": int(result.returncode),
+        "line_count": len(lines),
+        "activity_view_received": bool(count(r"android\.intent\.action\.VIEW|ACTION_VIEW")),
+        "scheme_clash_seen": bool(count(r"clash(?::|[^a-z].*scheme)")),
+        "dart_link_processing_count": count(r"app[_ -]?links|linkstream|initiallink|linkplugin|deep.?link|uri[_ -]?link"),
+        "import_call_started_count": count(r"install-config|import.*profile|profile.*(import|create|save|add)"),
+        "failure_categories": failure_categories,
+    }
+
 def wait_profile_import(timeout=45):
     end = time.time() + timeout
     last = profile_gate_state(ui())
@@ -378,14 +404,16 @@ def import_profile(url):
                 last.update({"status": "passed-first-attempt", "first_attempt_import": True,
                              "confirmation_attempts": 1,
                              "launch_to_intent_ms": launch_to_intent_ms,
-                             "storage": control_storage_meta()})
+                             "storage": control_storage_meta(),
+                             "logcat": control_logcat_meta()})
                 (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
                 return
             time.sleep(1)
         last.update({"status": "failed-first-attempt", "first_attempt_import": False,
                      "confirmation_attempts": 1,
                      "launch_to_intent_ms": launch_to_intent_ms,
-                     "storage": control_storage_meta()})
+                     "storage": control_storage_meta(),
+                     "logcat": control_logcat_meta()})
         (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
         raise RuntimeError("Android first deep-link control did not create an app-owned profile")
     # Re-deliver once after the cold-start Flutter listener has had time to
