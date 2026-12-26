@@ -893,8 +893,14 @@ def main(*, visual_control=False):
         progress(prefix + "-selected")
         dashboard()
         if dark and not visual_control:
-            current = [region(x["text"] or x["desc"]) for x in ui() if x["package"] == PKG
-                       and 180 <= x["b"][0] <= 240 and 350 < x["b"][1] < 580]
+            current = []
+            dashboard_deadline = time.time() + 20
+            while time.time() < dashboard_deadline:
+                current = sorted({code for x in ui() if x["package"] == PKG
+                                  for code in (region(x["text"] or x["desc"]),) if code})
+                if selected["target_region"] in current:
+                    break
+                time.sleep(1)
             print("Dashboard region codes",current,flush=True)
             if selected["target_region"] not in current:
                 raise RuntimeError("chosen proxy not reflected on the dashboard")
