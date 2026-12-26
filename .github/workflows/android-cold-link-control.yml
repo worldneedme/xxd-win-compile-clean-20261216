@@ -148,15 +148,19 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p evidence
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           sleep 2
           python3 - <<'PY'
-          import json, re, subprocess
+          import json, os, re, shutil, subprocess
           from pathlib import Path
 
           PKG = 'com.follow.clash'
+          ADB = str(Path(os.environ.get('ANDROID_HOME', '')) / 'platform-tools' / 'adb')
+          if not Path(ADB).is_file():
+              ADB = shutil.which('adb') or 'adb'
 
           def adb(*args, timeout=30):
-              return subprocess.run(['adb', *args], stdout=subprocess.PIPE,
+              return subprocess.run([ADB, *args], stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, timeout=timeout,
                                     check=False)
 
