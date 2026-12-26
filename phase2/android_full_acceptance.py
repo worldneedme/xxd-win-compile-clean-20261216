@@ -39,7 +39,8 @@ def ui():
         bounds = n.attrib.get("bounds", "")
         m = re.match(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", bounds)
         if m:
-            rows.append({"text": text, "desc": desc, "class": n.attrib.get("class", ""),
+            rows.append({"text": text, "desc": desc, "package": n.attrib.get("package", ""),
+                         "class": n.attrib.get("class", ""),
                          "clickable": n.attrib.get("clickable") == "true",
                          "enabled": n.attrib.get("enabled", "true") == "true",
                          "b": tuple(map(int, m.groups()))})
@@ -519,7 +520,7 @@ def progress(stage):
                      len(label), x["b"], x["clickable"]])
     data = {"stage": stage, "foreground": foreground_app(), "rows": rows[:90]}
     print("Android stage=" + stage, flush=True)
-    (OUT / "progress.json").write_text(json.dumps(data))
+    (OUT / ("progress-" + stage + ".json")).write_text(json.dumps(data))
 
 def verify_http_204():
     for _ in range(3):
@@ -573,14 +574,14 @@ def select_chinese(which):
         adb("shell", "input", "swipe", "540", "2100", "540", "950", "500", timeout=15)
         time.sleep(2)
         rows = ui()
-        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"])]
+        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"] or x["desc"])]
         if len(candidates) > which:
             tap(candidates[which]); time.sleep(2); return {"candidate_count": len(candidates), "selected_index": which,
                                                            "selection_method": "proxy_group_after_filters_back"}
     end = time.time()+20
     while time.time() < end:
         rows = ui()
-        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"])
+        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"] or x["desc"])
                       and x["text"] not in {"代理", "配置", "配置文件", "添加配置"}]
         if len(candidates) > which:
             tap(candidates[which]); time.sleep(2); return {"candidate_count": len(candidates), "selected_index": which}
@@ -588,6 +589,7 @@ def select_chinese(which):
     # Flutter's release selector can paint rows without exposing clickable
     # UIA nodes. Use the same hosted Pixel fixed-row path and retain the later
     # real proxy/exit-country gates.
+    progress("selector-missing-nodes")
     adb("shell", "input", "tap", "540", str(560 + which * 140), timeout=15)
     time.sleep(2)
     recover_v1_foreground()
@@ -681,8 +683,8 @@ def power_row():
 
 def power(on):
     row = power_row()
-    if on and row["text"] in {"停止", "Stop", "运行中"}: return row
-    if not on and row["text"] in {"启动", "Start", "未运行"}: return row
+    if on and (row["text"] or row["desc"]) in {"停止", "Stop", "运行中"}: return row
+    if not on and (row["text"] or row["desc"]) in {"启动", "Start", "未运行"}: return row
     tap(row); time.sleep(8 if on else 5); return power_row()
 
 
@@ -818,18 +820,33 @@ def main():
         write_dashboard_state(prefix)
         running = power(True)
         progress(prefix + "-start")
-        if not foreground_app():
-            prompts = [r for r in ui() if (r["text"] or r["desc"]) in {"OK","确定","Allow","允许"} and r["clickable"]]
-            if len(prompts) == 1:
-                tap(prompts[0])
-                time.sleep(4)
+        for step in range(4):
+            rows = ui()
+            prompts = [r for r in rows if r["package"] in {
+                "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+                "com.android.vpndialogs", "com.android.systemui"} and
+                (r["text"] or r["desc"]).strip().lower() in
+                {"ok","确定","allow","允许","连接","connect"} and r["clickable"] and r["enabled"]]
+            if len(prompts) != 1:
+                break
+            print("Android permission dialog=" + prompts[0]["package"], flush=True)
+            tap(prompts[0])
+            time.sleep(4)
+            progress(prefix + "-permission-" + str(step))
         power_state = wait_power_running()
         progress(prefix + "-listener")
         ready_port = wait_for_proxy_listener()
         verify_http_204()
         country = proxy_country(ready_port)
         codes = flag_codes()
-        if country not in codes: raise RuntimeError("official CountryFlag ISO label did not match exit country")
+        for _ in range(8):
+            if country in codes:
+                break
+            time.sleep(2)
+            codes = flag_codes()
+        if country not in codes:
+            progress(prefix + "-flag-mismatch")
+            raise RuntimeError("official CountryFlag ISO label did not match exit country")
         runshot=out/f"{prefix}-running.png"; screenshot(runshot); dark_check(runshot,dark)
         power(False)
         results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"power_state":power_state,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})

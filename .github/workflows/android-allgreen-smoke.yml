@@ -235,7 +235,7 @@ jobs:
             evidence/profile-import-gate.json
             evidence/android-runtime.json
             evidence/acceptance.json
-            evidence/progress.json
+            evidence/progress-*.json
             evidence/dashboard-state-*.json
             evidence/power-state-failure.json
             evidence/subscription-update-ui.json
