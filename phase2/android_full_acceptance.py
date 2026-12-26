@@ -557,44 +557,31 @@ def dashboard():
     raise RuntimeError("Dashboard page was not reachable after bounded back navigation")
 
 def select_chinese(which):
-    try:
-        tap_label(("代理组", "Proxy group", "代理", "Proxies"), 8)
-    except RuntimeError:
-        # 0.9.7's Android Dashboard exposes the policy group as a card rather
-        # than a Proxies navigation label. Use the hosted Pixel card geometry,
-        # then keep the existing node-label hard check on the selector page.
-        adb("shell", "input", "tap", "540", "2050", timeout=15)
-        time.sleep(2)
-    # The hosted 1080x2400 layout can route the card tap to the Filters
-    # editor. Leave that page, then expose the actual Proxy group rows and
-    # select only a real Chinese node from the UI hierarchy.
-    if any(x["text"].strip().lower() == "filters" for x in ui()):
-        adb("shell", "input", "keyevent", "4", timeout=15)
-        time.sleep(1)
-        adb("shell", "input", "swipe", "540", "2100", "540", "950", "500", timeout=15)
-        time.sleep(2)
-        rows = ui()
-        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"] or x["desc"])]
-        if len(candidates) > which:
-            tap(candidates[which]); time.sleep(2); return {"candidate_count": len(candidates), "selected_index": which,
-                                                           "selection_method": "proxy_group_after_filters_back"}
-    end = time.time()+20
+    tap_label(("代理组", "Proxy group", "代理", "Proxies"), 10)
+    end = time.time() + 38
+    candidates = {}
+    page = 0
     while time.time() < end:
         rows = ui()
-        candidates = [x for x in rows if x["clickable"] and x["enabled"] and CHINESE.search(x["text"] or x["desc"])
-                      and x["text"] not in {"代理", "配置", "配置文件", "添加配置"}]
-        if len(candidates) > which:
-            tap(candidates[which]); time.sleep(2); return {"candidate_count": len(candidates), "selected_index": which}
-        time.sleep(.5)
-    # Flutter's release selector can paint rows without exposing clickable
-    # UIA nodes. Use the same hosted Pixel fixed-row path and retain the later
-    # real proxy/exit-country gates.
+        for x in rows:
+            l, t, r, b = x["b"]
+            label = (x["text"] or x["desc"]).strip()
+            if (x["package"] == PKG and x["clickable"] and x["enabled"]
+                    and 350 <= r-l <= 500 and 165 <= b-t <= 280
+                    and t >= 490 and b <= 2180 and CHINESE.search(label)):
+                candidates[label] = x
+                if len(candidates) == which+1:
+                    tap(x)
+                    time.sleep(2)
+                    return {"candidate_count": len(candidates), "selected_index": which,
+                            "selection_method": "visible_proxy_tile", "page": page}
+        if len(candidates) and page < 4:
+            adb("shell", "input", "swipe", "510", "1940", "510", "960", "600")
+            page += 1
+        time.sleep(1)
     progress("selector-missing-nodes")
-    adb("shell", "input", "tap", "540", str(560 + which * 140), timeout=15)
-    time.sleep(2)
-    recover_v1_foreground()
-    return {"candidate_count": 2, "selected_index": which,
-            "selection_method": "fixed_dashboard_card"}
+    raise RuntimeError("no matching proxy tile in group")
+
 
 def wait_for_proxy_listener(timeout=45):
     """Wait for the selected V1 core to bind before country probing."""
@@ -657,8 +644,29 @@ def proxy_country(preferred_port=None):
     capture_full_crash_diagnostics("android-proxy-country-failure")
     raise RuntimeError("proxy country probe failed")
 
-def flag_codes():
-    return {v.upper() for x in ui() for v in (x["text"], x["desc"]) if ISO.fullmatch(v.upper())}
+def require_exit_flag(country, prefix):
+    attempts = []
+    for step in range(14):
+        rows = [x for x in ui() if x["package"] == PKG and
+                45 <= x["b"][0] < 185 and 360 < x["b"][1] < 740 and
+                x["b"][2] < 235 and x["b"][3] < 810]
+        codes = sorted({v for x in rows for v in (x["text"], x["desc"])
+                        if ISO.fullmatch(v)})
+        buttons = [x for x in rows if x["clickable"] and x["enabled"] and
+                   (x["text"] or x["desc"]).strip() in ("Retry","重试")]
+        refresh = codes != [country] and step in (0, 4, 9) and len(buttons) == 1
+        attempts.append(dict(codes=codes, refresh=refresh))
+        (OUT / ("progress-" + prefix + "-badge.json")).write_text(json.dumps(
+            dict(country=country, attempts=attempts)))
+        if codes == [country]:
+            print("Matched CountryFlag after", step, "polls", flush=True)
+            return
+        if refresh:
+            tap(buttons[0])
+        time.sleep(3)
+    progress(prefix + "-flag-mismatch")
+    raise RuntimeError("official CountryFlag ISO label did not match exit country")
+
 
 def screenshot(path):
     r = adb("exec-out", "screencap", "-p", timeout=30)
@@ -816,7 +824,7 @@ def main():
         # fall back to the in-app URL form or run downstream proxy gates.
         return
     results=[]
-    for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
+    for dark, prefix, node_index in ((False,"light",3),(True,"dark",10)):
         progress(prefix + "-imported")
         theme(dark)
         progress(prefix + "-theme")
@@ -847,17 +855,17 @@ def main():
         ready_port = wait_for_proxy_listener()
         verify_http_204()
         country = proxy_country(ready_port)
-        codes = flag_codes()
-        for _ in range(8):
-            if country in codes:
-                break
-            time.sleep(2)
-            codes = flag_codes()
-        if country not in codes:
-            progress(prefix + "-flag-mismatch")
-            raise RuntimeError("official CountryFlag ISO label did not match exit country")
+        require_exit_flag(country, prefix)
+        if proxy_country(ready_port) != country:
+            raise RuntimeError("proxy exit changed during badge verification")
         runshot=out/f"{prefix}-running.png"; screenshot(runshot); dark_check(runshot,dark)
         power(False)
+        stopped = power_row()
+        if stopped.get("fixed") or (stopped["text"] or stopped["desc"]) not in {"Start", "启动", "未运行"}:
+            raise RuntimeError("power still on after stopping")
+        logs = adb("logcat", "-d", "-v", "brief", "--pid", application_pids()[0])
+        if logs.returncode or re.search(rb"Legacy request failed|startup failed|FATAL EXCEPTION|Unhandled Exception", logs.stdout, re.I):
+            raise RuntimeError("client log gate failed")
         results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"power_state":power_state,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
     if len({r["country"] for r in results}) < 2:
         raise RuntimeError("two distinct exit regions required")
