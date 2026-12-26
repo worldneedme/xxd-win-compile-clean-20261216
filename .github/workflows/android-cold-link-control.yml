@@ -27,6 +27,11 @@ on:
         required: true
         type: string
         default: '17316648172'
+      diagnostic_mode:
+        description: Run one post-first-intent diagnostic on the 0.9.7 leg only
+        required: false
+        type: string
+        default: 'false'
 
 permissions:
   contents: read
@@ -136,6 +141,95 @@ jobs:
           apk="build/${{ matrix.apk_name }}"
           python3 -m pip install --disable-pip-version-check --no-input Pillow
           python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+
+      - name: Diagnose 0.9.7 first-intent failure (sanitized)
+        if: ${{ always() && inputs.diagnostic_mode == 'true' && matrix.version == '0.9.7' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          sleep 2
+          python3 - <<'PY'
+          import json, re, subprocess
+          from pathlib import Path
+
+          PKG = 'com.follow.clash'
+
+          def adb(*args, timeout=30):
+              return subprocess.run(['adb', *args], stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, timeout=timeout,
+                                    check=False)
+
+          def sanitize(value):
+              text = value or ''
+              text = re.sub(r'(?i)\b(?:https?|clash|ss|vmess|trojan|socks5?)://\S+', '[redacted-url]', text)
+              text = re.sub(r'(?i)\b[0-9a-f]{8}-[0-9a-f-]{27,}\b', '[redacted-uuid]', text)
+              text = re.sub(r'\b(?:\d{1,3}\.){3}\d{1,3}\b', '[redacted-ip]', text)
+              text = re.sub(r'\b(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}\b', '[redacted-host]', text)
+              text = re.sub(r'\b\d{5,}\b', '[redacted-number]', text)
+              text = re.sub(r'(?i)(url|uri|subscription|config|profile)[=:][^\s,;]+', r'\1=[redacted]', text)
+              return re.sub(r'\s+', ' ', text).strip()[:60]
+
+          out = {
+              'diagnostic': 'post-first-intent',
+              'ui_dialog_text_candidates': [],
+              'logcat_filtered_lines': [],
+              'libconcord_loaded': 'unknown',
+              'app_pids_seen': 0,
+          }
+
+          # Dump and parse only in the runner temp area. The raw hierarchy is
+          # never uploaded; only short, sanitized error-like text is retained.
+          raw = adb('exec-out', 'uiautomator', 'dump', '/dev/tty', timeout=30).stdout.decode('utf-8', 'replace')
+          start, end = raw.find('<hierarchy'), raw.rfind('</hierarchy>')
+          if start >= 0 and end >= start:
+              try:
+                  import xml.etree.ElementTree as ET
+                  root = ET.fromstring(raw[start:end + len('</hierarchy>')])
+                  seen = set()
+                  keywords = re.compile(r'(?i)(error|fail|invalid|unable|cannot|parse|yaml|download|timeout|core|kernel|profile|subscription|失败|错误|无效|解析|超时|配置)')
+                  for node in root.iter():
+                      for field in ('text', 'content-desc'):
+                          value = node.attrib.get(field, '').strip()
+                          if not value or value in {'Add profile', '添加配置', '添加订阅'}:
+                              continue
+                          if keywords.search(value):
+                              clean = sanitize(value)
+                              if clean and clean not in seen:
+                                  seen.add(clean)
+                                  out['ui_dialog_text_candidates'].append(clean)
+                  out['ui_dialog_text_candidates'] = out['ui_dialog_text_candidates'][:20]
+              except Exception:
+                  out['ui_dialog_text_candidates'] = []
+
+          log = adb('logcat', '-d', '-v', 'brief', timeout=45).stdout.decode('utf-8', 'replace')
+          needles = re.compile(r'(?i)(subscription import failed|install link|concord|core|validate|validation|ffi|dlopen|import failed)')
+          for line in log.splitlines():
+              if needles.search(line):
+                  clean = sanitize(line)
+                  if clean:
+                      out['logcat_filtered_lines'].append(clean)
+          out['logcat_filtered_lines'] = out['logcat_filtered_lines'][:20]
+
+          pids = adb('shell', 'pidof', PKG, timeout=10).stdout.decode('ascii', 'replace').split()
+          pids = [pid for pid in pids if pid.isdigit()]
+          out['app_pids_seen'] = len(pids)
+          if pids:
+              loaded = False
+              for pid in pids:
+                  maps = adb('shell', 'cat', f'/proc/{pid}/maps', timeout=20).stdout.decode('utf-8', 'replace')
+                  loaded = loaded or bool(re.search(r'(?i)(?:^|/)libconcord\.so(?:\s|$)', maps))
+              out['libconcord_loaded'] = 'yes' if loaded else 'no'
+          out['sanitization'] = {
+              'urls_hosts_ips_uuids_redacted': True,
+              'long_digit_runs_redacted': True,
+              'max_dialog_chars': 60,
+              'max_logcat_lines': 20,
+          }
+          Path('evidence/android-first-intent-diagnostic.json').write_text(
+              json.dumps(out, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+          print(json.dumps(out, ensure_ascii=False, sort_keys=True))
+          PY
 
       - name: Record control provenance
         if: always()
