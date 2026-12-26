@@ -1,0 +1,39 @@
+name: WONDERX V1 Android ARM hosted capability probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Probe native ARM Android runner
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    steps:
+      - name: Probe KVM and Android ARM host packages
+        shell: bash
+        run: |
+          set +e
+          arch=$(uname -m)
+          kvm_exists=false
+          kvm_writable=false
+          test -e /dev/kvm && kvm_exists=true
+          test -w /dev/kvm && kvm_writable=true
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          sdkmanager_path=''
+          if [ -n "$sdk_root" ] && [ -x "$sdk_root/cmdline-tools/latest/bin/sdkmanager" ]; then sdkmanager_path="$sdk_root/cmdline-tools/latest/bin/sdkmanager"; fi
+          emulator_host_available=false
+          arm35_image_available=false
+          if [ -n "$sdkmanager_path" ]; then
+            list="$($sdkmanager_path --list 2>/dev/null)"
+            echo "$list" | grep -Eq 'emulator.*linux-aarch64|linux-aarch64.*emulator' && emulator_host_available=true
+            echo "$list" | grep -Eq 'system-images;android-35;google_apis;arm64-v8a' && arm35_image_available=true
+          fi
+          printf 'uname_m=%s\n' "$arch"
+          printf 'kvm_exists=%s\n' "$kvm_exists"
+          printf 'kvm_writable=%s\n' "$kvm_writable"
+          printf 'sdkmanager_present=%s\n' "$([ -n "$sdkmanager_path" ] && echo true || echo false)"
+          printf 'linux_aarch64_emulator_package=%s\n' "$emulator_host_available"
+          printf 'api35_arm64_v8a_image=%s\n' "$arm35_image_available"
