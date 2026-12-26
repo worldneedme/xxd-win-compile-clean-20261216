@@ -1,0 +1,140 @@
+name: WONDERX V1 Android cold-link first-intent control
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_release_id:
+        description: Temporary draft release containing the 0.9.7 APK
+        required: true
+        type: string
+      baseline_artifact_id:
+        description: 0.9.6 x86_64 APK artifact ID (not the baseline smoke evidence artifact)
+        required: true
+        type: string
+        default: '17388990877'
+      baseline_evidence_artifact_id:
+        description: Existing 0.9.6 cold-link evidence artifact, for provenance only
+        required: true
+        type: string
+        default: '17669490979'
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  control:
+    name: ${{ matrix.version }} x86_64 first-intent control
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      actions: read
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.9.6'
+            apk_source: baseline-artifact
+            apk_name: fl_clash-0.9.6-android-x86_64.apk
+          - version: '0.9.7'
+            apk_source: formal-draft
+            apk_name: WONDERX-V1-0.9.7-android-x86_64.apk
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download exact comparison APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.source_release_id }}
+          BASELINE_ARTIFACT_ID: ${{ inputs.baseline_artifact_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build evidence
+          if [ '${{ matrix.apk_source }}' = baseline-artifact ]; then
+            tmp=$(mktemp --suffix=.zip)
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$BASELINE_ARTIFACT_ID/zip" > "$tmp"
+            unzip -p "$tmp" 'fl_clash-0.9.6-android-x86_64.apk' > "build/${{ matrix.apk_name }}"
+            rm -f "$tmp"
+          else
+            asset_id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq '.[] | select(.name == "WONDERX-V1-0.9.7-android-x86_64.apk") | .id')
+            test -n "$asset_id"
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "build/${{ matrix.apk_name }}"
+          fi
+          test -s "build/${{ matrix.apk_name }}"
+          sha256sum "build/${{ matrix.apk_name }}" | sed -E 's# .*# [redacted-filename]#'
+
+      - name: Boot x86_64 API 35 emulator
+        env:
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$ANDROID_AVD_HOME" evidence
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          yes | sdkmanager platform-tools emulator "$image" >/dev/null || true
+          echo no | avdmanager create avd --force --name acceptance --package "$image" --device pixel_6 >/dev/null
+          sudo chmod a+rw /dev/kvm
+          test -w /dev/kvm
+          emulator -avd acceptance -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -no-snapshot -wipe-data -memory 2048 -cores 2 -accel on >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          python3 - <<'PY'
+          import subprocess, time
+          end = time.time() + 180
+          while time.time() < end:
+              if subprocess.run(['adb', 'shell', 'getprop', 'sys.boot_completed'], capture_output=True).stdout.strip() == b'1':
+                  break
+              time.sleep(3)
+          else:
+              raise SystemExit('emulator boot timed out')
+          PY
+
+      - name: Run first-intent-only control
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+          AVD_DEVICE: pixel_6
+          AVD_API: '35'
+          EVIDENCE_DIR: evidence
+          COLD_LINK_FIRST_ONLY: '1'
+          SOURCE_VERSION: ${{ matrix.version }}
+          BASELINE_EVIDENCE_ARTIFACT_ID: ${{ inputs.baseline_evidence_artifact_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "::add-mask::$SUBSCRIPTION_URL"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          test -n "$SUBSCRIPTION_URL"
+          apk="build/${{ matrix.apk_name }}"
+          python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
+
+      - name: Record control provenance
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = Path('evidence/profile-import-gate.json')
+          row = json.loads(p.read_text()) if p.is_file() else {'status':'missing'}
+          row = {
+              'version': os.environ.get('SOURCE_VERSION',''),
+              'baseline_evidence_artifact_id': os.environ.get('BASELINE_EVIDENCE_ARTIFACT_ID',''),
+              'status': row.get('status','missing'),
+              'first_attempt_import': row.get('first_attempt_import', False),
+              'confirmation_attempts': row.get('confirmation_attempts', 1),
+              'launch_to_intent_ms': row.get('launch_to_intent_ms'),
+              'profile_file_count': row.get('storage',{}).get('profile_file_count'),
+              'database_file_count': row.get('storage',{}).get('database_file_count'),
+              'run_as_returncode': row.get('storage',{}).get('run_as_returncode'),
+          }
+          Path('evidence/cold-link-control-summary.json').write_text(json.dumps(row, indent=2))
+          print(json.dumps(row, sort_keys=True))
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-cold-link-control-${{ matrix.version }}-${{ github.run_id }}
+          path: evidence/

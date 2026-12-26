@@ -83,6 +83,18 @@ def profile_gate_state(rows):
             "marker_hash": hashlib.sha256(marker_text.encode()).hexdigest(),
             "marker": bool(candidates) and not add_visible}
 
+def control_storage_meta():
+    """Return only numeric app-storage metadata for the first-intent control."""
+    result = adb("shell", "run-as", PKG, "sh", "-c", "find . -type f -print", timeout=30)
+    names = result.stdout.decode("utf-8", "replace").splitlines()
+    profile_files = [x for x in names if re.search(r"(?i)(profile|config).*(ya?ml|json|db|sqlite)|/(profiles?)/", x)]
+    database_files = [x for x in names if re.search(r"(?i)\.sqlite(?:3)?$|\.db$|/databases?/", x)]
+    return {
+        "run_as_returncode": int(result.returncode),
+        "profile_file_count": len(profile_files),
+        "database_file_count": len(database_files),
+    }
+
 def wait_profile_import(timeout=45):
     end = time.time() + timeout
     last = profile_gate_state(ui())
@@ -351,10 +363,31 @@ def import_profile(url):
     # its MethodChannel is listening, which incorrectly falls into input_url.
     adb("shell", "am", "force-stop", PKG, timeout=15)
     time.sleep(2)
+    intent_started = time.monotonic()
     launched = adb("shell", "am", "start", "-W", "-a",
                    "android.intent.action.VIEW", "-d", deep_link, "-n", ACT, timeout=30)
+    launch_to_intent_ms = round((time.monotonic() - intent_started) * 1000)
     if launched.returncode != 0:
         raise RuntimeError("deep-link am start failed")
+    if os.environ.get("COLD_LINK_FIRST_ONLY") == "1":
+        end = time.time() + 12
+        last = profile_gate_state(ui())
+        while time.time() < end:
+            last = profile_gate_state(ui())
+            if last["marker"]:
+                last.update({"status": "passed-first-attempt", "first_attempt_import": True,
+                             "confirmation_attempts": 1,
+                             "launch_to_intent_ms": launch_to_intent_ms,
+                             "storage": control_storage_meta()})
+                (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
+                return
+            time.sleep(1)
+        last.update({"status": "failed-first-attempt", "first_attempt_import": False,
+                     "confirmation_attempts": 1,
+                     "launch_to_intent_ms": launch_to_intent_ms,
+                     "storage": control_storage_meta()})
+        (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
+        raise RuntimeError("Android first deep-link control did not create an app-owned profile")
     # Re-deliver once after the cold-start Flutter listener has had time to
     # attach. This is still the same user deep link; it avoids losing the
     # initial Android intent during plugin/bootstrap startup.
@@ -659,6 +692,10 @@ def main():
     time.sleep(2)
     verify_android_layout()
     screenshot(out/"startup.png"); dismiss_startup(); import_profile(args.url)
+    if os.environ.get("COLD_LINK_FIRST_ONLY") == "1":
+        # The control must stop at the first deep-link result; it must not
+        # fall back to the in-app URL form or run downstream proxy gates.
+        return
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
         theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
