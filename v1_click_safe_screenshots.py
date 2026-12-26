@@ -127,12 +127,19 @@ def main():
             raise SystemExit("tesseract engine missing")
 
         findings = []
+        sensitive_categories = []
         empty_ocr = []
         ocr_lengths = {}
-        sensitive = re.compile(
-            r"https?://|bearer|secret|token|uuid|credential|password|subscription(?!\s*info)|"
-            r"\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b",
-            re.I,
+        sensitive_rules = (
+            ("url", r"https?://"),
+            ("bearer", r"bearer"),
+            ("secret", r"secret"),
+            ("token", r"token"),
+            ("uuid", r"uuid"),
+            ("credential", r"credential"),
+            ("password", r"password"),
+            ("subscription", r"subscription(?!\s*info)"),
+            ("private_ip", r"\b(?:10|127|172|192|198|203|100)\.(?:\d{1,3}\.){2}\d{1,3}\b"),
         )
         for path in images:
             try:
@@ -146,8 +153,12 @@ def main():
             if not text.strip():
                 empty_ocr.append(path.name)
             scan_text = re.sub(r"(?i)\b(?:www\.)?gstatic\.com\b", "", text)
-            if sensitive.search(scan_text):
+            matched_categories = [name for name, pattern in sensitive_rules
+                                  if re.search(pattern, scan_text, re.I)]
+            if matched_categories:
                 findings.append(path.name)
+                sensitive_categories.extend({"image": path.name, "category": name}
+                                            for name in matched_categories)
         scan = {
             "status": "passed" if not findings and not empty_ocr and (
                 not rule_missing or diagnostic_failure_evidence) else "failed",
@@ -157,6 +168,7 @@ def main():
             "ocr_text_lengths": ocr_lengths,
             "ocr_empty_images": empty_ocr,
             "ocr_sensitive_matches": findings,
+            "ocr_sensitive_categories": sensitive_categories,
             "dashboard_status": "passed" if not dashboard_missing else "not-run",
             "dashboard_missing": dashboard_missing,
             "rule_ui_status": "not-run" if DASHBOARD_ONLY else ("passed" if not rule_missing else "incomplete"),

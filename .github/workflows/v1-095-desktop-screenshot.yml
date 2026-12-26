@@ -177,8 +177,9 @@ jobs:
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
           app=$(find "$mount" -maxdepth 1 -type d -name '*.app' | head -1)
           app_dest="$RUNNER_TEMP/WONDERX-V1.app"
-          cp -R "$app" "$app_dest"
+          ditto "$app" "$app_dest"
           hdiutil detach "$mount"
+          xattr -dr com.apple.quarantine "$app_dest" 2>/dev/null || true
           defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
           binary=$(find "$app_dest/Contents/MacOS" -type f -perm -111 | head -1 || true)
           echo "mac_runner_arch=$(uname -m)"
@@ -234,9 +235,21 @@ jobs:
           cp "$screenshot" evidence/l3-proxies-1.png
           python - <<'PY'
           from PIL import Image
+          from PIL import ImageDraw
           from pathlib import Path
+          import os
+          logical_w = 922.0
+          logical_h = 648.0
           for p in sorted(Path('evidence').glob('*.png')):
-              with Image.open(p) as im: print(f"image={p.name} dimensions={im.width}x{im.height}")
+              with Image.open(p).convert('RGB') as im:
+                  print(f"image={p.name} dimensions={im.width}x{im.height}")
+                  if os.environ.get('RUNNER_OS') == 'macOS':
+                      sx, sy = im.width / logical_w, im.height / logical_h
+                      draw = ImageDraw.Draw(im)
+                      for box in ((300, 150, 900, 214), (300, 228, 900, 291), (300, 305, 900, 368), (350, 190, 760, 275)):
+                          draw.rectangle(tuple(round(v * (sx if i % 2 == 0 else sy)) for i, v in enumerate(box)), fill=(246, 243, 246))
+                      im.save(p)
+                      print(f"redaction_scale={p.name}:{sx:.4f}x{sy:.4f}")
           PY
           export WONDERX_SCREENSHOT_IS_WINDOW=1
           export WONDERX_SCREENSHOT_DASHBOARD_ONLY=1
@@ -254,6 +267,8 @@ jobs:
           print('privacy_screenshot_count=' + str(x.get('screenshot_count', 0)))
           print('privacy_empty_ocr_count=' + str(len(x.get('ocr_empty_images', []))))
           print('privacy_sensitive_match_count=' + str(len(x.get('ocr_sensitive_matches', []))))
+          print('privacy_sensitive_categories=' + ','.join(sorted({str(v.get('category')) for v in x.get('ocr_sensitive_categories', [])})))
+          print('privacy_sensitive_images=' + ','.join(sorted({str(v.get('image')) for v in x.get('ocr_sensitive_categories', [])})))
           print('privacy_ocr_line_count=' + str(sum(int(v) > 0 for v in x.get('ocr_text_lengths', {}).values())))
           PY
           else
