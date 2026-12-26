@@ -1,0 +1,90 @@
+name: WONDERX V1 macOS DMG architecture audit
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_release_id:
+        description: Child draft release containing the formal DMGs
+        required: true
+        type: string
+      source_run:
+        description: Source build run containing macOS artifacts
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  audit:
+    name: Audit formal and source macOS DMGs on Intel
+    runs-on: macos-15-intel
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download formal DMGs from child draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ inputs.source_release_id }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit/formal audit/source-artifact
+          for arch in x86_64 arm64; do
+            name="WONDERX-V1-0.9.7-macos-${arch}.dmg"
+            id=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq ".[] | select(.name == \"$name\") | .id")
+            test -n "$id"
+            gh api "repos/$GITHUB_REPOSITORY/releases/assets/$id" -H 'Accept: application/octet-stream' > "audit/formal/$name"
+            test -s "audit/formal/$name"
+          done
+
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: worldneedme/xxd-win-compile-clean-20261216
+          run-id: ${{ inputs.source_run }}
+          name: phase3-concord-macos-x86_64
+          path: audit/source-artifact
+
+      - name: Read-only architecture and version audit
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p audit/out
+          python3 - <<'PY'
+          import hashlib, json, plistlib, subprocess
+          from pathlib import Path
+          out=[]
+          def record(label, path, source):
+              p=Path(path); row={'label':label,'source':source,'file':p.name,'size':p.stat().st_size,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()}
+              mount=Path('/tmp/audit-mount-'+label.replace('/','-'))
+              mount.mkdir(parents=True, exist_ok=True)
+              try:
+                  subprocess.run(['hdiutil','attach',str(p),'-nobrowse','-readonly','-mountpoint',str(mount)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,text=True)
+                  apps=list(mount.glob('*.app'))
+                  if not apps: raise RuntimeError('app_missing')
+                  app=apps[0]; info=plistlib.loads((app/'Contents/Info.plist').read_bytes())
+                  binary=app/'Contents/MacOS'/info['CFBundleExecutable']
+                  row.update({'version':str(info.get('CFBundleShortVersionString','')),'bundle_version':str(info.get('CFBundleVersion','')),'binary_format':subprocess.check_output(['file','-b',str(binary)],text=True).strip(),'lipo_archs':subprocess.run(['lipo','-archs',str(binary)],capture_output=True,text=True).stdout.strip()})
+              except Exception as e:
+                  row['audit_error']=type(e).__name__+':'+str(e)[:80]
+              finally:
+                  subprocess.run(['hdiutil','detach',str(mount)],capture_output=True,text=True)
+              out.append(row)
+          for p in sorted(Path('audit/formal').glob('*.dmg')):
+              record('formal-'+p.stem,p,'temporary child draft copied from formal xxd-build draft')
+          for p in sorted(Path('audit/source-artifact').glob('*.dmg')):
+              record('artifact-'+p.stem,p,'source run 51805548855 artifact phase3-concord-macos-x86_64')
+          Path('audit/out/macos-dmg-architecture.json').write_text(json.dumps(out,indent=2))
+          for r in out:
+              print('audit=' + r['label'] + ' source=' + r['source'] + ' size=' + str(r['size']) + ' sha256=' + r['sha256'] + ' lipo_archs=' + str(r.get('lipo_archs','')) + ' version=' + str(r.get('version','')) + ' error=' + str(r.get('audit_error','')))
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-dmg-architecture-audit-${{ github.run_id }}
+          path: audit/out/
