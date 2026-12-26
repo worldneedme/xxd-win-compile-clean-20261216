@@ -3,8 +3,8 @@ name: WONDERX V1 0.9.7 Android all-green smoke
 on:
   workflow_dispatch:
     inputs:
-      source_run:
-        description: Completed package build run containing both Android APK artifacts
+      source_tag:
+        description: Draft child release containing SHA-verified Android APK assets
         required: true
         type: string
 
@@ -24,17 +24,20 @@ jobs:
           - abi: x86_64
             artifact: phase3-concord-android-x86_64
           - abi: arm64-v8a
-            artifact: phase3-concord-android-arm64-v8a
+            artifact: phase3-package-android-arm64-v8a
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          repository: worldneedme/xxd-win-compile-clean-20261216
-          run-id: ${{ inputs.source_run }}
-          name: ${{ matrix.artifact }}
-          path: build
+      - name: Download SHA-verified APK from temporary draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.source_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p build
+          gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "WONDERX-V1-0.9.7-android-${{ matrix.abi }}.apk" --dir build
+          test -s "build/WONDERX-V1-0.9.7-android-${{ matrix.abi }}.apk"
 
       - name: Boot x86_64 API 35 emulator
         env:
@@ -67,7 +70,7 @@ jobs:
           AVD_DEVICE: pixel_6
           AVD_API: '35'
           EVIDENCE_DIR: evidence
-          SOURCE_RUN: ${{ inputs.source_run }}
+          SOURCE_TAG: ${{ inputs.source_tag }}
         shell: bash
         run: |
           set -euo pipefail
