@@ -720,6 +720,15 @@ def wait_power_running(timeout=30):
         if row["text"] in {"停止", "Stop", "运行中"} or row["desc"] in {"停止", "Stop"}:
             return {"text": row["text"], "desc": row["desc"]}
         time.sleep(1)
+    progress("power-failed")
+    screenshot(OUT / "power-failed.png")
+    signatures = ("VpnService", "Cannot create interface", "Permission denied",
+                  "Operation not permitted", "Cannot set address", "Cannot set mtu",
+                  "No such file or directory", "Failed to establish", "Start failed",
+                  "Legacy request failed", "startup failed", "app crashed", "native crash",
+                  "FATAL EXCEPTION", "SecurityException", "UnsatisfiedLinkError", "TimeoutException")
+    buf = adb("logcat","-d","-v","brief").stdout.lower()
+    print("Power diagnostics", {k:buf.count(k.lower().encode()) for k in signatures},flush=True)
     (OUT / "power-state-failure.json").write_text(
         json.dumps({"stage": "power_state", "expected": ["Stop", "停止", "运行中"],
                     "observed": "start_or_unknown",

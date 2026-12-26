@@ -916,6 +916,19 @@ jobs:
           test "$(adb shell getprop ro.product.cpu.abi)" = arm64-v8a
           test "$(adb shell getprop ro.build.version.sdk)" = 35
           adb shell wm size
+          test -c /dev/net/tun
+          docker exec android sh -ec '
+            if ! test -c /dev/tun; then
+              if test -c /dev/net/tun; then
+                ln -s /dev/net/tun /dev/tun
+              else
+                mknod /dev/tun c 10 200
+              fi
+            fi
+            test -c /dev/tun
+            chown system:vpn /dev/tun
+            chmod 0660 /dev/tun
+          '
       - name: Install Android smoke Python dependencies
         shell: bash
         run: |
@@ -946,6 +959,7 @@ jobs:
             evidence/profile-import-gate.json
             evidence/progress-*.json
             evidence/android-layout.json
+            evidence/power-state-failure.json
       - name: Stop ARM device
         if: always() && matrix.arch == 'arm64-v8a'
         run: docker rm -f android || true
