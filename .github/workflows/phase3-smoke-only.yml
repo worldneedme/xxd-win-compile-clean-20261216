@@ -299,10 +299,13 @@ jobs:
         env:
           SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
           ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+          AVD_DEVICE: pixel_6
+          AVD_API: '35'
           EVIDENCE_DIR: evidence
         shell: bash
         run: |
           set -euo pipefail
+          echo "::add-mask::$SUBSCRIPTION_URL"
           mkdir -p "$ANDROID_AVD_HOME" evidence
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           image='system-images;android-35;google_apis;x86_64'
