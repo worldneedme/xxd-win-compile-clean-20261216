@@ -70,6 +70,28 @@ def snapshot(tag):
     return words, r
 
 
+def confirmation(words, rect):
+    if {'confirm','cancel'}.issubset(words):
+        return words['confirm']
+    with Image.open(out/'confirm.png') as source:
+        image = source.convert("RGB").resize((922, 613))
+    def blue(x, y):
+        red, green, value = image.getpixel((x,y))
+        return value > 200 and value-red > 130 and value-green > 55
+    for y in range(330, 430, 2):
+        if not all(blue(x, y) and blue(x, y+28) for x in (482,601)):
+            continue
+        if any(blue(x,y) for x in (399,437,647)):
+            continue
+        if not any(min(image.getpixel((x,z))) > 231 for x in range(504,580)
+                   for z in range(y+4,y+26)):
+            continue
+        if not any(max(image.getpixel((x,z))) < 90 for x in range(345,414)
+                   for z in range(y+4,y+26)):
+            continue
+        return (rect['X']+rect['Width']*542/922, rect['Y']+rect['Height']*(y+14)/613)
+
+
 def stored():
     for root in [Path.home()/'Library/Application Support', Path.home()/'Library/Containers']:
         for db in root.rglob('database.sqlite'):
@@ -112,9 +134,11 @@ def main():
         if stored():
             break
         words, r = snapshot('confirm')
-        if not clicked and {'confirm','cancel'}.issubset(words):
-            pyautogui.click(*words['confirm'])
+        target = confirmation(words, r)
+        if not clicked and target:
+            pyautogui.click(*target)
             clicked = True
+            print("Clicked V1 import confirmation once",flush=True)
     db = stored()
     if not db:
         raise RuntimeError('application did not commit the imported profile')
