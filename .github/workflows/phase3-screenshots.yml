@@ -162,6 +162,7 @@ jobs:
           retention-days: 14
 
   macos:
+    if: ${{ !inputs.windows_arm64_only }}
     strategy:
       fail-fast: false
       matrix:
