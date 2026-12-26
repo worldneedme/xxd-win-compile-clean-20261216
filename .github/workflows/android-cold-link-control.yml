@@ -106,6 +106,7 @@ jobs:
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           test -n "$SUBSCRIPTION_URL"
           apk="build/${{ matrix.apk_name }}"
+          python3 -m pip install --disable-pip-version-check --no-input Pillow
           python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
 
       - name: Record control provenance
