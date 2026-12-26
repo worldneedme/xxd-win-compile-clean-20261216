@@ -180,15 +180,23 @@ jobs:
           cp -R "$app" "$app_dest"
           hdiutil detach "$mount"
           defaults write com.follow.clash flutter.config -string '{"appSettingProps":{"acceptedDisclaimerVersion":1},"themeProps":{}}'
-          open "$app_dest"
+          binary=$(find "$app_dest/Contents/MacOS" -type f -perm -111 | head -1 || true)
+          echo "mac_runner_arch=$(uname -m)"
+          if [ -n "$binary" ]; then echo "mac_binary_format=$(file -b "$binary")"; lipo -info "$binary" 2>&1 || true; else echo 'mac_binary_format=missing'; fi
+          if ! open "$app_dest"; then echo 'mac_open_check=failed'; echo "mac_process_count=$(pgrep -fc WONDERX || true)"; exit 1; fi
           sleep 20
-          osascript <<'OSA'
+          if ! osascript <<'OSA'
           tell application "System Events"
             set p to first application process whose name contains "WONDERX"
             set frontmost of p to true
           end tell
           OSA
-          bounds=$(osascript <<'OSA'
+          then
+            echo 'mac_frontmost_check=failed'
+            echo "mac_process_count=$(pgrep -fc WONDERX || true)"
+            exit 1
+          fi
+          if ! bounds=$(osascript <<'OSA'
           tell application "System Events"
             set p to first application process whose name contains "WONDERX"
             set {px, py} to position of window 1 of p
@@ -196,10 +204,20 @@ jobs:
             return (px as text) & "," & (py as text) & "," & (pw as text) & "," & (ph as text)
           end tell
           OSA
-          )
-          test "$(awk -F, 'NF==4 {print $0}' <<<"$bounds")" = "$bounds"
+          ); then
+            echo 'mac_window_bounds_check=failed'
+            echo "mac_process_count=$(pgrep -fc WONDERX || true)"
+            exit 1
+          fi
+          if [ "$(awk -F, 'NF==4 {print $0}' <<<"$bounds")" != "$bounds" ]; then
+            echo 'mac_window_bounds_check=invalid'
+            echo "mac_bounds_field_count=$(awk -F, '{print NF}' <<<"$bounds")"
+            exit 1
+          fi
           IFS=, read -r x y w h <<<"$bounds"
+          echo "mac_window_dimensions=${w}x${h}"
           screencapture -x -R "$x,$y,$w,$h" "screenshots/macos-${{ matrix.arch }}-main.png"
+          echo "mac_screenshot_count=$(find screenshots -maxdepth 1 -type f -name '*.png' | wc -l | tr -d ' ')"
           pkill -f "WONDERX" || true
 
       - name: Redact screenshots and write fail-closed privacy evidence
@@ -214,11 +232,38 @@ jobs:
           cp "$screenshot" evidence/idle-1.png
           cp "$screenshot" evidence/connected-1.png
           cp "$screenshot" evidence/l3-proxies-1.png
+          python - <<'PY'
+          from PIL import Image
+          from pathlib import Path
+          for p in sorted(Path('evidence').glob('*.png')):
+              with Image.open(p) as im: print(f"image={p.name} dimensions={im.width}x{im.height}")
+          PY
           export WONDERX_SCREENSHOT_IS_WINDOW=1
           export WONDERX_SCREENSHOT_DASHBOARD_ONLY=1
+          set +e
           python v1_click_safe_screenshots.py
-          test -s evidence/click-safe/screenshot-privacy-scan.json
-          test "$(jq -r .status evidence/click-safe/screenshot-privacy-scan.json)" = passed
+          helper_rc=$?
+          set -e
+          if [ -s evidence/click-safe/screenshot-privacy-scan.json ]; then
+            python - <<'PY'
+          import json
+          from pathlib import Path
+          p = Path('evidence/click-safe/screenshot-privacy-scan.json')
+          x = json.loads(p.read_text())
+          print('privacy_status=' + str(x.get('status')))
+          print('privacy_screenshot_count=' + str(x.get('screenshot_count', 0)))
+          print('privacy_empty_ocr_count=' + str(len(x.get('ocr_empty_images', []))))
+          print('privacy_sensitive_match_count=' + str(len(x.get('ocr_sensitive_matches', []))))
+          print('privacy_ocr_line_count=' + str(sum(int(v) > 0 for v in x.get('ocr_text_lengths', {}).values())))
+          PY
+          else
+            echo 'privacy_report=missing'
+          fi
+          if [ "$helper_rc" -ne 0 ] || [ ! -s evidence/click-safe/screenshot-privacy-scan.json ] || [ "$(jq -r .status evidence/click-safe/screenshot-privacy-scan.json 2>/dev/null || echo failed)" != passed ]; then
+            rm -f evidence/click-safe/*.png
+            echo "privacy_helper_exit=$helper_rc"
+            exit 1
+          fi
           rm -f screenshots/*.png evidence/idle-1.png evidence/connected-1.png evidence/l3-proxies-1.png
 
       - name: Reject PRE DEV DEBUG in upper-right OCR
@@ -261,6 +306,7 @@ jobs:
               raise SystemExit(f'forbidden upper-right OCR text: {sorted(findings)}')
 
       - name: Upload click-safe screenshots only
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: screenshot-click-safe-${{ matrix.platform }}-${{ matrix.arch }}
