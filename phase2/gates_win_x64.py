@@ -757,7 +757,13 @@ def deep_link_import_subscription(n, exe=None):
             time.sleep(2)
             if imported_profile_paths((USER_APPDATA, USER_LOCALAPPDATA)) - existing:
                 break
-            if accept_link_confirmation() or click_rendered_link_confirmation() or dismiss_owned_ok_dialog():
+            accepted = accept_link_confirmation() or click_rendered_link_confirmation() or dismiss_owned_ok_dialog()
+            if accepted:
+                # Windows ARM can expose the Flutter action as a text node. A
+                # verified click may close the visual layer without committing
+                # the modal, so activate the focused confirmation once more.
+                time.sleep(.4)
+                pyautogui.press("enter")
                 confirmed = True
                 break
         row["app_confirmation"] = confirmed
