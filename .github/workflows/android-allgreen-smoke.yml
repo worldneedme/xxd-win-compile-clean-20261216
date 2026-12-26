@@ -7,6 +7,14 @@ on:
         description: Draft child release ID containing SHA-verified Android APK assets
         required: true
         type: string
+      source_run:
+        type: string
+        required: true
+        default: '51923056622'
+      source_sha:
+        type: string
+        required: true
+        default: e1823bcf916bf0f71635c10b07b98138d894503c
       x86_only:
         description: Run only the Android x86_64 leg after ARM translation is blocked
         required: false
@@ -31,9 +39,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source_run }}
+          name: ${{ matrix.artifact }}
+          path: source-package
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 50776585398
+          name: phase3-concord-android-${{ matrix.abi }}
+          path: previous
       - name: Download SHA-verified APK from temporary draft
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE_SHA: ${{ inputs.source_sha }}
           RELEASE_ID: ${{ inputs.source_release_id }}
         shell: bash
         run: |
@@ -44,6 +65,9 @@ jobs:
           test -n "$asset_id"
           gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "build/$asset_name"
           test -s "build/$asset_name"
+          grep -Fx "source_sha=$SOURCE_SHA" source-package/SOURCE-PROVENANCE.txt
+          cmp "build/$asset_name" source-package/*.apk
+          sha256sum "build/$asset_name"
 
       - name: Boot x86_64 API 35 emulator
         env:
@@ -77,7 +101,8 @@ jobs:
           AVD_API: '35'
           EVIDENCE_DIR: evidence
           SOURCE_RELEASE_ID: ${{ inputs.source_release_id }}
-          COLD_LINK_FIRST_ONLY: '1'
+          SOURCE_RUN: ${{ inputs.source_run }}
+          COLD_LINK_FULL: '1'
         shell: bash
         run: |
           set -euo pipefail
@@ -87,6 +112,8 @@ jobs:
           apk=$(find build -maxdepth 1 -type f -name '*.apk' | head -1)
           test -s "$apk"
           python3 -m pip install --disable-pip-version-check --no-input Pillow
+          adb install -r previous/*.apk | grep -F Success
+          adb shell dumpsys package com.follow.clash | grep -F 'versionName=0.9.6'
           python3 phase2/android_full_acceptance.py --apk "$apk" --url "$SUBSCRIPTION_URL" --out "$EVIDENCE_DIR"
           if [ "${{ matrix.abi }}" = "arm64-v8a" ]; then
             cat > evidence/android-runtime.json <<'JSON'
@@ -203,4 +230,13 @@ jobs:
         if: always()
         with:
           name: android-allgreen-${{ matrix.abi }}-${{ github.run_id }}
-          path: evidence/
+          path: |
+            evidence/click-safe/
+            evidence/profile-import-gate.json
+            evidence/android-runtime.json
+            evidence/acceptance.json
+            evidence/progress.json
+            evidence/dashboard-state-*.json
+            evidence/power-state-failure.json
+            evidence/subscription-update-ui.json
+            evidence/android-privacy.json

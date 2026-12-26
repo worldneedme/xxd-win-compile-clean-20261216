@@ -505,6 +505,32 @@ def import_profile(url):
     wait_profile_import()
 
 
+def progress(stage):
+    labels = {"dashboard", "proxies", "profiles", "add profile", "settings", "proxy group",
+              "start", "stop", "confirm", "ok", "cancel", "allow", "yes", "no", "update",
+              "run time", "running", "not running", "direct", "rule", "global", "filters",
+              "connection request", "always allow", "error", "retry", "no proxy groups"}
+    rows = []
+    for x in ui():
+        label = (x["text"] or x["desc"]).strip().lower()
+        if not (label or x["clickable"]):
+            continue
+        rows.append([label if label in labels else ("CJK" if CHINESE.search(label) else "other"),
+                     len(label), x["b"], x["clickable"]])
+    data = {"stage": stage, "foreground": foreground_app(), "rows": rows[:90]}
+    print("Android stage=" + stage, flush=True)
+    (OUT / "progress.json").write_text(json.dumps(data))
+
+def verify_http_204():
+    for _ in range(3):
+        result = subprocess.run(["curl", "-fsS", "--max-time", "20", "--proxy",
+            "http://127.0.0.1:17890", "--noproxy", "", "-o", "/dev/null",
+            "-w", "%{http_code}", "https://www.gstatic.com/generate_204"],
+            capture_output=True, timeout=25)
+        if result.returncode or result.stdout.strip() != b"204":
+            raise RuntimeError("three consecutive proxy 204 responses required")
+    print("proxied_204=3", flush=True)
+
 def dashboard():
     labels = ("仪表盘", "首页", "Dashboard", "Home")
     for _ in range(4):
@@ -717,7 +743,14 @@ def main():
         raise RuntimeError("APK installation failed")
     # Cold-start the just-installed app after clearing any crash-recovery or
     # stale profile state left by a previous hosted attempt.
-    adb("shell", "pm", "clear", PKG, timeout=30)
+    if os.environ.get("COLD_LINK_FULL") == "1":
+        if b"versionName=0.9.7" not in adb("shell", "dumpsys", "package", PKG).stdout:
+            raise RuntimeError("overwrite install did not update the version")
+        if PKG.encode() not in adb("shell", "cmd", "package", "resolve-activity", "--brief",
+                "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", PKG).stdout:
+            raise RuntimeError("launcher entry missing")
+    else:
+        adb("shell", "pm", "clear", PKG, timeout=30)
     cleared, launched = launch()
     pids=[]; end=time.time()+30
     while time.time() < end:
@@ -773,13 +806,35 @@ def main():
         return
     results=[]
     for dark, prefix, node_index in ((False,"light",0),(True,"dark",1)):
-        theme(dark); dashboard(); selected=select_chinese(node_index); dashboard()
+        progress(prefix + "-imported")
+        theme(dark)
+        progress(prefix + "-theme")
+        dashboard()
+        progress(prefix + "-select")
+        selected = select_chinese(node_index)
+        progress(prefix + "-selected")
+        dashboard()
         idle=out/f"{prefix}-idle.png"; screenshot(idle); dark_check(idle,dark)
-        write_dashboard_state(prefix); running=power(True); power_state=wait_power_running(); time.sleep(2); ready_port=wait_for_proxy_listener(); country=proxy_country(ready_port); codes=flag_codes()
+        write_dashboard_state(prefix)
+        running = power(True)
+        progress(prefix + "-start")
+        if not foreground_app():
+            prompts = [r for r in ui() if (r["text"] or r["desc"]) in {"OK","确定","Allow","允许"} and r["clickable"]]
+            if len(prompts) == 1:
+                tap(prompts[0])
+                time.sleep(4)
+        power_state = wait_power_running()
+        progress(prefix + "-listener")
+        ready_port = wait_for_proxy_listener()
+        verify_http_204()
+        country = proxy_country(ready_port)
+        codes = flag_codes()
         if country not in codes: raise RuntimeError("official CountryFlag ISO label did not match exit country")
         runshot=out/f"{prefix}-running.png"; screenshot(runshot); dark_check(runshot,dark)
         power(False)
         results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"power_state":power_state,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
+    if len({r["country"] for r in results}) < 2:
+        raise RuntimeError("two distinct exit regions required")
     (out/"acceptance.json").write_text(json.dumps({"status":"passed","platform":"android/x86_64","source_run":os.environ.get("SOURCE_RUN"),"rounds":results},ensure_ascii=False,indent=2))
 
 if __name__ == "__main__": main()
