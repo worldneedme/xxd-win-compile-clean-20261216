@@ -700,6 +700,7 @@ jobs:
           EVIDENCE_DIR: evidence
           MODE: formal
           IMPORT_MODE: deep
+          DEEP_LINK_TRANSPORT: ${{ matrix.arch == 'arm64' && 'registered' || 'exe' }}
           RULE_UI_GATE: '1'
           GATE_ROUND_BASE_INDEXES: '3,10,20,3'
         run: |
