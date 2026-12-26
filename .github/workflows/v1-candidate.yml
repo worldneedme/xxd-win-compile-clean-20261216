@@ -1,0 +1,148 @@
+name: V1 candidate integrity and regression tests
+on:
+  workflow_dispatch:
+    inputs:
+      source_run: {type: string, required: true}
+      source_sha: {type: string, required: true}
+      source_release_id: {type: string, required: true}
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE_RUN: ${{ inputs.source_run }}
+  SOURCE_SHA: ${{ inputs.source_sha }}
+  RELEASE_ID: ${{ inputs.source_release_id }}
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {platform: windows, os: ubuntu-24.04, arches: 'amd64 arm64'}
+          - {platform: android, os: ubuntu-24.04, arches: 'x86_64 arm64-v8a'}
+          - {platform: macos, os: macos-15, arches: 'arm64 x86_64'}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - name: Verify provenance, draft digest and executable architecture
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && "$SOURCE_RUN" =~ ^[0-9]+$ && "$RELEASE_ID" =~ ^[0-9]+$ ]]
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" > draft.json
+          jq -e '.draft == true' draft.json
+          for arch in ${{ matrix.arches }}; do
+            d="$PLATFORM-$arch"
+            gh run download "$SOURCE_RUN" -R "$GITHUB_REPOSITORY" -n "phase3-concord-$d" -D "$d"
+            grep -Fx "source_sha=$SOURCE_SHA" "$d/SOURCE-PROVENANCE.txt"
+            grep -Fx 'source_repository=worldneedme/xxdmanfl0609' "$d/SOURCE-PROVENANCE.txt"
+            case $PLATFORM in
+              windows) suffix=-setup.exe ;;
+              macos) suffix=.dmg ;;
+              android) suffix=.apk ;;
+            esac
+            name="WONDERX-V1-0.9.7-$d$suffix"
+            asset=( "$d/"*"$d$suffix" )
+            [[ ${#asset[@]} == 1 && -s "${asset[0]}" ]]
+            digest=$(shasum -a 256 "${asset[0]}" | cut -d' ' -f1)
+            jq -e --arg n "$name" --arg h "sha256:$digest" '[.assets[] | select(.name==$n and .digest==$h and .state=="uploaded")] | length==1' draft.json
+            printf '%s  %s\n' "$digest" "$name" | tee -a SHA256SUMS.txt
+            case $PLATFORM in
+              android)
+                tools=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+                "$tools" verify --print-certs "${asset[0]}" > cert.txt
+                grep -Fi '440f4372f8cc4b7a5d2e3bda4b2598e9635b99bef61fa85bea14122bcdd4fe94' cert.txt
+                "$(dirname "$tools")/zipalign" -c 4 "${asset[0]}"
+                python3 - "${asset[0]}" "$arch" <<'PY'
+          import sys, zipfile, struct
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              assert z.getinfo("resources.arsc").compress_type == zipfile.ZIP_STORED
+              libs = [n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")]
+              assert {n.split("/")[1] for n in libs} == {sys.argv[2]}
+              assert any(n.endswith("/libconcord.so") for n in libs)
+              for n in libs:
+                  h = z.open(n).read(20)
+                  assert h[:5] == b"\x7fELF\x02" and struct.unpack_from("<H", h, 18)[0] == {"arm64-v8a":183,"x86_64":62}[sys.argv[2]]
+              print("ELF, ABI, stored resources",sys.argv[2],len(libs))
+          PY
+                ;;
+              windows)
+                python3 - "$d"/*.zip "$arch" <<'PY'
+          import sys, zipfile, struct
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              expected = {"arm64":0xaa64, "amd64":0x8664}[sys.argv[2]]
+              for base in ("wonderx-v1.exe","flclashcore.exe"):
+                  names = [n for n in z.namelist() if n.split("/")[-1].lower() == base]
+                  assert len(names)==1, base
+                  with z.open(names[0]) as f:
+                      h=f.read(4096)
+                  off=struct.unpack_from("<I",h,60)[0]
+                  assert h[:2]==b"MZ" and h[off:off+4]==b"PE\0\0"
+                  machine=struct.unpack_from("<H",h,off+4)[0]
+                  print(base, hex(machine))
+                  assert machine==expected
+          PY
+                ;;
+              macos)
+                mnt="$RUNNER_TEMP/$d"
+                mkdir -p "$mnt"
+                hdiutil attach "${asset[0]}" -readonly -nobrowse -mountpoint "$mnt" >/dev/null
+                app=("$mnt/"*.app)
+                binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+                lipo -archs "$app/Contents/MacOS/$binary"
+                lipo -verify_arch "$arch" "$app/Contents/MacOS/$binary"
+                codesign --verify --deep --strict "$app"
+                hdiutil detach "$mnt" >/dev/null
+                ;;
+            esac
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: verified-${{ matrix.platform }}-${{ github.run_id }}
+          path: SHA256SUMS.txt
+  regressions:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: worldneedme/xxdmanfl0609
+          ref: ${{ inputs.source_sha }}
+          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
+          persist-credentials: false
+          submodules: recursive
+      - uses: subosito/flutter-action@v2
+        with: {flutter-version: '3.50.1', channel: master, cache: false}
+      - name: Prepare Flutter widget tests without native packaging
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          python3 tools/phase3/bump_version.py
+          sed -i 's/build_assets: true/build_assets: false/g' pubspec.yaml
+          flutter pub get >"$RUNNER_TEMP/pub.log" 2>&1
+          flutter gen-l10n >"$RUNNER_TEMP/l10n.log" 2>&1
+          dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/generate.log" 2>&1
+      - name: Test startup deduplication and narrow Android card rendering
+        env:
+          EXPECT_TWO_LINES: '1'
+          DASHBOARD_SCREENSHOT_DIR: ${{ runner.temp }}/cards
+        run: |
+          set -euo pipefail
+          if ! flutter test --no-pub --reporter expanded test/application_link_startup_test.dart test/views/dashboard/android_dashboard_update_test.dart >"$RUNNER_TEMP/check.log" 2>&1; then
+            grep -Ei 'Expected:|Actual:|\[E\]|should be two lines|All tests passed|Some tests failed|[0-9]+ passed|compilation failed|Exception caught|failed to build' "$RUNNER_TEMP/check.log" | cut -c1-180 | tail -24 || true
+            exit 1
+          fi
+          grep -F 'All tests passed' "$RUNNER_TEMP/check.log"
+          for l in zh en; do for w in 360 412; do test -s "$DASHBOARD_SCREENSHOT_DIR/android-dashboard-$l-$w.png"; done; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-widget-${{ github.run_id }}
+          path: ${{ runner.temp }}/cards/android-dashboard-*.png
