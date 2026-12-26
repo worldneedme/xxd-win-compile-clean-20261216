@@ -583,6 +583,9 @@ def select_chinese(which):
                     and 350 <= r-l <= 500 and 165 <= b-t <= 280
                     and t >= 425 and b <= 2180 and CHINESE.search(label)):
                 candidates[label] = x
+                if which is None:
+                    return {"candidate_count": len(candidates), "selection_method": "imported_default",
+                            "page": page}
                 if len(candidates) == which+1:
                     tap(x)
                     time.sleep(2)
@@ -596,28 +599,36 @@ def select_chinese(which):
     raise RuntimeError("no matching proxy tile in group")
 
 
-def wait_for_proxy_listener(timeout=45):
-    """Wait for the selected V1 core to bind before country probing."""
-    deadline = time.time() + timeout
-    observed = set()
-    while time.time() < deadline:
-        for device_port in (7890, 7891, 7892, 7893, 1080):
+def wait_for_proxy_listener(timeout=65):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        tables = adb("shell", "cat", "/proc/net/tcp", "/proc/net/tcp6")
+        if tables.returncode:
+            raise RuntimeError("could not inspect device listener state")
+        listening = set()
+        for line in tables.stdout.splitlines():
+            parts = line.split()
+            if len(parts) > 4 and parts[3] == b"0A":
+                listening.add(int(parts[1].split(b":")[-1],16))
+        ports = [p for p in (7890,7891,7892,7893,1080) if p in listening]
+        print("active device proxy ports", ports, flush=True)
+        for device_port in ports:
             adb("forward", "--remove", "tcp:17890", timeout=15)
-            adb("forward", "tcp:17890", f"tcp:{device_port}", timeout=15)
-            probe = subprocess.run(
-                ["curl", "-4", "-sS", "--connect-timeout", "3", "--max-time", "5",
-                 "--proxy", "http://127.0.0.1:17890", "--noproxy", "",
-                 "-o", "/dev/null", "-w", "%{http_code}",
-                 "http://www.gstatic.com/generate_204"],
-                capture_output=True, timeout=8,
-            )
+            if adb("forward", "tcp:17890", f"tcp:{device_port}",timeout=15).returncode:
+                raise RuntimeError("adb proxy forwarding failed")
+            probe = subprocess.run(["curl", "-4", "-sS", "--connect-timeout", "10",
+                "--max-time", "20", "--proxy", "http://127.0.0.1:17890", "--noproxy", "",
+                "-o", "/dev/null", "-w", "%{http_connect}/%{http_code}",
+                "https://www.gstatic.com/generate_204"], capture_output=True, timeout=25)
             code = probe.stdout.decode("ascii", "replace").strip()
-            observed.add((device_port,probe.returncode,code if code.isdigit() else "-"))
-            if probe.returncode == 0 and code in {"200", "204"}:
+            print("listener status",device_port,probe.returncode,code,flush=True)
+            if probe.returncode == 0 and code == "200/204":
                 return device_port
         time.sleep(2)
-    print("listener status", sorted(observed), flush=True)
-    raise RuntimeError("proxy listener did not become ready")
+    screenshot(OUT / "power-failed.png")
+    if ports:
+        raise RuntimeError("proxy listening, no successful HTTPS 204 response")
+    raise RuntimeError("device listener missing")
 
 
 def proxy_country(preferred_port=None):
@@ -849,7 +860,7 @@ def main():
         # fall back to the in-app URL form or run downstream proxy gates.
         return
     results=[]
-    for dark, prefix, node_index in ((False,"light",0),(True,"dark",10)):
+    for dark, prefix, node_index in ((False,"light",None),(True,"dark",10)):
         progress(prefix + "-imported")
         theme(dark)
         progress(prefix + "-theme")
@@ -876,6 +887,7 @@ def main():
             time.sleep(4)
             progress(prefix + "-permission-" + str(step))
         power_state = wait_power_running()
+        screenshot(out / "power-active.png")
         progress(prefix + "-listener")
         ready_port = wait_for_proxy_listener()
         verify_http_204()

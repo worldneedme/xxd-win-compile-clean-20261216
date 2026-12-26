@@ -407,7 +407,7 @@ jobs:
           -----END CERTIFICATE-----
           CERT
           mkdir -p evidence/verified
-          for image in evidence/{light,dark}-{idle,running}.png; do
+          for image in evidence/{light,dark}-{idle,running}.png evidence/power-{failed,active}.png; do
             if test -s "$image"; then
               openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$image" -out "evidence/verified/$(basename "$image").cms" "$RUNNER_TEMP/cert"
             fi
