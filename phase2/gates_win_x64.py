@@ -740,7 +740,7 @@ def deep_link_import_subscription(n, exe=None):
         row = {"scheme": scheme, "status": "dispatched", "cold_start": True}
         harness_ts("deep_link_dispatch", transport="exe_argv" if exe else "registered_scheme", scheme=scheme)
         try:
-            if exe is not None:
+            if exe is not None and os.environ.get("DEEP_LINK_TRANSPORT", "").lower() != "registered":
                 subprocess.Popen([str(exe), deep_link], cwd=str(Path(exe).parent),
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             else:
