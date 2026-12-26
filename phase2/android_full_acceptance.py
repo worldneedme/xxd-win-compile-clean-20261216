@@ -67,7 +67,7 @@ def verify_android_layout():
              "model": model, "device": device, "avd_device": avd,
              "expected_api": expected_api,
              "layout_match": "1080x2400" in size and api == "35" and
-                             avd == "pixel_6" and expected_api == "35"}
+                             avd in {"pixel_6", "native_arm_container"} and expected_api == "35"}
     (OUT / "android-layout.json").write_text(json.dumps(state, indent=2), encoding="utf-8")
     if not state["layout_match"]:
         raise RuntimeError("Android hosted layout mismatch; fixed coordinates disabled")
@@ -733,9 +733,18 @@ def main():
     global OUT
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True); OUT = out
     if os.environ.get("COLD_LINK_FIRST_ONLY") == "1" or os.environ.get("COLD_LINK_FULL") == "1":
-        if adb("shell", "getprop", "ro.kernel.qemu").stdout.strip() != b"1":
+        native_arm = os.environ.get("AVD_DEVICE") == "native_arm_container"
+        if native_arm:
+            if (os.environ.get("GITHUB_ACTIONS") != "true" or
+                    os.environ.get("ANDROID_SERIAL") != "127.0.0.1:15555" or
+                    adb("shell", "getprop", "ro.product.cpu.abi").stdout.strip() != b"arm64-v8a"):
+                raise RuntimeError("expected the runner-local ARM64 Android container")
+        elif adb("shell", "getprop", "ro.kernel.qemu").stdout.strip() != b"1":
             raise RuntimeError("app metadata gate requires a hosted emulator")
         adb("root")
+        if native_arm:
+            time.sleep(3)
+            adb("connect", os.environ["ANDROID_SERIAL"])
         adb("wait-for-device")
         if adb("shell", "id", "-u").stdout.strip() != b"0":
             raise RuntimeError("AVD does not support read-only app metadata inspection")
@@ -852,6 +861,6 @@ def main():
         results.append({"theme":"dark" if dark else "light","node":selected,"country":country,"flag_iso":country,"proxy_ready_port":ready_port,"power_state":power_state,"screenshots":[idle.name,runshot.name],"running_semantics":running["text"] or running["desc"]})
     if len({r["country"] for r in results}) < 2:
         raise RuntimeError("two distinct exit regions required")
-    (out/"acceptance.json").write_text(json.dumps({"status":"passed","platform":"android/x86_64","source_run":os.environ.get("SOURCE_RUN"),"rounds":results},ensure_ascii=False,indent=2))
+    (out/"acceptance.json").write_text(json.dumps({"status":"passed","platform":"android/" + os.environ.get("APK_ABI","x86_64"),"device":os.environ.get("AVD_DEVICE"),"source_run":os.environ.get("SOURCE_RUN"),"rounds":results},ensure_ascii=False,indent=2))
 
 if __name__ == "__main__": main()

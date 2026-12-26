@@ -25,13 +25,13 @@ jobs:
           submodules: recursive
       - uses: subosito/flutter-action@v2
         with: {flutter-version: '3.50.1', channel: master, cache: false}
-      - name: Prepare Flutter widget tests without native packaging
+      - name: Prepare widget tests with the native Rust plugin
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
           python3 tools/phase3/bump_version.py
-          sed -i 's/build_assets: true/build_assets: false/g' pubspec.yaml
+          sed -i '0,/build_assets: true/s//build_assets: false/' pubspec.yaml
           flutter pub get >"$RUNNER_TEMP/pub.log" 2>&1
           flutter gen-l10n >"$RUNNER_TEMP/l10n.log" 2>&1
           dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/generate.log" 2>&1
