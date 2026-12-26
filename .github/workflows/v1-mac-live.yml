@@ -1,0 +1,102 @@
+name: V1 macOS live import and proxy diagnosis
+on:
+  workflow_dispatch:
+    inputs:
+      source_run: {required: true, type: string}
+      source_sha: {required: true, type: string}
+      arch: {type: choice, required: true, options: [arm64, x86_64]}
+      digest: {type: string, required: true}
+permissions: {contents: read, actions: read}
+jobs:
+  diagnostic:
+    runs-on: ${{ inputs.arch == 'arm64' && 'macos-15' || 'macos-15-intel' }}
+    timeout-minutes: 25
+    environment: v1-public-encrypted-build
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: phase3-concord-macos-${{ inputs.arch }}
+          run-id: ${{ inputs.source_run }}
+          path: build
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          name: phase3-concord-macos-${{ inputs.arch }}
+          run-id: 50681074795
+          path: previous
+      - name: Check provenance and install 0.9.6 then 0.9.7
+        env:
+          SOURCE_SHA: ${{ inputs.source_sha }}
+          DIGEST: ${{ inputs.digest }}
+          ARCH: ${{ inputs.arch }}
+        run: |
+          set -euo pipefail
+          grep -Fx "source_sha=$SOURCE_SHA" build/SOURCE-PROVENANCE.txt
+          test "$(shasum -a 256 build/*.dmg | cut -d' ' -f1)" = "$DIGEST"
+          test "$(uname -m)" = "$ARCH"
+          mkdir -p "$RUNNER_TEMP/mounted" "$HOME/Applications" evidence/verified
+          app="$HOME/Applications/WONDERX-V1.app"
+          for version in 0.9.6 0.9.7; do
+            dmg=$(find previous build -name "*$version-*.dmg" -print -quit)
+            test -s "$dmg"
+            hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$RUNNER_TEMP/mounted" >/dev/null
+            bundle=$(find "$RUNNER_TEMP/mounted" -maxdepth 1 -name '*.app' -print -quit)
+            test -d "$bundle"
+            ditto "$bundle" "$app"
+            hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
+            /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist" | grep -F "$version"
+          done
+          binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+          lipo "$app/Contents/MacOS/$binary" -verify_arch "$ARCH"
+          echo "APP_BUNDLE=$app" >> "$GITHUB_ENV"
+          python3 -m venv "$RUNNER_TEMP/mac"
+          "$RUNNER_TEMP/mac/bin/pip" install --quiet pyautogui pillow pyobjc-framework-ApplicationServices pyobjc-framework-Quartz
+          command -v tesseract || HOMEBREW_NO_AUTO_UPDATE=1 brew install tesseract
+          open -n "$app"
+      - name: Require saved profile and live proxy before stopping
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
+        run: |
+          "$RUNNER_TEMP/mac/bin/python" -u phase2/mac_import.py
+      - name: Encrypt screen diagnostics
+        if: always()
+        run: |
+          cat >"$RUNNER_TEMP/cert" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEEzCCAnugAwIBAgIURRZlPp/vTWcwTaluXvQMVUAZP7swDQYJKoZIhvcNAQEL
+          BQAwGTEXMBUGA1UEAwwOQ0ktZGlhZ25vc3RpY3MwHhcNMjYxMjI2MTY0OTAwWhcN
+          MjYxMjI4MTY0OTAwWjAZMRcwFQYDVQQDDA5DSS1kaWFnbm9zdGljczCCAaIwDQYJ
+          KoZIhvcNAQEBBQADggGPADCCAYoCggGBAMVYF22WYki3KOmxKlTjRsqIYWKzEHp9
+          wxtpVrgOaO+wS5tN06r24Z10OTf1iEUWdd+wTIK+tSSBO483bNgetK2alrNLBYYB
+          Ja51yRaX9yPztIkMGif5LjceTo26zNcclgcXuXteVBI97129SgNlDdxNEbBQduua
+          6R3onhDFxlukJvelg1iOLkTbURNUH3skX+/MiRDHuGcPJ03nS6WXBv32kqRSqdoK
+          myqwfvfXz5ulzJq7Ql8CF0LeskNc7UXwJvDx8CLTEISu3bHaagATGRduMmR1LjOV
+          DZOsmgrsIqiVhvaoMMzL3SSCCJvgu2HQxglxS5Ippsrn5AHb7K5XilibHEDcudau
+          SJ8nob3wCx9Jyy1VGB9figredcpO0v5KHxfJHXLFnWfJcUsbzQLGYTQNIBQoulWo
+          iBIY1bBqzeUCiLe9Q8kMRgNImRaEbEH5xKQRStPzD6LVBYCILvWzVT+g23i7WnSr
+          H52a6sE+BnnIBkYcPD8C/44D5r3lU1S4QQIDAQABo1MwUTAdBgNVHQ4EFgQU47jd
+          FakWUbH12R8EcnsCyCMiFm8wHwYDVR0jBBgwFoAU47jdFakWUbH12R8EcnsCyCMi
+          Fm8wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAo1zloNyeKDBb
+          JB69YLukmogjTjKMwzO39+K9hOM3M09q2AddVLrKaj9a0Ec5V/fwNYs1pDSetbq/
+          2GjE+by23YrrcVzd/53JXWDXt718x6vxzDWCCnpEYbo2qec30A4OCGhoOZqsnNvv
+          ze2g7Fzn1/eYXffVpORsTzrDGoXbm+WEZXQLOchuFmryBGARwz0iIhlX6ajNMjen
+          8faP6lBX05uaSwk5zlQroFjCwrpgPdKdAYzXi58MH3Rp0OwsuAHYPIG8/cdIBvpe
+          yy/ngjWfHTpyJpx7MyLRPm9tqRjRa2fHQpOygmrsQdh9WsHfY/8fQ6qYbOBk93mR
+          xj2EQ2eFusaeAw3GSDb2jLwnB/Je/ThKONfPr12Wh9zPaosdEMDhGB57QlVrJqRE
+          9A0k8OMNvs9MHSMQPdWvzvEvWL1g230+NlplqKOtpPS4bdCU9opkOCVoYBazUdfV
+          GDbuikCtvzzd2uxXdVDxqPTovhAmoBhE/sz5A3E4rrri76e4VO32
+          -----END CERTIFICATE-----
+          CERT
+          for image in evidence/*.png; do
+            if test -s "$image"; then
+              openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$image" -out "evidence/verified/$(basename "$image").cms" "$RUNNER_TEMP/cert"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: smoke-mac-${{ inputs.arch }}-${{ github.run_id }}
+          path: evidence/verified/
+          retention-days: 1
