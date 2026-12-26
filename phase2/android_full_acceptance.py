@@ -84,16 +84,40 @@ def profile_gate_state(rows):
             "marker": bool(candidates) and not add_visible}
 
 def control_storage_meta():
-    """Return only numeric app-storage metadata for the first-intent control."""
-    result = adb("shell", "run-as", PKG, "sh", "-c", "find . -type f -print", timeout=30)
+    result = adb("shell", "find", f"/data/user/0/{PKG}", "-type", "f", "-size", "+0c", timeout=15)
     names = result.stdout.decode("utf-8", "replace").splitlines()
-    profile_files = [x for x in names if re.search(r"(?i)(profile|config).*(ya?ml|json|db|sqlite)|/(profiles?)/", x)]
-    database_files = [x for x in names if re.search(r"(?i)\.sqlite(?:3)?$|\.db$|/databases?/", x)]
-    return {
-        "run_as_returncode": int(result.returncode),
-        "profile_file_count": len(profile_files),
-        "database_file_count": len(database_files),
-    }
+    return {"scan_returncode": result.returncode,
+            "profile_file_count": sum(bool(re.search(r"/profiles/[^/]+[.]ya?ml$", x)) for x in names),
+            "database_file_count": sum(x.endswith("/database.sqlite") for x in names)}
+
+def first_intent_import(before, elapsed_ms):
+    deadline = time.monotonic() + 120
+    confirmed = False
+    labels = {"ok", "yes", "confirm", "create", "确定", "确认", "创建"}
+    while time.monotonic() < deadline:
+        if not confirmed:
+            rows = ui()
+            actions = [x for x in rows if x["clickable"] and x["enabled"] and
+                       (x["text"] or x["desc"]).strip().lower() in labels]
+            if len(actions) == 1 and foreground_app() and control_ui_meta()["add_profile_dialog_visible"]:
+                tap(actions[0])
+                confirmed = True
+                print("first_intent_confirmation=clicked", flush=True)
+        storage = control_storage_meta()
+        saved = (confirmed and storage["scan_returncode"] == 0 and
+                 storage["profile_file_count"] > before["profile_file_count"] and
+                 storage["database_file_count"] > 0)
+        if saved:
+            break
+        time.sleep(1)
+    report = {"status": "passed-first-attempt" if saved else "failed-first-attempt",
+              "first_attempt_import": saved, "confirmation_attempts": int(confirmed),
+              "launch_to_intent_ms": elapsed_ms, "storage": storage, "before": before,
+              "ui": control_ui_meta()}
+    (OUT / "profile-import-gate.json").write_text(json.dumps(report, indent=2))
+    print(json.dumps(report), flush=True)
+    if not saved:
+        raise RuntimeError("Android first deep-link did not persist a new profile and database")
 
 def control_logcat_meta():
     """Classify first-intent logcat without retaining text, URLs, or config."""
@@ -419,35 +443,19 @@ def import_profile(url):
     # its MethodChannel is listening, which incorrectly falls into input_url.
     adb("shell", "am", "force-stop", PKG, timeout=15)
     time.sleep(2)
+    single = os.environ.get("COLD_LINK_FIRST_ONLY") == "1" or os.environ.get("COLD_LINK_FULL") == "1"
+    if single:
+        before = control_storage_meta()
+        if before["scan_returncode"]:
+            raise RuntimeError("emulator app file metadata unavailable")
     intent_started = time.monotonic()
     launched = adb("shell", "am", "start", "-W", "-a",
                    "android.intent.action.VIEW", "-d", deep_link, "-n", ACT, timeout=30)
     launch_to_intent_ms = round((time.monotonic() - intent_started) * 1000)
     if launched.returncode != 0:
         raise RuntimeError("deep-link am start failed")
-    if os.environ.get("COLD_LINK_FIRST_ONLY") == "1":
-        end = time.time() + 12
-        last = profile_gate_state(ui())
-        while time.time() < end:
-            last = profile_gate_state(ui())
-            if last["marker"]:
-                last.update({"status": "passed-first-attempt", "first_attempt_import": True,
-                             "confirmation_attempts": 1,
-                             "launch_to_intent_ms": launch_to_intent_ms,
-                             "storage": control_storage_meta(),
-                             "logcat": control_logcat_meta(),
-                             "ui": control_ui_meta()})
-                (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
-                return
-            time.sleep(1)
-        last.update({"status": "failed-first-attempt", "first_attempt_import": False,
-                     "confirmation_attempts": 1,
-                     "launch_to_intent_ms": launch_to_intent_ms,
-                     "storage": control_storage_meta(),
-                     "logcat": control_logcat_meta(),
-                     "ui": control_ui_meta()})
-        (OUT / "profile-import-gate.json").write_text(json.dumps(last, indent=2), encoding="utf-8")
-        raise RuntimeError("Android first deep-link control did not create an app-owned profile")
+    if single:
+        return first_intent_import(before, launch_to_intent_ms)
     # Re-deliver once after the cold-start Flutter listener has had time to
     # attach. This is still the same user deep link; it avoids losing the
     # initial Android intent during plugin/bootstrap startup.
@@ -696,6 +704,13 @@ def main():
     ap=argparse.ArgumentParser(); ap.add_argument("--apk",required=True); ap.add_argument("--url",required=True); ap.add_argument("--out",required=True); args=ap.parse_args()
     global OUT
     out=Path(args.out); out.mkdir(parents=True,exist_ok=True); OUT = out
+    if os.environ.get("COLD_LINK_FIRST_ONLY") == "1" or os.environ.get("COLD_LINK_FULL") == "1":
+        if adb("shell", "getprop", "ro.kernel.qemu").stdout.strip() != b"1":
+            raise RuntimeError("app metadata gate requires a hosted emulator")
+        adb("root")
+        adb("wait-for-device")
+        if adb("shell", "id", "-u").stdout.strip() != b"0":
+            raise RuntimeError("AVD does not support read-only app metadata inspection")
     installed, install_attempts = install_with_fallback(args.apk)
     if not installer_ok(installed):
         (out/"launch-failure.json").write_text(json.dumps({"stage":"install", "attempts":install_attempts}, indent=2))

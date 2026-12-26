@@ -3,6 +3,13 @@ name: WONDERX V1 Android cold-link first-intent control
 on:
   workflow_dispatch:
     inputs:
+      candidate_only:
+        description: Verify only the current formal candidate with its exact SHA-256
+        type: boolean
+        default: false
+      candidate_sha256:
+        type: string
+        required: false
       source_release_id:
         description: Temporary draft release containing the 0.9.7 APK
         required: false
@@ -62,7 +69,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.diagnostic_only && '{"include":[{"version":"DIAG-NOT-FOR-RELEASE","apk_source":"diagnostic-artifact","apk_name":"fl_clash-0.9.7-android-x86_64.apk"}]}' || '{"include":[{"version":"0.9.6","apk_source":"baseline-artifact","apk_name":"fl_clash-0.9.6-android-x86_64.apk"},{"version":"0.9.6-concord-1219","apk_source":"legacy-artifact","apk_name":"fl_clash-0.9.6-android-x86_64.apk"},{"version":"58cc66b","apk_source":"source-artifact","apk_name":"fl_clash-0.9.7-android-x86_64.apk"},{"version":"0.9.7","apk_source":"formal-draft","apk_name":"WONDERX-V1-0.9.7-android-x86_64.apk"}]}') }}
+      matrix: ${{ fromJSON(inputs.candidate_only && '{"include":[{"version":"0.9.7","apk_source":"formal-draft","apk_name":"WONDERX-V1-0.9.7-android-x86_64.apk"}]}' || inputs.diagnostic_only && '{"include":[{"version":"DIAG-NOT-FOR-RELEASE","apk_source":"diagnostic-artifact","apk_name":"fl_clash-0.9.7-android-x86_64.apk"}]}' || '{"include":[{"version":"0.9.6","apk_source":"baseline-artifact","apk_name":"fl_clash-0.9.6-android-x86_64.apk"},{"version":"0.9.6-concord-1219","apk_source":"legacy-artifact","apk_name":"fl_clash-0.9.6-android-x86_64.apk"},{"version":"58cc66b","apk_source":"source-artifact","apk_name":"fl_clash-0.9.7-android-x86_64.apk"},{"version":"0.9.7","apk_source":"formal-draft","apk_name":"WONDERX-V1-0.9.7-android-x86_64.apk"}]}') }}
     steps:
       - uses: actions/checkout@v4
 
@@ -70,6 +77,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ inputs.source_release_id }}
+          EXPECTED: ${{ inputs.candidate_sha256 }}
           BASELINE_ARTIFACT_ID: ${{ inputs.baseline_artifact_id }}
           MIDDLE_ARTIFACT_ID: ${{ inputs.middle_artifact_id }}
           LEGACY_ARTIFACT_ID: ${{ inputs.legacy_artifact_id }}
@@ -105,6 +113,10 @@ jobs:
             gh api "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id" -H 'Accept: application/octet-stream' > "build/${{ matrix.apk_name }}"
           fi
           test -s "build/${{ matrix.apk_name }}"
+          if [[ '${{ inputs.candidate_only }}' == 'true' ]]; then
+            [[ "$EXPECTED" =~ ^[0-9a-f]{64}$ ]]
+            echo "$EXPECTED  build/${{ matrix.apk_name }}" | sha256sum -c -
+          fi
           sha256sum "build/${{ matrix.apk_name }}" | sed -E 's# .*# [redacted-filename]#'
 
       - name: Boot x86_64 API 35 emulator
@@ -634,6 +646,9 @@ jobs:
           PY
 
       - name: Record control provenance
+        env:
+          SOURCE_VERSION: ${{ matrix.version }}
+          BASELINE_EVIDENCE_ARTIFACT_ID: ${{ inputs.baseline_evidence_artifact_id }}
         if: always()
         shell: bash
         run: |
@@ -664,4 +679,7 @@ jobs:
         if: always()
         with:
           name: android-cold-link-control-${{ matrix.version }}-${{ github.run_id }}
-          path: evidence/
+          path: |
+            evidence/profile-import-gate.json
+            evidence/cold-link-control-summary.json
+            evidence/android-layout.json

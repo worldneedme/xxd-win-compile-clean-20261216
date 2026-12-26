@@ -78,7 +78,8 @@ jobs:
           "$RUNNER_TEMP/venv/bin/python" phase2/macos_ui_diagnostic.py --app "$RUNNER_TEMP/acceptance.app" --out evidence
       - name: Capture simplified fixed-coordinate acceptance screenshots
         shell: bash
-        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }} }
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: |
           set -euo pipefail
           test -n "${SUBSCRIPTION_URL:-}"

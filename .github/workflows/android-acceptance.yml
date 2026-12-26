@@ -112,7 +112,8 @@ jobs:
           ditto "$app" "$RUNNER_TEMP/acceptance.app"; hdiutil detach "$RUNNER_TEMP/mounted" >/dev/null
           open -n "$RUNNER_TEMP/acceptance.app"; sleep 10
       - name: Fixed-coordinate screenshots
-        env: {SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}}
+        env:
+          SUBSCRIPTION_URL: ${{ secrets.V1_LIVE_SUBSCRIPTION_URL }}
         run: python3 phase2/macos_simplified.py --url "$SUBSCRIPTION_URL" --out evidence
       - uses: actions/upload-artifact@v4
         if: always()
