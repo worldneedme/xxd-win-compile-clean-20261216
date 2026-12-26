@@ -29,14 +29,16 @@ jobs:
           set -euo pipefail
           test "$(uname -m)" = aarch64
           sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          export ANDROID_SERIAL=127.0.0.1:15555
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends adb >/dev/null
-          docker run --name android -d --privileged --pull always -p 127.0.0.1:5555:5555 \
+          docker run --name android -d --privileged --pull always -p 127.0.0.1:15555:5555 \
             redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 \
             androidboot.use_memfd=true androidboot.redroid_gpu_mode=guest \
             androidboot.redroid_width=1080 androidboot.redroid_height=2400 androidboot.redroid_dpi=420
           for n in {1..60}; do
-            adb connect 127.0.0.1:5555 >/dev/null || true
+            adb connect 127.0.0.1:15555 >/dev/null || true
             if [[ "$(adb shell getprop sys.boot_completed 2>/dev/null)" == 1 ]]; then break; fi
             sleep 3
           done
