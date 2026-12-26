@@ -81,6 +81,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "::add-mask::$SUBSCRIPTION_URL"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
           test -n "$SUBSCRIPTION_URL"
           apk=$(find build -maxdepth 1 -type f -name '*.apk' | head -1)
           test -s "$apk"
