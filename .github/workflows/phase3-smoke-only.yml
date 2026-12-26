@@ -182,15 +182,41 @@ jobs:
           $s = $s.Replace('pyautogui.write(URL, interval=0.001)', "pyautogui.hotkey('ctrl', 'v')")
           $s = $s.Replace('click_accessible(label, timeout=min(5, timeout))', 'click_accessible(label, timeout=timeout)')
           Set-Content -Path $p -Value $s -NoNewline
-          # Prefix every harness line with an ISO timestamp so a stalled round
-          # or stage remains diagnosable in the step log.
-          $env:PYTHONUNBUFFERED = '1'
-          & python -u $p $setup.FullName 2>&1 | ForEach-Object {
-            "[HARNESS_TS $(Get-Date -Format o)] $_"
+          # Keep a flushed, fail-safe diagnostic trail for a stalled harness.
+          New-Item -ItemType Directory -Force $env:EVIDENCE_DIR | Out-Null
+          $tsLog = Join-Path $env:EVIDENCE_DIR 'harness-ts.log'
+          New-Item -ItemType File -Force $tsLog | Out-Null
+          $heartbeatScript = Join-Path $env:RUNNER_TEMP 'wonderx-harness-heartbeat.ps1'
+          @'
+          param([string]$Path)
+          while ($true) {
+            $rows = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+              $_.ProcessName -match '^(WONDERX|FlClash|msiexec|msedgewebview2|powershell|pwsh|python)' 
+            } | ForEach-Object {
+              $cpu = try { [math]::Round($_.CPU, 2) } catch { 0 }
+              "$($_.ProcessName):$($_.Id):cpu=$cpu"
+            })
+            $window = @(Get-Process -ErrorAction SilentlyContinue | Where-Object {
+              $_.ProcessName -match '^(WONDERX|FlClash)$'
+            }).Count -gt 0
+            "[HARNESS_HEARTBEAT $(Get-Date -Format o)] processes=$($rows -join ',') wonderx_window=$window" | Add-Content -Path $Path -Encoding utf8
+            Start-Sleep -Seconds 60
           }
-          $harnessExit = $LASTEXITCODE
-          "[HARNESS_TS $(Get-Date -Format o)] harness_exit=$harnessExit"
-          if ($harnessExit -ne 0) { exit $harnessExit }
+          '@ | Set-Content -Path $heartbeatScript -Encoding utf8
+          $heartbeat = Start-Process pwsh -ArgumentList '-NoProfile','-File',$heartbeatScript,$tsLog -WindowStyle Hidden -PassThru
+          $env:PYTHONUNBUFFERED = '1'
+          try {
+            & python -u $p $setup.FullName 2>&1 | ForEach-Object {
+              $line = "[HARNESS_TS $(Get-Date -Format o)] $_"
+              $line | Tee-Object -FilePath $tsLog -Append
+            }
+            $harnessExit = $LASTEXITCODE
+            $line = "[HARNESS_TS $(Get-Date -Format o)] harness_exit=$harnessExit"
+            $line | Tee-Object -FilePath $tsLog -Append
+            if ($harnessExit -ne 0) { exit $harnessExit }
+          } finally {
+            if ($heartbeat -and -not $heartbeat.HasExited) { Stop-Process -Id $heartbeat.Id -Force -ErrorAction SilentlyContinue }
+          }
       - name: Mandatory cold-start deep-link gate on current package
         shell: pwsh
         env:
