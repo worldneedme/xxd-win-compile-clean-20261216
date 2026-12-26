@@ -171,7 +171,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          dmg=$(find ./dist -type f -name '*.dmg' | head -1)
+          dmg=$(find ./dist -type f -name "WONDERX-V1-0.9.7-macos-${{ matrix.arch }}.dmg" | head -1)
+          test -s "$dmg"
           mount="$RUNNER_TEMP/dmg-mount"
           mkdir -p "$mount" screenshots
           hdiutil attach "$dmg" -nobrowse -readonly -mountpoint "$mount"
