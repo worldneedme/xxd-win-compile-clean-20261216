@@ -11,6 +11,11 @@ on:
         description: Full client source SHA
         required: true
         type: string
+      mac_only:
+        description: Run only the two macOS screenshot legs
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -22,20 +27,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows
-            os: windows-2022
-            arch: amd64
-          - platform: windows
-            os: windows-11-arm
-            arch: arm64
-          - platform: macos
-            os: macos-15-intel
-            arch: x86_64
-          - platform: macos
-            os: macos-15
-            arch: arm64
+      matrix: ${{ fromJSON(inputs.mac_only && '{"include":[{"platform":"macos","os":"macos-15-intel","arch":"x86_64"},{"platform":"macos","os":"macos-15","arch":"arm64"}]}' || '{"include":[{"platform":"windows","os":"windows-2022","arch":"amd64"},{"platform":"windows","os":"windows-11-arm","arch":"arm64"},{"platform":"macos","os":"macos-15-intel","arch":"x86_64"},{"platform":"macos","os":"macos-15","arch":"arm64"}]}') }}
     steps:
       - name: Checkout workflow and privacy helper
         uses: actions/checkout@v4
