@@ -17,6 +17,11 @@ on:
         required: false
         default: false
         type: boolean
+      windows_arm64_only:
+        description: Run only the Windows ARM64 screenshot leg
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   actions: read
@@ -27,14 +32,7 @@ jobs:
     if: ${{ !inputs.mac_only }}
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - arch: x64
-            runner: windows-2025
-            artifact: phase3-concord-windows-amd64
-          - arch: arm64
-            runner: windows-11-arm
-            artifact: phase3-concord-windows-arm64
+      matrix: ${{ fromJSON(inputs.windows_arm64_only && '{"include":[{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64"}]}' || '{"include":[{"arch":"x64","runner":"windows-2025","artifact":"phase3-concord-windows-amd64"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64"}]}') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     env:
@@ -259,7 +257,7 @@ jobs:
           retention-days: 14
 
   android-x86_64:
-    if: ${{ !inputs.mac_only && inputs.include_android == 'true' }}
+    if: ${{ !inputs.mac_only && !inputs.windows_arm64_only && inputs.include_android == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:

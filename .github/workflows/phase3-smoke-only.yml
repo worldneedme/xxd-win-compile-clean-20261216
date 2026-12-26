@@ -28,6 +28,11 @@ on:
         required: false
         default: false
         type: boolean
+      windows_arm64_only:
+        description: Run only the Windows arm64 smoke job
+        required: false
+        default: false
+        type: boolean
       rule_ui_gate:
         description: Run the bounded formal Added-rules UI gate in round 1
         required: false
@@ -79,7 +84,7 @@ jobs:
     if: ${{ always() && (!inputs.windows_x64_only || needs.l1-windows-core.result == 'success') }}
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.windows_x64_only && '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]}' || '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}') }}
+      matrix: ${{ fromJSON(inputs.windows_x64_only && '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"}]}' || inputs.windows_arm64_only && '{"include":[{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}' || '{"include":[{"arch":"x64","runner":"windows-latest","artifact":"phase3-concord-windows-amd64","glob":"*windows-amd64-setup.exe"},{"arch":"arm64","runner":"windows-11-arm","artifact":"phase3-concord-windows-arm64","glob":"*windows-arm64-setup.exe"}]}') }}
     runs-on: ${{ matrix.runner }}
     # ARM64 diagnostic budget; x64 remains unchanged.
     timeout-minutes: ${{ matrix.arch == 'arm64' && 60 || 120 }}
@@ -266,7 +271,7 @@ jobs:
           path: evidence/
 
   macos:
-    if: ${{ !inputs.windows_x64_only }}
+    if: ${{ !inputs.windows_x64_only && !inputs.windows_arm64_only }}
     name: macOS ${{ matrix.arch }} smoke-only
     strategy:
       fail-fast: false
@@ -307,7 +312,7 @@ jobs:
           path: evidence/
 
   android-x86_64:
-    if: ${{ !inputs.windows_x64_only }}
+    if: ${{ !inputs.windows_x64_only && !inputs.windows_arm64_only }}
     name: Android x86_64 smoke-only
     runs-on: ubuntu-24.04
     timeout-minutes: 60
