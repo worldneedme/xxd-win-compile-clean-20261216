@@ -65,10 +65,47 @@ jobs:
         shell: pwsh
         run: choco install tesseract --yes --no-progress
 
-      - name: Install Tesseract on macOS
+      - name: Prepare macOS Vision OCR engine
         if: matrix.platform == 'macos'
         shell: bash
-        run: brew list tesseract >/dev/null 2>&1 || brew install tesseract
+        run: |
+          set -euo pipefail
+          mkdir -p vision-ocr
+          cat > vision-ocr/vision_ocr.swift <<'SWIFT'
+          import Foundation
+          import AppKit
+          import Vision
+
+          guard CommandLine.arguments.count >= 2 else { exit(2) }
+          let imageURL = URL(fileURLWithPath: CommandLine.arguments[1])
+          guard let image = NSImage(contentsOf: imageURL) else { exit(3) }
+          var proposed = CGRect(origin: .zero, size: image.size)
+          guard let rep = image.representations.first else { exit(4) }
+          proposed.size = CGSize(width: rep.pixelsWide, height: rep.pixelsHigh)
+          guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(proposed.width), pixelsHigh: Int(proposed.height), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .calibratedRGB, bitmapFormat: [], bytesPerRow: 0, bitsPerPixel: 0) else { exit(5) }
+          NSGraphicsContext.saveGraphicsState()
+          NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
+          image.draw(in: proposed)
+          NSGraphicsContext.restoreGraphicsState()
+          let request = VNRecognizeTextRequest()
+          request.recognitionLevel = .accurate
+          request.usesLanguageCorrection = true
+          let handler = VNImageRequestHandler(cgImage: bitmap.cgImage!, options: [:])
+          try handler.perform([request])
+          let text = (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }.joined(separator: "\n")
+          print(text)
+          SWIFT
+          swiftc vision-ocr/vision_ocr.swift -o vision-ocr/vision-ocr
+          cat > vision-ocr/tesseract <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          if [ "${1:-}" = "--version" ]; then
+            echo 'VisionOCR 1.0'
+            exit 0
+          fi
+          exec "$(dirname "$0")/vision-ocr" "${1:?image required}"
+          SH
+          chmod +x vision-ocr/tesseract vision-ocr/vision-ocr
 
       - name: Windows launch and screenshot
         if: matrix.platform == 'windows'
@@ -170,6 +207,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --disable-pip-version-check --quiet pillow
+          if [ "${{ matrix.platform }}" = "macos" ]; then export PATH="$GITHUB_WORKSPACE/vision-ocr:$PATH"; fi
           mkdir -p evidence
           screenshot=$(find screenshots -maxdepth 1 -type f -name '*.png' | head -1)
           test -n "$screenshot"
@@ -187,6 +225,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "${{ matrix.platform }}" = "macos" ]; then export PATH="$GITHUB_WORKSPACE/vision-ocr:$PATH"; fi
           python - <<'PY'
           import json, re, shutil, subprocess
           from pathlib import Path
