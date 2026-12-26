@@ -7,7 +7,7 @@ on:
       platform:
         required: true
         type: choice
-        options: [all, android, windows, macos]
+        options: [all, android, android-arm, android-x86, windows, macos]
 permissions: {contents: read, actions: read}
 env:
   SOURCE_SHA: ${{ inputs.source_sha }}
@@ -194,13 +194,11 @@ jobs:
 
   android-smoke:
     name: Android ${{ matrix.arch }} smoke
-    if: inputs.platform == 'all' || inputs.platform == 'android'
+    if: inputs.platform == 'all' || startsWith(inputs.platform, 'android')
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - {arch: x86_64, runner: ubuntu-24.04, image: x86_64}
-          - {arch: arm64-v8a, runner: ubuntu-24.04-arm, image: arm64-v8a}
+        include: ${{ fromJSON(inputs.platform == 'android-arm' && '[{"arch":"arm64-v8a","runner":"ubuntu-24.04-arm","image":"arm64-v8a"}]' || inputs.platform == 'android-x86' && '[{"arch":"x86_64","runner":"ubuntu-24.04","image":"x86_64"}]' || '[{"arch":"arm64-v8a","runner":"ubuntu-24.04-arm","image":"arm64-v8a"},{"arch":"x86_64","runner":"ubuntu-24.04","image":"x86_64"}]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 150
     environment: v1-public-encrypted-build
@@ -328,6 +326,47 @@ jobs:
             evidence/profile-import-gate.json
             evidence/progress-*.json
             evidence/android-layout.json
+      - name: Encrypt screen diagnostics
+        if: always()
+        run: |
+          cat >"$RUNNER_TEMP/cert" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEEzCCAnugAwIBAgIURRZlPp/vTWcwTaluXvQMVUAZP7swDQYJKoZIhvcNAQEL
+          BQAwGTEXMBUGA1UEAwwOQ0ktZGlhZ25vc3RpY3MwHhcNMjYxMjI2MTY0OTAwWhcN
+          MjYxMjI4MTY0OTAwWjAZMRcwFQYDVQQDDA5DSS1kaWFnbm9zdGljczCCAaIwDQYJ
+          KoZIhvcNAQEBBQADggGPADCCAYoCggGBAMVYF22WYki3KOmxKlTjRsqIYWKzEHp9
+          wxtpVrgOaO+wS5tN06r24Z10OTf1iEUWdd+wTIK+tSSBO483bNgetK2alrNLBYYB
+          Ja51yRaX9yPztIkMGif5LjceTo26zNcclgcXuXteVBI97129SgNlDdxNEbBQduua
+          6R3onhDFxlukJvelg1iOLkTbURNUH3skX+/MiRDHuGcPJ03nS6WXBv32kqRSqdoK
+          myqwfvfXz5ulzJq7Ql8CF0LeskNc7UXwJvDx8CLTEISu3bHaagATGRduMmR1LjOV
+          DZOsmgrsIqiVhvaoMMzL3SSCCJvgu2HQxglxS5Ippsrn5AHb7K5XilibHEDcudau
+          SJ8nob3wCx9Jyy1VGB9figredcpO0v5KHxfJHXLFnWfJcUsbzQLGYTQNIBQoulWo
+          iBIY1bBqzeUCiLe9Q8kMRgNImRaEbEH5xKQRStPzD6LVBYCILvWzVT+g23i7WnSr
+          H52a6sE+BnnIBkYcPD8C/44D5r3lU1S4QQIDAQABo1MwUTAdBgNVHQ4EFgQU47jd
+          FakWUbH12R8EcnsCyCMiFm8wHwYDVR0jBBgwFoAU47jdFakWUbH12R8EcnsCyCMi
+          Fm8wDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAYEAo1zloNyeKDBb
+          JB69YLukmogjTjKMwzO39+K9hOM3M09q2AddVLrKaj9a0Ec5V/fwNYs1pDSetbq/
+          2GjE+by23YrrcVzd/53JXWDXt718x6vxzDWCCnpEYbo2qec30A4OCGhoOZqsnNvv
+          ze2g7Fzn1/eYXffVpORsTzrDGoXbm+WEZXQLOchuFmryBGARwz0iIhlX6ajNMjen
+          8faP6lBX05uaSwk5zlQroFjCwrpgPdKdAYzXi58MH3Rp0OwsuAHYPIG8/cdIBvpe
+          yy/ngjWfHTpyJpx7MyLRPm9tqRjRa2fHQpOygmrsQdh9WsHfY/8fQ6qYbOBk93mR
+          xj2EQ2eFusaeAw3GSDb2jLwnB/Je/ThKONfPr12Wh9zPaosdEMDhGB57QlVrJqRE
+          9A0k8OMNvs9MHSMQPdWvzvEvWL1g230+NlplqKOtpPS4bdCU9opkOCVoYBazUdfV
+          GDbuikCtvzzd2uxXdVDxqPTovhAmoBhE/sz5A3E4rrri76e4VO32
+          -----END CERTIFICATE-----
+          CERT
+          mkdir -p evidence/verified
+          for image in evidence/{light,dark}-{idle,running}.png; do
+            if test -s "$image"; then
+              openssl cms -encrypt -binary -aes-256-cbc -outform DER -in "$image" -out "evidence/verified/$(basename "$image").cms" "$RUNNER_TEMP/cert"
+            fi
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-screens-${{ inputs.arch }}-${{ github.run_id }}
+          path: evidence/verified/
+          retention-days: 1
       - name: Stop ARM device
         if: always() && matrix.arch == 'arm64-v8a'
         run: docker rm -f android || true

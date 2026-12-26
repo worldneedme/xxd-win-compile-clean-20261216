@@ -561,8 +561,21 @@ def select_chinese(which):
     end = time.time() + 38
     candidates = {}
     page = 0
+    opened = False
     while time.time() < end:
         rows = ui()
+        if not opened and not candidates:
+            headers = [x for x in rows if x["package"] == PKG and x["clickable"] and x["enabled"]
+                       and 850 < x["b"][2] - x["b"][0] < 1030 and 90 < x["b"][3] - x["b"][1] < 170
+                       and 310 <= x["b"][1] < 450 and CHINESE.search(x["text"] or x["desc"])]
+            tiles = [x for x in rows if 350 <= x["b"][2]-x["b"][0] <= 500
+                     and CHINESE.search(x["text"] or x["desc"])]
+            if len(headers) == 1 and not tiles:
+                tap(headers[0])
+                opened = True
+                time.sleep(2)
+                progress("proxy-group-expanded")
+                continue
         for x in rows:
             l, t, r, b = x["b"]
             label = (x["text"] or x["desc"]).strip()
