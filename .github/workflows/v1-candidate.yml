@@ -107,42 +107,7 @@ jobs:
           name: verified-${{ matrix.platform }}-${{ github.run_id }}
           path: SHA256SUMS.txt
   regressions:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 35
-    environment: v1-public-encrypted-build
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          repository: worldneedme/xxdmanfl0609
-          ref: ${{ inputs.source_sha }}
-          ssh-key: ${{ secrets.SOURCE_READ_KEY }}
-          persist-credentials: false
-          submodules: recursive
-      - uses: subosito/flutter-action@v2
-        with: {flutter-version: '3.50.1', channel: master, cache: false}
-      - name: Prepare Flutter widget tests without native packaging
-        shell: bash
-        run: |
-          set -euo pipefail
-          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
-          python3 tools/phase3/bump_version.py
-          sed -i 's/build_assets: true/build_assets: false/g' pubspec.yaml
-          flutter pub get >"$RUNNER_TEMP/pub.log" 2>&1
-          flutter gen-l10n >"$RUNNER_TEMP/l10n.log" 2>&1
-          dart run build_runner build --delete-conflicting-outputs >"$RUNNER_TEMP/generate.log" 2>&1
-      - name: Test startup deduplication and narrow Android card rendering
-        env:
-          EXPECT_TWO_LINES: '1'
-          DASHBOARD_SCREENSHOT_DIR: ${{ runner.temp }}/cards
-        run: |
-          set -euo pipefail
-          if ! flutter test --no-pub --reporter expanded test/application_link_startup_test.dart test/views/dashboard/android_dashboard_update_test.dart >"$RUNNER_TEMP/check.log" 2>&1; then
-            grep -Ei 'Expected:|Actual:|\[E\]|should be two lines|All tests passed|Some tests failed|[0-9]+ passed|compilation failed|Exception caught|failed to build' "$RUNNER_TEMP/check.log" | cut -c1-180 | tail -24 || true
-            exit 1
-          fi
-          grep -F 'All tests passed' "$RUNNER_TEMP/check.log"
-          for l in zh en; do for w in 360 412; do test -s "$DASHBOARD_SCREENSHOT_DIR/android-dashboard-$l-$w.png"; done; done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dashboard-widget-${{ github.run_id }}
-          path: ${{ runner.temp }}/cards/android-dashboard-*.png
+    uses: ./.github/workflows/v1-regressions.yml
+    with:
+      source_sha: ${{ inputs.source_sha }}
+    secrets: inherit
