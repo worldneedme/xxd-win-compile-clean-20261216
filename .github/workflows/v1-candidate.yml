@@ -96,7 +96,7 @@ jobs:
                 app=("$mnt/"*.app)
                 binary=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
                 lipo -archs "$app/Contents/MacOS/$binary"
-                lipo -verify_arch "$arch" "$app/Contents/MacOS/$binary"
+                lipo "$app/Contents/MacOS/$binary" -verify_arch "$arch"
                 codesign --verify --deep --strict "$app"
                 hdiutil detach "$mnt" >/dev/null
                 ;;

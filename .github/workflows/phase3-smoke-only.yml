@@ -11,7 +11,7 @@ on:
       previous_run:
         description: Prior run used for Windows overwrite-install gate
         required: true
-        default: '50776585398'
+        default: '50681074795'
         type: string
       baseline_096_run:
         description: Completed 0.9.6 run containing the Windows x64 installer for the cold-link baseline
@@ -279,7 +279,9 @@ jobs:
             evidence/failure-*.json
             evidence/deep-link-*.json
             evidence/import-popup-*.json
-            evidence/summary.json
+            evidence/cold-link-current/cold-import-*.json
+            evidence/exit-region-summary.json
+            evidence/profile-import-state-*.json
 
   macos:
     if: ${{ !inputs.windows_x64_only && !inputs.windows_arm64_only }}
